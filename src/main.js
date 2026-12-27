@@ -401,7 +401,10 @@ async function main() {
   scene.renderer.setAnimationLoop(frame);
 }
 
-main().catch((error) => {
+// Browsers only offer WebGPU over https, and the site also answers on plain http.
+if (location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname))
+  location.replace(location.href.replace('http:', 'https:'));
+else main().catch((error) => {
   console.error(error);
   $('loading').hidden = true;
   $('opening-says').textContent = !loaded

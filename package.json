@@ -13,7 +13,7 @@
     "check-terrain": "uv run tools/check_terrain.py"
   },
   "dependencies": {
-    "@fontsource-variable/overpass": "^5.2.5",
+    "@fontsource-variable/overpass": "6.0.0",
     "three": "0.188.0"
   },
   "devDependencies": {
