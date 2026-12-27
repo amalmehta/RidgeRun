@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Ridge Run</title>
+    <meta name="description" content="Glide down Ridge Run at Heavenly, Lake Tahoe, on ground rebuilt from USGS lidar." />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view" tabindex="0" aria-label="3D view of the ride down Ridge Run. Drag to look around."></canvas>
+
+    <div id="ui" hidden>
+      <header>
+        <img src="./icon.svg" alt="" width="34" height="34" />
+        <h1>Ridge Run</h1>
+        <p>Heavenly, Lake Tahoe</p>
+      </header>
+
+      <nav aria-label="Views and settings">
+        <button id="open-map" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14" /></svg>
+          Map
+        </button>
+        <button id="open-settings" type="button" aria-expanded="false" aria-controls="settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="2.5" /><circle cx="8" cy="17" r="2.5" /></svg>
+          Settings
+        </button>
+      </nav>
+
+      <section id="ride" aria-label="Ride controls">
+        <button id="play" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button>
+        <div id="profile" role="slider" tabindex="0" aria-label="Place on the run" aria-valuemin="0">
+          <svg preserveAspectRatio="none" aria-hidden="true"><path class="all" /><path class="done" /></svg>
+          <i id="marker"></i>
+          <output id="here"></output>
+          <span id="top-height"></span><span id="bottom-height"></span>
+        </div>
+      </section>
+    </div>
+
+    <aside id="settings" hidden aria-label="Settings">
+      <h2>Settings</h2>
+      <label>Speed <output id="speed-value"></output><input id="speed" type="range" min="20" max="90" step="5" /></label>
+      <label class="check"><input id="lean" type="checkbox" /> Turn toward the lake when it's in sight</label>
+      <label class="check"><input id="grain" type="checkbox" /> Snow grain and sparkle</label>
+      <label>Picture
+        <select id="quality">
+          <option value="auto">Match my computer</option>
+          <option value="sharp">Sharpest</option>
+          <option value="fast">Smoothest</option>
+        </select>
+      </label>
+      <details>
+        <summary>What's real here</summary>
+        <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, and where the sun stands at 12:15 on 10 February.</p>
+        <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so real drifts and groomer lines are missing, and the fine grain and sparkle are made up. The forest is left out.</p>
+        <p>Elevation: U.S. Geological Survey, 3D Elevation Program. Runs and lifts: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
+      </details>
+      <details>
+        <summary>What's stored</summary>
+        <p>Your path and settings, in this browser only. Nothing is sent anywhere.</p>
+        <button id="forget" type="button">Delete my path and settings</button>
+      </details>
+      <p><a id="feedback" href="https://github.com/amalmehta/RidgeRun/issues/new" target="_blank" rel="noreferrer">Send feedback</a></p>
+    </aside>
+
+    <section id="map" hidden aria-label="Trail map">
+      <canvas id="map-canvas" aria-label="Map of Ridge Run. Click to place path points."></canvas>
+      <div id="map-bar">
+        <p id="map-says" role="status"></p>
+        <div>
+          <button id="undo" type="button">Undo point</button>
+          <button id="use-mapped" type="button">Use the mapped Ridge Run</button>
+          <button id="trace" type="button">Trace a new path</button>
+          <button id="ride-path" class="main" type="button">Ride this path</button>
+        </div>
+      </div>
+      <button id="close-map" type="button">Back to the ride</button>
+    </section>
+
+    <div id="opening">
+      <img src="./icon.svg" alt="" width="96" height="96" />
+      <p id="opening-says" role="status">Loading the mountain</p>
+      <progress id="loading" max="1" value="0" aria-label="Loading"></progress>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,230 @@
+// Turns a handful of clicked points into a camera move: a smooth line on the map, a height above
+// the snow at every metre, a gentle lean in the bends, and a gaze that turns toward the lake.
+
+export const EYE = 1.7; // metres above the snow
+export const MIN_CLEARANCE = 1.2; // the camera is lifted wherever smoothing would bring it lower
+const RAD = Math.PI / 180;
+export const MAX_LEAN_TO_LAKE = 35 * RAD;
+export const CRUISE = 17.1; // metres per second, about 60 km/h
+const ACCELERATION = 3; // m/s^2, easing in and out of the ride
+
+export const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** A centripetal Catmull-Rom curve: passes through every point without loops or overshoot. */
+export function curveThrough(points, perSegment = 24) {
+  const p = points.filter((q, i) => !i || Math.hypot(q[0] - points[i - 1][0], q[1] - points[i - 1][1]) > 0.5);
+  if (p.length < 2) return p.map((q) => [...q]);
+  const extend = (a, b) => [2 * a[0] - b[0], 2 * a[1] - b[1]];
+  const all = [extend(p[0], p[1]), ...p, extend(p.at(-1), p.at(-2))];
+  const out = [];
+  for (let k = 1; k < all.length - 2; k++) {
+    const [a, b, c, d] = all.slice(k - 1, k + 3);
+    const knot = (t, u, v) => t + Math.sqrt(Math.hypot(v[0] - u[0], v[1] - u[1]));
+    const t0 = 0;
+    const t1 = knot(t0, a, b);
+    const t2 = knot(t1, b, c);
+    const t3 = knot(t2, c, d);
+    for (let i = 0; i < perSegment; i++) {
+      const t = t1 + ((t2 - t1) * i) / perSegment;
+      out.push(
+        [0, 1].map((m) => {
+          const mix = (u, v, s, e) => ((e - t) * u + (t - s) * v) / (e - s);
+          const ab = mix(a[m], b[m], t0, t1);
+          const bc = mix(b[m], c[m], t1, t2);
+          const cd = mix(c[m], d[m], t2, t3);
+          return mix(mix(ab, bc, t0, t2), mix(bc, cd, t1, t3), t1, t2);
+        }),
+      );
+    }
+  }
+  out.push([...p.at(-1)]);
+  return out;
+}
+
+/** Points spaced evenly along a line, about `spacing` metres apart. */
+export function resample(line, spacing) {
+  const s = [0];
+  for (let i = 1; i < line.length; i++)
+    s.push(s[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]));
+  const length = s.at(-1);
+  const n = Math.max(2, Math.round(length / spacing) + 1);
+  const out = [];
+  for (let i = 0, k = 0; i < n; i++) {
+    const at = (length * i) / (n - 1);
+    while (k < line.length - 2 && s[k + 1] < at) k++;
+    const f = (at - s[k]) / (s[k + 1] - s[k] || 1);
+    out.push([line[k][0] + (line[k + 1][0] - line[k][0]) * f, line[k][1] + (line[k + 1][1] - line[k][1]) * f]);
+  }
+  return { points: out, length, step: length / (n - 1) };
+}
+
+/** Gaussian blur of a list, holding the end values. `sigma` is in list steps. */
+export function blur(values, sigma) {
+  const r = Math.ceil(sigma * 3);
+  const kernel = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sigma * sigma)));
+  const sum = kernel.reduce((a, b) => a + b);
+  const last = values.length - 1;
+  return Float64Array.from(values, (_, i) => {
+    let v = 0;
+    for (let k = -r; k <= r; k++) v += values[clamp(i + k, 0, last)] * kernel[k + r];
+    return v / sum;
+  });
+}
+
+/** Largest value within `r` steps. */
+const spread = (values, r) =>
+  Float64Array.from(values, (_, i) => {
+    let v = -Infinity;
+    for (let k = Math.max(0, i - r); k <= Math.min(values.length - 1, i + r); k++) v = Math.max(v, values[k]);
+    return v;
+  });
+
+export class RidePath {
+  /**
+   * points: [[x, z], ...] clicked on the map. heightAt(x, z): the snow.
+   * lakeAt(x, y, z), optional: {bearing, share} of the lake as seen from there, or null.
+   */
+  constructor(points, heightAt, lakeAt) {
+    const { points: line, length, step } = resample(curveThrough(points), 1);
+    this.length = length;
+    this.step = step;
+    this.line = line;
+    const n = line.length;
+    this.ground = Float64Array.from(line, ([x, z]) => heightAt(x, z));
+
+    // Legs absorb small bumps: follow a smoothed slope, lifted wherever a bump would come too close.
+    const soft = blur(this.ground, 5 / step);
+    const lift = Float64Array.from(soft, (g, i) => Math.max(0, this.ground[i] + MIN_CLEARANCE - (g + EYE)));
+    const eased = blur(spread(lift, Math.round(8 / step)), 2 / step);
+    this.eye = Float64Array.from(soft, (g, i) => g + EYE + eased[i]);
+
+    // Heading looks 12 m ahead, unwrapped so blurring never crosses the +-180 degree seam.
+    const heading = new Float64Array(n);
+    const ahead = Math.round(12 / step);
+    for (let i = 0; i < n; i++) {
+      const a = line[Math.min(i, n - 2)];
+      const b = line[Math.min(n - 1, Math.max(i + 1, Math.min(n - 1, i + ahead)))];
+      const h = Math.atan2(b[0] - a[0], -(b[1] - a[1])); // clockwise from grid north
+      heading[i] = i ? heading[i - 1] + wrap(h - heading[i - 1]) : h;
+    }
+    this.heading = blur(heading, 9 / step);
+    const pitch = Float64Array.from(soft, (_, i) => {
+      const j = Math.min(n - 1, i + Math.round(40 / step));
+      const k = Math.max(0, j - Math.round(40 / step));
+      return Math.atan2(soft[j] - soft[k], Math.max(1, (j - k) * step));
+    });
+    this.pitch = blur(pitch, 14 / step);
+    this.roll = blur(
+      this.heading.map((h, i) => {
+        const turn = (this.heading[Math.min(n - 1, i + 1)] - this.heading[Math.max(0, i - 1)]) / (2 * step);
+        return clamp((turn * CRUISE * CRUISE * 0.25) / 9.81, -4 * RAD, 4 * RAD);
+      }),
+      8 / step,
+    );
+    this.lakeYaw = this.gaze(lakeAt);
+  }
+
+  /** How far to turn from the heading toward the lake at each metre. */
+  gaze(lakeAt) {
+    const n = this.line.length;
+    if (!lakeAt) return new Float64Array(n);
+    const every = Math.max(1, Math.round(20 / this.step));
+    const coarse = [];
+    for (let i = 0; i < n; i += every) {
+      const lake = lakeAt(this.line[i][0], this.eye[i], this.line[i][1]);
+      if (!lake) {
+        coarse.push(0);
+        continue;
+      }
+      const off = wrap(lake.bearing - this.heading[i]);
+      // Past 100 degrees the lake is behind; turning part-way would show neither lake nor run.
+      const behind = 1 - clamp((Math.abs(off) - 100 * RAD) / (40 * RAD), 0, 1);
+      coarse.push(clamp(off, -MAX_LEAN_TO_LAKE, MAX_LEAN_TO_LAKE) * behind * Math.min(1, lake.share * 4));
+    }
+    const full = Float64Array.from({ length: n }, (_, i) => {
+      const k = Math.min(i / every, coarse.length - 1);
+      const a = Math.floor(k);
+      return coarse[a] + ((coarse[a + 1] ?? coarse[a]) - coarse[a]) * (k - a);
+    });
+    return blur(full, 28 / this.step);
+  }
+
+  /** Everything the camera needs, `s` metres down the path. */
+  at(s, out = {}) {
+    const u = clamp(s / this.step, 0, this.line.length - 1.0001);
+    const i = Math.floor(u);
+    const f = u - i;
+    const mix = (list) => list[i] + (list[i + 1] - list[i]) * f;
+    out.x = this.line[i][0] + (this.line[i + 1][0] - this.line[i][0]) * f;
+    out.z = this.line[i][1] + (this.line[i + 1][1] - this.line[i][1]) * f;
+    out.y = mix(this.eye);
+    out.ground = mix(this.ground);
+    out.heading = mix(this.heading);
+    out.pitch = mix(this.pitch);
+    out.roll = mix(this.roll);
+    out.lakeYaw = mix(this.lakeYaw);
+    return out;
+  }
+}
+
+/** Where the lake is from a viewpoint, by marching sight lines across the terrain. */
+export function lakeFinder(terrain) {
+  const { level, minX, maxX, minZ, maxZ } = terrain.meta.lake;
+  const EARTH = 2 * 6371000 * 1.15; // twice the radius, allowing for air bending light downward
+  const distances = [];
+  for (let d = 15; d < 42000; d *= 1.055) distances.push(d);
+  return (x, y, z) => {
+    let sx = 0;
+    let sz = 0;
+    let seen = 0;
+    const rays = 90;
+    for (let k = 0; k < rays; k++) {
+      const a = (2 * Math.PI * k) / rays;
+      const dx = Math.sin(a);
+      const dz = -Math.cos(a);
+      let steepest = -Infinity;
+      for (const d of distances) {
+        const px = x + dx * d;
+        const pz = z + dz * d;
+        const ground = terrain.heightAt(px, pz);
+        const water = ground < level && px > minX && px < maxX && pz > minZ && pz < maxZ;
+        const slope = ((water ? level : ground) - (d * d) / EARTH - y) / d;
+        if (water && slope > steepest) {
+          sx += dx;
+          sz += dz;
+          seen++;
+          break;
+        }
+        if (slope > steepest) steepest = slope;
+      }
+    }
+    return seen ? { bearing: Math.atan2(sx, -sz), share: seen / rays } : null;
+  };
+}
+
+/** Moves along the path with an eased start and finish. */
+export class Ride {
+  constructor(length) {
+    this.length = length;
+    this.s = 0;
+    this.v = 0;
+  }
+
+  step(dt, cruise = CRUISE) {
+    const room = Math.max(0, this.length - this.s);
+    const target = Math.min(cruise, Math.sqrt(2 * ACCELERATION * room));
+    const change = ACCELERATION * dt;
+    this.v = this.v < target ? Math.min(target, this.v + change) : Math.max(target, this.v - change * 4);
+    this.s = Math.min(this.length, this.s + this.v * dt);
+    if (room < 0.05) {
+      this.s = this.length;
+      this.v = 0;
+    }
+    return this.s;
+  }
+
+  get done() {
+    return this.s >= this.length;
+  }
+}

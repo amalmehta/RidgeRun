@@ -1,0 +1,22 @@
+{
+  "name": "ridgerun",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A real-time 3D ride down Ridge Run at Heavenly, built from USGS lidar.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test 'test/*.test.js'",
+    "terrain": "uv run tools/build_terrain.py && node tools/bake_sky.js",
+    "check-terrain": "uv run tools/check_terrain.py"
+  },
+  "dependencies": {
+    "@fontsource-variable/overpass": "^5.2.5",
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}

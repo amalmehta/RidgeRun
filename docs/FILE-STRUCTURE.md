@@ -1,0 +1,24 @@
+# What's where
+
+```
+index.html            the page
+src/
+  main.js             starts the app; ride, controls, settings
+  scene.js            ground, lake, sky and haze on the graphics card
+  terrain-data.js     unpacks elevation; height at any point
+  lod.js              which squares of ground to draw
+  path.js             clicked points to camera move; turn toward the lake
+  sky.js              light-scattering physics
+  map.js              trail map and tracing
+  style.css
+tools/
+  build_terrain.py    USGS and OpenStreetMap to public/data
+  bake_sky.js         sky colours to public/data
+  check_terrain.py    accuracy check against a separate service
+  cog.py              partial reads of large elevation files
+public/
+  icon.svg
+  data/               what the browser downloads
+test/                 run with npm test
+docs/
+```

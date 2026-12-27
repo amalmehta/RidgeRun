@@ -1,0 +1,69 @@
+{
+ "origin": {
+  "crs": "EPSG:26911",
+  "easting": 247640.0,
+  "northing": 4311760.0,
+  "lon": -119.91076166112617,
+  "lat": 38.918487021931355
+ },
+ "sun": {
+  "time": "2027-02-10T20:15:00+00:00",
+  "altitude": 0.6433836367092998,
+  "azimuth": 3.1795775563666546
+ },
+ "lake": {
+  "level": 1897.9000244140625,
+  "minX": -21200.0,
+  "maxX": -440.0,
+  "minZ": -36840.0,
+  "maxZ": -2360.0,
+  "areaKm2": 492.6
+ },
+ "tiers": [
+  {
+   "name": "near",
+   "cell": 1.0,
+   "width": 2474,
+   "height": 2081,
+   "x": -1212.5,
+   "z": -1040.5,
+   "base": 2449,
+   "step": 0.005,
+   "first": 12418,
+   "lightWidth": 1237,
+   "lightHeight": 1041,
+   "lightCell": 2.0,
+   "bytes": 4405937
+  },
+  {
+   "name": "mid",
+   "cell": 8.0,
+   "width": 1501,
+   "height": 1501,
+   "x": -6000.0,
+   "z": -6000.0,
+   "base": 1440,
+   "step": 0.02,
+   "first": 22295,
+   "lightWidth": 1501,
+   "lightHeight": 1501,
+   "lightCell": 8.0,
+   "bytes": 2415819
+  },
+  {
+   "name": "far",
+   "cell": 40.0,
+   "width": 2101,
+   "height": 1901,
+   "x": -35000.0,
+   "z": -44000.0,
+   "base": 1218,
+   "step": 0.1,
+   "first": 9152,
+   "lightWidth": 1051,
+   "lightHeight": 951,
+   "lightCell": 80.0,
+   "bytes": 3273260
+  }
+ ]
+}

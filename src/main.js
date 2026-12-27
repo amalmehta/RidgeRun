@@ -1,0 +1,395 @@
+// Starts the app and connects the scene, the ride, the map and the controls.
+import './style.css';
+import { TrailMap } from './map.js';
+import { CRUISE, Ride, RidePath, lakeFinder } from './path.js';
+import { RidgeScene } from './scene.js';
+import { loadSky } from './sky.js';
+import { loadTerrain } from './terrain-data.js';
+
+const $ = (id) => document.getElementById(id);
+const RAD = Math.PI / 180;
+const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, lean: true, grain: true, quality: 'auto' };
+const STORE = 'ridge-run';
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+const metres = (v) => `${Math.round(v).toLocaleString('en-US')} m`;
+const km = (v) => `${(v / 1000).toFixed(2)} km`;
+
+function readStore(tier) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
+    const settings = { ...DEFAULTS };
+    if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
+    for (const k of ['lean', 'grain']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
+    const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
+      saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10);
+    return { settings, path: good ? saved.path : null };
+  } catch {
+    return { settings: { ...DEFAULTS }, path: null };
+  }
+}
+
+let loaded = false; // tells the error screen which half of start-up failed
+
+async function main() {
+  const base = `${import.meta.env.BASE_URL}data/`;
+  const [terrain, trails, sky] = await Promise.all([
+    loadTerrain(base, (share) => ($('loading').value = share * 0.9)),
+    fetch(`${base}trails.json`).then((r) => {
+      if (!r.ok) throw new Error('Could not load the trail map');
+      return r.json();
+    }),
+    loadSky(`${base}sky.bin`),
+  ]);
+  loaded = true;
+  const height = (x, z) => terrain.heightAt(x, z);
+  const lakeAt = lakeFinder(terrain);
+  let { settings, path: traced } = readStore(terrain.near);
+  const save = () => {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: traced }));
+    } catch {
+      // Private windows can refuse storage; the ride still works, it just isn't remembered.
+    }
+  };
+
+  const scene = new RidgeScene($('view'), terrain, sky);
+  await scene.start();
+
+  // ---- The ride ----
+  let path;
+  let ride;
+  let playing = !calmMotion;
+  const look = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, held: false, released: -1e9 };
+  const pose = {};
+
+  const usePath = (points) => {
+    path = new RidePath(points, height, lakeAt);
+    ride = new Ride(path.length);
+    drawProfile();
+    trailMap.setPath(points, path.line);
+  };
+
+  const place = (dt) => {
+    const p = path.at(ride.s, pose);
+    // The view drifts back to the run a few seconds after the mouse is let go.
+    if (!look.held && playing && performance.now() - look.released > 3500) look.toYaw = look.toPitch = 0;
+    const follow = 1 - Math.exp(-dt * (look.held ? 14 : 2.2));
+    look.yaw += (look.toYaw - look.yaw) * follow;
+    look.pitch += (look.toPitch - look.pitch) * follow;
+    lean += ((settings.lean ? 1 : 0) - lean) * (1 - Math.exp(-dt * 2));
+    const toLake = p.lakeYaw * lean;
+    p.yaw = p.heading + toLake + look.yaw;
+    // Looking partly along the slope keeps both the snow ahead and the far mountains in frame.
+    p.pitch = clamp(p.pitch * 0.55 * Math.cos(toLake + look.yaw) - 0.02 + look.pitch, -70 * RAD, 60 * RAD);
+    if (calmMotion) p.roll = 0;
+    return p;
+  };
+  let lean = settings.lean ? 1 : 0;
+
+  // ---- Elevation profile, which is also the scrubber ----
+  const profile = $('profile');
+  let range = [0, 1];
+  const profileY = (h) => 8 + (1 - (h - range[0]) / (range[1] - range[0] || 1)) * 58;
+  function drawProfile() {
+    const g = path.ground;
+    range = [Math.min(...g), Math.max(...g)];
+    const top = Array.from({ length: 201 }, (_, i) => {
+      const k = Math.round((i / 200) * (g.length - 1));
+      return `${i * 5},${profileY(g[k]).toFixed(1)}`;
+    }).join('L');
+    const svg = profile.querySelector('svg');
+    svg.setAttribute('viewBox', '0 0 1000 74');
+    for (const p of svg.children) p.setAttribute('d', `M0,74L${top}L1000,74Z`);
+    profile.setAttribute('aria-valuemax', Math.round(path.length));
+    $('top-height').textContent = metres(g[0]);
+    $('bottom-height').textContent = metres(g.at(-1));
+    shown = '';
+  }
+  let shown = '';
+  function showPlace() {
+    const share = ride.s / path.length;
+    const text = metres(pose.ground);
+    profile.querySelector('.done').style.clipPath = `inset(0 ${100 - share * 100}% 0 0)`;
+    const { style } = $('marker');
+    style.left = `${share * 100}%`;
+    style.top = `${profileY(pose.ground)}px`;
+    const { style: label } = $('here');
+    label.left = style.left;
+    label.top = style.top;
+    label.opacity = share < 0.09 || share > 0.93 ? 0 : 1;
+    if (text !== shown) {
+      $('here').textContent = shown = text;
+      profile.setAttribute('aria-valuenow', Math.round(ride.s));
+      profile.setAttribute('aria-valuetext', `${km(ride.s)} down, at ${text}`);
+    }
+  }
+  const scrubTo = (s) => {
+    ride.s = clamp(s, 0, path.length);
+    ride.v = 0;
+    showButton();
+  };
+  const scrub = (e) => {
+    const box = profile.getBoundingClientRect();
+    scrubTo(((e.clientX - box.left) / box.width) * path.length);
+  };
+  let scrubbing = false;
+  profile.addEventListener('pointerdown', (e) => {
+    profile.setPointerCapture(e.pointerId);
+    scrubbing = true;
+    scrub(e);
+  });
+  profile.addEventListener('pointermove', (e) => scrubbing && scrub(e));
+  for (const end of ['pointerup', 'pointercancel']) profile.addEventListener(end, () => (scrubbing = false));
+  profile.addEventListener('keydown', (e) => {
+    const move = { ArrowLeft: -25, ArrowDown: -25, ArrowRight: 25, ArrowUp: 25, PageUp: -250, PageDown: 250, Home: -1e9, End: 1e9 }[e.key];
+    if (!move) return;
+    e.preventDefault();
+    e.stopPropagation();
+    scrubTo(ride.s + move);
+  });
+
+  const ICONS = { Pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z', Play: 'M8 5l11 7-11 7z', 'Ride again': 'M12 5V1.5L6.5 6 12 10.500V7.200a5 5 0 1 1-5 5H4.800A7.200 7.200 0 1 0 12 5z' };
+  function showButton() {
+    const label = ride.done ? 'Ride again' : playing ? 'Pause' : 'Play';
+    if ($('play').title === label) return;
+    $('play').title = label;
+    $('play').setAttribute('aria-label', label);
+    $('play').querySelector('path').setAttribute('d', ICONS[label]);
+  }
+  const togglePlay = () => {
+    if (ride.done) {
+      ride = new Ride(path.length);
+      playing = true;
+    } else playing = !playing;
+    showButton();
+  };
+  $('play').addEventListener('click', togglePlay);
+
+  // ---- Looking around ----
+  const view = $('view');
+  let last;
+  view.addEventListener('pointerdown', (e) => {
+    view.setPointerCapture(e.pointerId);
+    last = [e.clientX, e.clientY];
+    look.held = true;
+    closeSettings();
+  });
+  view.addEventListener('pointermove', (e) => {
+    if (!look.held) return;
+    turn((last[0] - e.clientX) * 0.0032, (e.clientY - last[1]) * 0.0026);
+    last = [e.clientX, e.clientY];
+  });
+  for (const end of ['pointerup', 'pointercancel'])
+    view.addEventListener(end, () => {
+      look.held = false;
+      look.released = performance.now();
+    });
+  const turn = (yaw, pitch) => {
+    look.toYaw = clamp(look.toYaw + yaw, -LOOK.yaw, LOOK.yaw);
+    look.toPitch = clamp(look.toPitch + pitch, -LOOK.pitch, LOOK.pitch);
+    look.released = performance.now();
+  };
+
+  // ---- Map ----
+  const describe = (points) => {
+    const tracing = trailMap.tracing;
+    $('map').classList.toggle('tracing', tracing);
+    $('undo').hidden = !tracing;
+    $('undo').disabled = !points.length;
+    $('trace').hidden = tracing;
+    $('use-mapped').hidden = !tracing && !traced;
+    const enough = points.length > 1;
+    const draft = enough ? new RidePath(points, height) : null;
+    const long = draft && draft.length >= 100;
+    $('ride-path').disabled = !long;
+    if (!draft) {
+      $('map-says').textContent = points.length ? 'Now click further down the slope.' : 'Click where the ride should start.';
+      return points;
+    }
+    const drop = draft.ground[0] - draft.ground.at(-1);
+    const facts = `${km(draft.length)} long, ${drop >= 0 ? 'drops' : 'climbs'} ${metres(Math.abs(drop))}.`;
+    $('map-says').textContent = !long ? 'Keep going: a ride needs at least 100 m.'
+      : drop < 0 ? `${facts} It ends higher than it starts.`
+      : tracing ? `${facts} Drag any point to move it.` : facts;
+    return draft.line;
+  };
+  const trailMap = new TrailMap($('map-canvas'), terrain, trails, describe);
+  const mapOpen = () => !$('map').hidden;
+  const openMap = () => {
+    closeSettings();
+    $('map').hidden = false;
+    trailMap.setPath(traced ?? trails.ridgeRun, path.line);
+    trailMap.rider = [pose.x, pose.z];
+    describe(trailMap.points);
+    $('ride-path').focus({ preventScroll: true });
+  };
+  const closeMap = () => {
+    $('map').hidden = true;
+    trailMap.tracing = false;
+    view.focus({ preventScroll: true });
+  };
+  $('open-map').addEventListener('click', openMap);
+  $('close-map').addEventListener('click', closeMap);
+  $('trace').addEventListener('click', () => trailMap.startTracing());
+  $('undo').addEventListener('click', () => trailMap.undo());
+  $('use-mapped').addEventListener('click', () => {
+    traced = null;
+    save();
+    usePath(trails.ridgeRun);
+    describe(trailMap.points);
+  });
+  const ridePath = () => {
+    if ($('ride-path').disabled) return;
+    if (trailMap.tracing) {
+      traced = trailMap.points.map((p) => p.map((v) => Math.round(v * 10) / 10));
+      save();
+      usePath(traced);
+    } else ride = new Ride(path.length);
+    playing = true;
+    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    showButton();
+    closeMap();
+  };
+  $('ride-path').addEventListener('click', ridePath);
+
+  // ---- Settings ----
+  const closeSettings = () => {
+    $('settings').hidden = true;
+    $('open-settings').setAttribute('aria-expanded', 'false');
+  };
+  const toggleSettings = () => {
+    $('settings').hidden = !$('settings').hidden;
+    $('open-settings').setAttribute('aria-expanded', String(!$('settings').hidden));
+  };
+  $('open-settings').addEventListener('click', toggleSettings);
+  const QUALITY = { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.25, devicePixelRatio) };
+  const applySettings = () => {
+    $('speed').value = settings.speed;
+    $('speed-value').textContent = `${settings.speed} km/h`;
+    $('lean').checked = settings.lean;
+    $('grain').checked = settings.grain;
+    $('quality').value = settings.quality;
+    scene.grain.value = settings.grain ? 1 : 0;
+    const ratio = QUALITY[settings.quality]();
+    if (ratio !== scene.pixelRatio) {
+      scene.pixelRatio = ratio;
+      scene.resize();
+    }
+  };
+  $('settings').addEventListener('input', () => {
+    settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, quality: $('quality').value };
+    applySettings();
+    save();
+  });
+  $('forget').addEventListener('click', () => {
+    localStorage.removeItem(STORE);
+    settings = { ...DEFAULTS };
+    if (traced) {
+      traced = null;
+      usePath(trails.ridgeRun);
+    }
+    applySettings();
+    $('forget').textContent = 'Deleted';
+  });
+
+  // ---- Keys ----
+  addEventListener('keydown', (e) => {
+    if (e.target.matches('input, select')) return;
+    const command = e.metaKey || e.ctrlKey;
+    if (command && e.key === ',') {
+      e.preventDefault();
+      if (mapOpen()) closeMap();
+      return toggleSettings();
+    }
+    if (mapOpen()) {
+      if (e.key === 'Escape') closeMap();
+      else if (e.key === 'Backspace' || (command && e.key === 'z')) {
+        e.preventDefault();
+        trailMap.undo();
+      } else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') ridePath();
+      return;
+    }
+    if (command || e.altKey) return;
+    if (e.key === 'Escape') closeSettings();
+    else if (e.key === 'm') openMap();
+    else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
+      e.preventDefault();
+      togglePlay();
+    } else {
+      const step = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.07], ArrowDown: [0, -0.07] }[e.key];
+      if (step) turn(...step);
+    }
+    wake();
+  });
+
+  // Controls fade while the ride runs untouched, leaving only the view.
+  let resting;
+  const wake = () => {
+    $('ui').classList.remove('resting');
+    clearTimeout(resting);
+    resting = setTimeout(() => {
+      const busy = !playing || !$('settings').hidden || mapOpen() || $('ui').querySelector(':focus-visible');
+      if (!busy) $('ui').classList.add('resting');
+    }, 4000);
+  };
+  for (const kind of ['pointermove', 'pointerdown', 'focusin']) addEventListener(kind, wake);
+
+  // ---- Every frame ----
+  usePath(traced ?? trails.ridgeRun);
+  applySettings();
+  showButton();
+  addEventListener('resize', () => scene.resize());
+
+  let before = performance.now();
+  let recent = [];
+  const steadyPicture = (ms) => {
+    if (settings.quality !== 'auto' || ms > 200) return;
+    recent.push(ms);
+    if (recent.length < 90) return;
+    const middle = recent.sort((a, b) => a - b)[45];
+    recent = [];
+    const ratio = scene.pixelRatio;
+    if (middle > 18.5 && ratio > 0.7) scene.pixelRatio = Math.max(0.7, ratio * 0.85);
+    if (scene.pixelRatio !== ratio) scene.resize();
+  };
+  const frame = (now) => {
+    const ms = now - before;
+    before = now;
+    if (mapOpen()) return;
+    const dt = Math.min(0.1, ms / 1000);
+    if (playing && !scrubbing) {
+      const was = ride.done;
+      ride.step(dt, settings.speed / 3.6);
+      if (ride.done !== was) {
+        showButton();
+        wake();
+      }
+    }
+    scene.render(place(dt));
+    showPlace();
+    steadyPicture(ms);
+  };
+
+  place(0);
+  scene.render(pose);
+  $('loading').value = 1;
+  $('ui').hidden = false;
+  $('opening').classList.add('gone');
+  setTimeout(() => ($('opening').hidden = true), 800);
+  wake();
+  if (import.meta.env.DEV || new URLSearchParams(location.search).has('check'))
+    window.ridgeRun = { scene, terrain, look, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+  scene.renderer.setAnimationLoop(frame);
+}
+
+main().catch((error) => {
+  console.error(error);
+  $('loading').hidden = true;
+  $('opening-says').textContent = !loaded
+    ? 'The mountain did not finish loading. Check your connection, then reload the page.'
+    : "This browser couldn't draw the mountain. A recent Chrome, Edge or Safari should work.";
+});
