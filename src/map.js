@@ -130,13 +130,8 @@ export class TrailMap {
       const [x, y] = spot(e);
       const gx = x / this.scale + this.left;
       const gz = y / this.scale + this.top;
-      if (e.ctrlKey || Math.abs(e.deltaY) > 40 || e.deltaMode) this.scale *= Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));
-      else {
-        this.left += e.deltaX / this.scale;
-        this.top += e.deltaY / this.scale;
-        this.settle();
-        return this.draw();
-      }
+      const strength = e.ctrlKey ? 0.01 : e.deltaMode ? 0.05 : 0.002; // pinch, line-stepped wheel, trackpad or wheel
+      this.scale *= Math.exp(-e.deltaY * strength);
       this.settle();
       this.left = gx - x / this.scale;
       this.top = gz - y / this.scale;

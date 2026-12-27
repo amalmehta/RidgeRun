@@ -28,6 +28,7 @@ flowchart TD
 | `src/path.js` | Clicked points to a smooth camera move, with the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
 | `src/scene.js` | Everything drawn on the graphics card |
+| `src/sharpness.js` | Lowers or restores the pixel count to stay smooth |
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
@@ -86,6 +87,16 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Measured:** heights, shoreline, lake level, sun position.
 - **Approximate:** sky and haze, snow and water reflectance, air refraction (a 15% larger Earth). Exposure is set by eye.
 - **Invented:** snow grain and sparkle. The haze is a third of the standard amount, for a clear winter day.
+
+## Tested and measured
+
+- `npm test`: path, level of detail (including cracks between squares), sky, unpacking, sharpness, and the real ride.
+- On the real run: eye 1.33 to 2.08 m above the snow, at most 2.86 m from the mapped line, 156 s from top to bottom.
+- Heights: 0.054 m RMS from USGS's point service at 24 points.
+- Download: 11.1 MB.
+- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: 8.3 ms at 0.75 pixel density, 11.4 ms at 1.25, 17.9 ms at 2. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
+
+**Known limits.** Frame rate on screen has not been measured. Safari has not been tried. The mapped line may be a few metres off the real run.
 
 ## Privacy and security
 

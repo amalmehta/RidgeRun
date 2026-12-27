@@ -14,7 +14,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 /** A centripetal Catmull-Rom curve: passes through every point without loops or overshoot. */
 export function curveThrough(points, perSegment = 24) {
   const p = points.filter((q, i) => !i || Math.hypot(q[0] - points[i - 1][0], q[1] - points[i - 1][1]) > 0.5);
-  if (p.length < 2) return p.map((q) => [...q]);
+  if (p.length < 2) return [[...points[0]], [...points[0]]]; // every click in one spot: a path of no length
   const extend = (a, b) => [2 * a[0] - b[0], 2 * a[1] - b[1]];
   const all = [extend(p[0], p[1]), ...p, extend(p.at(-1), p.at(-2))];
   const out = [];
@@ -56,7 +56,7 @@ export function resample(line, spacing) {
     const f = (at - s[k]) / (s[k + 1] - s[k] || 1);
     out.push([line[k][0] + (line[k + 1][0] - line[k][0]) * f, line[k][1] + (line[k + 1][1] - line[k][1]) * f]);
   }
-  return { points: out, length, step: length / (n - 1) };
+  return { points: out, length, step: length / (n - 1) || 1 };
 }
 
 /** Gaussian blur of a list, holding the end values. `sigma` is in list steps. */

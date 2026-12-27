@@ -9,6 +9,7 @@ src/
   lod.js              which squares of ground to draw
   path.js             clicked points to camera move; turn toward the lake
   sky.js              light-scattering physics
+  sharpness.js        pixels drawn, to stay smooth
   map.js              trail map and tracing
   style.css
 tools/

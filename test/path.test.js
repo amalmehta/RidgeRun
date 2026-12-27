@@ -19,6 +19,12 @@ test('repeated clicks and two-point paths do not break the curve', () => {
   for (const list of [path.eye, path.heading, path.pitch, path.roll]) assert.ok(list.every(Number.isFinite));
 });
 
+test('clicks all in one spot give a path of no length, not a crash', () => {
+  const path = new RidePath([[5, 5], [5, 5]], slope);
+  assert.equal(path.length, 0);
+  assert.ok(Object.values(path.at(0)).every(Number.isFinite));
+});
+
 test('resampling is even and keeps both ends', () => {
   const { points, length } = resample([[0, 0], [10, 0], [10, 25]], 1);
   assert.equal(length, 35);

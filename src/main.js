@@ -1,8 +1,9 @@
 // Starts the app and connects the scene, the ride, the map and the controls.
 import './style.css';
 import { TrailMap } from './map.js';
-import { CRUISE, Ride, RidePath, lakeFinder } from './path.js';
+import { CRUISE, Ride, RidePath, lakeFinder, resample } from './path.js';
 import { RidgeScene } from './scene.js';
+import { Sharpness } from './sharpness.js';
 import { loadSky } from './sky.js';
 import { loadTerrain } from './terrain-data.js';
 
@@ -11,6 +12,7 @@ const RAD = Math.PI / 180;
 const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, lean: true, grain: true, quality: 'auto' };
 const STORE = 'ridge-run';
+const SHORTEST = 100; // metres
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -25,7 +27,8 @@ function readStore(tier) {
     for (const k of ['lean', 'grain']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
-      saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10);
+      saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
+      resample(saved.path, 1).length >= SHORTEST;
     return { settings, path: good ? saved.path : null };
   } catch {
     return { settings: { ...DEFAULTS }, path: null };
@@ -49,6 +52,7 @@ async function main() {
   const lakeAt = lakeFinder(terrain);
   let { settings, path: traced } = readStore(terrain.near);
   const save = () => {
+    $('forget').textContent = 'Delete my path and settings';
     try {
       localStorage.setItem(STORE, JSON.stringify({ ...settings, path: traced }));
     } catch {
@@ -138,6 +142,7 @@ async function main() {
   };
   let scrubbing = false;
   profile.addEventListener('pointerdown', (e) => {
+    if (e.button || e.ctrlKey) return;
     profile.setPointerCapture(e.pointerId);
     scrubbing = true;
     scrub(e);
@@ -173,6 +178,7 @@ async function main() {
   const view = $('view');
   let last;
   view.addEventListener('pointerdown', (e) => {
+    if (e.button || e.ctrlKey) return; // a right-click opens the menu, which would swallow the release
     view.setPointerCapture(e.pointerId);
     last = [e.clientX, e.clientY];
     look.held = true;
@@ -204,7 +210,7 @@ async function main() {
     $('use-mapped').hidden = !tracing && !traced;
     const enough = points.length > 1;
     const draft = enough ? new RidePath(points, height) : null;
-    const long = draft && draft.length >= 100;
+    const long = draft && draft.length >= SHORTEST;
     $('ride-path').disabled = !long;
     if (!draft) {
       $('map-says').textContent = points.length ? 'Now click further down the slope.' : 'Click where the ride should start.';
@@ -222,6 +228,7 @@ async function main() {
   const openMap = () => {
     closeSettings();
     $('map').hidden = false;
+    $('ui').inert = view.inert = true;
     trailMap.setPath(traced ?? trails.ridgeRun, path.line);
     trailMap.rider = [pose.x, pose.z];
     describe(trailMap.points);
@@ -229,6 +236,7 @@ async function main() {
   };
   const closeMap = () => {
     $('map').hidden = true;
+    $('ui').inert = view.inert = false;
     trailMap.tracing = false;
     view.focus({ preventScroll: true });
   };
@@ -276,19 +284,29 @@ async function main() {
     $('grain').checked = settings.grain;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
-    const ratio = QUALITY[settings.quality]();
-    if (ratio !== scene.pixelRatio) {
-      scene.pixelRatio = ratio;
-      scene.resize();
-    }
+    if (settings.quality !== chosen) choosePixels();
   };
+  let chosen;
+  let sharpness;
+  let display;
+  function choosePixels() {
+    chosen = settings.quality;
+    display = devicePixelRatio;
+    scene.pixelRatio = QUALITY[chosen]();
+    sharpness = chosen === 'auto' ? new Sharpness(scene.pixelRatio) : null;
+    scene.resize();
+  }
   $('settings').addEventListener('input', () => {
     settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, quality: $('quality').value };
     applySettings();
     save();
   });
   $('forget').addEventListener('click', () => {
-    localStorage.removeItem(STORE);
+    try {
+      localStorage.removeItem(STORE);
+    } catch {
+      // Storage is blocked, so nothing was saved.
+    }
     settings = { ...DEFAULTS };
     if (traced) {
       traced = null;
@@ -300,13 +318,18 @@ async function main() {
 
   // ---- Keys ----
   addEventListener('keydown', (e) => {
-    if (e.target.matches('input, select')) return;
     const command = e.metaKey || e.ctrlKey;
+    if (e.key === 'Escape' && !$('settings').hidden) {
+      closeSettings();
+      $('open-settings').focus();
+      return;
+    }
     if (command && e.key === ',') {
       e.preventDefault();
       if (mapOpen()) closeMap();
       return toggleSettings();
     }
+    if (e.target.matches('input, select')) return;
     if (mapOpen()) {
       if (e.key === 'Escape') closeMap();
       else if (e.key === 'Backspace' || (command && e.key === 'z')) {
@@ -316,8 +339,7 @@ async function main() {
       return;
     }
     if (command || e.altKey) return;
-    if (e.key === 'Escape') closeSettings();
-    else if (e.key === 'm') openMap();
+    if (e.key.toLowerCase() === 'm') openMap();
     else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
       e.preventDefault();
       togglePlay();
@@ -344,20 +366,9 @@ async function main() {
   usePath(traced ?? trails.ridgeRun);
   applySettings();
   showButton();
-  addEventListener('resize', () => scene.resize());
+  addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
 
   let before = performance.now();
-  let recent = [];
-  const steadyPicture = (ms) => {
-    if (settings.quality !== 'auto' || ms > 200) return;
-    recent.push(ms);
-    if (recent.length < 90) return;
-    const middle = recent.sort((a, b) => a - b)[45];
-    recent = [];
-    const ratio = scene.pixelRatio;
-    if (middle > 18.5 && ratio > 0.7) scene.pixelRatio = Math.max(0.7, ratio * 0.85);
-    if (scene.pixelRatio !== ratio) scene.resize();
-  };
   const frame = (now) => {
     const ms = now - before;
     before = now;
@@ -371,7 +382,11 @@ async function main() {
     showButton();
     scene.render(place(dt));
     showPlace();
-    steadyPicture(ms);
+    const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
+    if (ratio !== scene.pixelRatio) {
+      scene.pixelRatio = ratio;
+      scene.resize();
+    }
   };
 
   place(0);
