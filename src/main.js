@@ -266,7 +266,7 @@ async function main() {
     $('open-settings').setAttribute('aria-expanded', String(!$('settings').hidden));
   };
   $('open-settings').addEventListener('click', toggleSettings);
-  const QUALITY = { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.25, devicePixelRatio) };
+  const QUALITY = { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
   const applySettings = () => {
     $('speed').value = settings.speed;
     $('speed-value').textContent = `${settings.speed} km/h`;

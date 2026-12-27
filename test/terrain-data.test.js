@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { RidePath, lakeFinder } from '../src/path.js';
 import { Terrain, Tier, unpackHeights, unpackLight } from '../src/terrain-data.js';
 
 test('heights unpack exactly, including falling ground', () => {
@@ -42,6 +43,30 @@ test('the shipped terrain matches the real place', { skip: !existsSync(new URL('
   assert.ok(top > 3030 && top < 3045 && bottom > 2595 && bottom < 2612, `${top} to ${bottom}`);
   assert.ok(Math.abs(meta.lake.level - 1897) < 2);
   assert.ok(Math.abs(meta.lake.areaKm2 - 496) < 10, 'Lake Tahoe is about 496 square kilometres');
+
+  const path = new RidePath(run, (x, z) => terrain.heightAt(x, z), lakeFinder(terrain));
+  const heights = [];
+  let stray = 0;
+  for (let s = 0; s <= path.length; s += 0.5) {
+    const p = path.at(s);
+    heights.push(p.y - terrain.heightAt(p.x, p.z));
+    let nearest = Infinity;
+    for (let i = 1; i < run.length; i++) {
+      const [ax, az] = run[i - 1];
+      const [bx, bz] = run[i];
+      const t = Math.min(1, Math.max(0, ((p.x - ax) * (bx - ax) + (p.z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+      nearest = Math.min(nearest, Math.hypot(ax + (bx - ax) * t - p.x, az + (bz - az) * t - p.z));
+    }
+    stray = Math.max(stray, nearest);
+  }
+  heights.sort((a, b) => a - b);
+  const middle = heights[heights.length >> 1];
+  console.log(`eye above snow: ${heights[0].toFixed(2)} to ${heights.at(-1).toFixed(2)} m, middle ${middle.toFixed(2)}; strays ${stray.toFixed(2)} m at most`);
+  assert.ok(heights[0] > 1 && Math.abs(middle - 1.7) < 0.1);
+  assert.ok(stray < 3);
+  const most = Math.max(...path.lakeYaw.map(Math.abs)) * (180 / Math.PI);
+  assert.ok(most > 20 && most <= 35, `turns ${most} degrees at most`);
+
   const total = meta.tiers.reduce((n, t) => n + t.bytes, 0);
   assert.ok(total < 13e6, `${total} bytes`);
 });

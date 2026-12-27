@@ -46,8 +46,9 @@ def ours(x, south):
     return (z[j, i] * (1 - fx) + z[j, i + 1] * fx) * (1 - fz) + (z[j + 1, i] * (1 - fx) + z[j + 1, i + 1] * fx) * fz
 
 
+# 4269 is NAD83, the datum the lidar is stored in. Asking in WGS84 (4326) lands about 1.5 m away here.
 def theirs(lon, lat):
-    query = urllib.parse.urlencode({"x": lon, "y": lat, "wkid": 4326, "units": "Meters"})
+    query = urllib.parse.urlencode({"x": lon, "y": lat, "wkid": 4269, "units": "Meters"})
     for attempt in range(4):
         try:
             with urllib.request.urlopen(f"{SERVICE}?{query}", timeout=20) as r:
@@ -58,7 +59,7 @@ def theirs(lon, lat):
                 raise
 
 
-to_lonlat = Transformer.from_crs(meta["origin"]["crs"], 4326, always_xy=True)
+to_lonlat = Transformer.from_crs(meta["origin"]["crs"], 4269, always_xy=True)
 lon, lat = to_lonlat.transform(meta["origin"]["easting"] + xs, meta["origin"]["northing"] - zs)
 with ThreadPoolExecutor(6) as pool:
     answers = list(pool.map(theirs, lon, lat))
@@ -66,4 +67,10 @@ errors = np.array([ours(x, s) - a[0] for x, s, a in zip(xs, zs, answers)])
 rms = math.sqrt((errors**2).mean())
 print(f"{len(errors)} points along Ridge Run, service resolution {sorted({a[1] for a in answers})} m")
 print(f"difference: RMS {rms:.3f} m, mean {errors.mean():+.3f} m, worst {np.abs(errors).max():.3f} m")
+
+# A one-sided error could mean our grid is shifted. Find the sideways shift that fits best.
+shifts = [(math.sqrt(np.mean([(ours(x + dx, s + dz) - a[0]) ** 2 for x, s, a in zip(xs, zs, answers)])), dx, dz)
+          for dx in np.arange(-1.5, 1.6, 0.25) for dz in np.arange(-1.5, 1.6, 0.25)]
+best, dx, dz = min(shifts)
+print(f"best fit: RMS {best:.3f} m if sampled {dx:+.2f} m east, {dz:+.2f} m south")
 sys.exit(rms >= 0.25)

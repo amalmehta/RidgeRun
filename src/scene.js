@@ -1,7 +1,7 @@
 // The 3D scene: snow-covered ground, lake, sky and haze, lit by one sun and the light of the sky.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, abs, acos, attribute, cameraPosition, clamp, dot, exp, float, floor, fract, int, ivec2, max, min, mix,
+  Fn, If, abs, acos, attribute, cameraPosition, clamp, dFdx, dFdy, dot, exp, float, floor, fract, int, ivec2, max, min, mix,
   normalize, positionGeometry, positionWorldDirection, pow, sin, smoothstep, sqrt, texture, textureLoad, uniform,
   uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
@@ -45,7 +45,7 @@ function filtered(t) {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 8;
+  t.anisotropy = 4;
   t.needsUpdate = true;
   return t;
 }
@@ -181,9 +181,25 @@ export class RidgeScene {
       const inset = min(xz.sub(tier.origin), tier.end.sub(xz));
       return smoothstep(0, feather, min(inset.x, inset.y));
     };
-    const blendTiers = (pick, xz) => {
+    /** Reads only the tiers that show at this point. `read(tier, out)` fills the variable `out`. */
+    const blendTiers = (xz, start, read) => {
       const [near, mid, far] = info;
-      return mix(mix(pick(far), pick(mid), cover(mid, xz, FEATHER.mid)), pick(near), cover(near, xz, FEATHER.near));
+      const out = start.toVar();
+      const layer = start.toVar();
+      const wNear = cover(near, xz, FEATHER.near).toVar();
+      const wMid = cover(mid, xz, FEATHER.mid).toVar();
+      If(wNear.lessThan(1), () => {
+        If(wMid.lessThan(1), () => read(far, out));
+        If(wMid.greaterThan(0), () => {
+          read(mid, layer);
+          out.assign(mix(out, layer, wMid));
+        });
+      });
+      If(wNear.greaterThan(0), () => {
+        read(near, layer);
+        out.assign(mix(out, layer, wNear));
+      });
+      return out;
     };
 
     const heightIn = (tier, xz) => {
@@ -193,7 +209,7 @@ export class RidgeScene {
       const at = (x, y) => textureLoad(tier.heights, ivec2(int(i.x.add(x)), int(i.y.add(y)))).r;
       return mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y);
     };
-    const groundHeight = Fn(([xz]) => blendTiers((tier) => heightIn(tier, xz), xz));
+    const groundHeight = Fn(([xz]) => blendTiers(xz, float(0), (tier, out) => out.assign(heightIn(tier, xz))));
 
     // ---- Ground ----
     const square = attribute('square', 'vec4'); // x, z, size, reach
@@ -243,8 +259,19 @@ export class RidgeScene {
       const xz = point.xz;
       const uvOf = (tier) => xz.sub(tier.origin).div(tier.cell).add(0.5).div(tier.size);
       const lightUv = (tier) => xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize);
-      const slope = blendTiers((tier) => texture(tier.slopes, uvOf(tier)).rg, xz).toVar();
-      const light = blendTiers((tier) => texture(tier.light, lightUv(tier)).rg, xz).toVar();
+      // How far one pixel reaches across the ground, worked out before branching as the hardware requires.
+      const across = dFdx(xz).toVar();
+      const down = dFdy(xz).toVar();
+      const both = blendTiers(xz, vec4(0), (tier, out) => {
+        const slopeStep = tier.size.mul(tier.cell);
+        const lightStep = tier.lightSize.mul(tier.lightCell);
+        out.assign(vec4(
+          texture(tier.slopes, uvOf(tier)).grad(across.div(slopeStep), down.div(slopeStep)).rg,
+          texture(tier.light, lightUv(tier)).grad(across.div(lightStep), down.div(lightStep)).rg,
+        ));
+      });
+      const slope = both.xy.toVar();
+      const light = both.zw.toVar();
       const ray = point.sub(cameraPosition);
       const distance = ray.length().toVar();
 
@@ -324,6 +351,18 @@ export class RidgeScene {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Draw close squares first, so the card can skip shading the snow they hide. */
+  nearestFirst(count, { x, z }) {
+    const list = this.squares.array;
+    const rows = [];
+    for (let i = 0; i < count; i++) {
+      const row = list.slice(i * 4, i * 4 + 4);
+      row.away = Math.hypot(row[0] + row[2] / 2 - x, row[1] + row[2] / 2 - z);
+      rows.push(row);
+    }
+    rows.sort((a, b) => a.away - b.away).forEach((row, i) => list.set(row, i * 4));
+  }
+
   /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. */
   render(pose) {
     const { camera, frustum, box } = this;
@@ -339,6 +378,7 @@ export class RidgeScene {
       return frustum.intersectsBox(box);
     });
     this.count = count;
+    this.nearestFirst(count, pose);
     this.ground.geometry.instanceCount = count;
     this.squares.needsUpdate = true;
     this.renderer.render(this.scene, camera);
