@@ -20,7 +20,7 @@ from pathlib import Path
 
 import numpy as np
 from pyproj import Proj, Transformer
-from scipy.ndimage import gaussian_filter, label, map_coordinates
+from scipy.ndimage import distance_transform_edt, label, map_coordinates
 
 from cog import read_window
 
@@ -37,7 +37,7 @@ RIDGE_RUN_WAY = 313466690
 CRS = 26911  # NAD83 / UTM zone 11N, the lidar's own grid, in metres
 ORIGIN = (247640.0, 4311760.0)  # UTM easting, northing of the scene's (0, 0)
 SUN_TIME = datetime(2027, 2, 10, 20, 15, tzinfo=timezone.utc)  # 12:15 PST: a choice
-LAKE_BED_DROP = 12.0  # invented: sinks the lake floor so the water plane covers it
+LAKE_BED_SLOPE, LAKE_BED_DROP = 0.05, 12.0  # invented: a lake floor that deepens gently from the shore, then stays flat
 
 # name, cell size in metres, box in UTM (xmin, ymin, xmax, ymax), step the heights are stored in
 TIERS = [
@@ -274,8 +274,9 @@ def main():
     bounds = [float(gx[lake].min()), float(gy[lake].min()), float(gx[lake].max()), float(gy[lake].max())]
     area = lake.sum() * 40 * 40 / 1e6
     print(f"  lake level {lake_level} m, area {area:.0f} km2")
-    zs[2][lake] -= LAKE_BED_DROP
-    zs[1][np.abs(zs[1] - lake_level) < 0.06] -= LAKE_BED_DROP
+    for tier, water in ((2, lake), (1, np.abs(zs[1] - lake_level) < 0.06)):
+        from_shore = distance_transform_edt(water) * TIERS[tier][1]
+        zs[tier] -= np.minimum(from_shore * LAKE_BED_SLOPE, LAKE_BED_DROP).astype("f4")
 
     lon, lat = to_lonlat.transform(*ORIGIN)
     altitude, azimuth = sun_position(SUN_TIME, lon, lat)

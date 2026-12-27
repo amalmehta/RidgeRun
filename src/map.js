@@ -56,9 +56,11 @@ export class TrailMap {
     const xs = points.map((p) => p[0]);
     const zs = points.map((p) => p[1]);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+    this.left = this.top = 0;
     this.scale = Math.min(w / (x1 - x0 + 500), (h - 130) / (z1 - z0 + 260), 3);
+    this.settle(); // may change the scale, which the centring below depends on
     this.left = (x0 + x1) / 2 - w / 2 / this.scale;
-    this.top = (z0 + z1) / 2 - (h - 60) / 2 / this.scale;
+    this.top = (z0 + z1) / 2 - (h - 90) / 2 / this.scale;
     this.settle();
   }
 

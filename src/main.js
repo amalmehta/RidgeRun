@@ -240,6 +240,8 @@ async function main() {
     traced = null;
     save();
     usePath(trails.ridgeRun);
+    trailMap.rider = trails.ridgeRun[0];
+    trailMap.frame(trails.ridgeRun);
     describe(trailMap.points);
   });
   const ridePath = () => {
@@ -364,11 +366,9 @@ async function main() {
     if (playing && !scrubbing) {
       const was = ride.done;
       ride.step(dt, settings.speed / 3.6);
-      if (ride.done !== was) {
-        showButton();
-        wake();
-      }
+      if (ride.done !== was) wake();
     }
+    showButton();
     scene.render(place(dt));
     showPlace();
     steadyPicture(ms);

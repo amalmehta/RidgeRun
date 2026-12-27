@@ -1,0 +1,28 @@
+# Graphics log
+
+## 2026-12-27: the mountain
+
+**The scene in words.** Ridge Run at 12:15 on a clear February day, about 2,900 m up. The sun stands 37° high in the south, behind you as you face the lake, so slopes tilting away from it go soft blue-grey. The snow is clean and lightly wind-textured. The detail that tells this place from others is the lake itself: deep blue, 1,000 m below, with its real shoreline and the white wall of the west shore behind it.
+
+**Why 3D.** The point is to feel the shape of a real place while moving through it. A map or photo can't do that.
+
+**Library.** Three.js with WebGPU, because it is quick to change and can be shared by link.
+
+**Data.** USGS 3DEP 1 m lidar (CA_SierraNevada_B22) near the run and 1/3 arc-second elevation beyond; OpenStreetMap for the run's line.
+
+**References.** Atmosphere: Bruneton and Neyret (2008), Hillaire (2020). Ground detail: Strugar's CDLOD (2009). Soft light: Ramamoorthi and Hanrahan (2001). No photograph of the run was compared side by side. That is still to do.
+
+**How it was checked.**
+
+- Heights against USGS's separate point service: 0.054 m RMS at 24 points.
+- Lake area from the elevation data alone: 493 km², against about 496 km² published.
+- Sky: bluest overhead, paler at the horizon, and 4 to 20% of all light on flat ground (tested).
+
+**What changed after looking.**
+
+1. The first render was grey. Raised the exposure and changed the tone curve, which had drained the blue from the sky.
+2. Far snow was cream and the horizon slightly green. Added white balance, as a camera would.
+3. Sparkles looked like confetti. Made them pixel-sized and faint.
+4. The shoreline had stair-steps. The lake floor now deepens gradually instead of dropping 12 m at the edge.
+
+**What still gives it away.** With no trees, nothing shows scale. The valley floor by the lake is bare white where there should be forest and a town. The snow has no drifts, tracks or groomer lines.

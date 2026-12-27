@@ -1,0 +1,74 @@
+<!-- ProjectForge explainer at 200fb29 -->
+# How Ridge Run was built
+
+Ridge Run is a web page that moves a camera down a real ski run at Heavenly, Lake Tahoe. It is for anyone curious what a run looks like when rebuilt from survey data. One idea makes it work: the ground is a grid of measured heights, and everything else (the slope you see, the path you follow, where the lake shows) is worked out by asking that grid questions.
+
+## Build history
+
+```mermaid
+flowchart TD
+  A[Spec: a scene to move through, visuals first] --> B[Data check: lidar covers the run]
+  B --> C[Decisions: plain snow with grain, lean toward the lake]
+  C --> D[27 Dec 2026: first working version]
+  D --> E[27 Dec 2026: faster drawing, height check corrected]
+  E --> F[27 Dec 2026: smoother shoreline, map fixes, docs]
+```
+
+- **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
+- **Data check.** The lidar covers the whole run. A line-of-sight test showed the camera would face away from the lake for most of the first 900 m.
+- **Decisions.** Snow stays plain white with a faint invented grain. The camera turns up to 35° toward the lake when it is in sight.
+- **First version.** Ground, lake, sky, ride and map all working.
+- **Faster drawing.** Frame time at 1536 × 864 fell from 20.2 to 11.4 ms by reading only the terrain tiers in view. The height check had been asking in the wrong map datum, about 1.5 m off.
+- **Fixes.** The shoreline lost its stair-steps, and the map frames the whole run.
+
+## Code map
+
+```mermaid
+flowchart TD
+  T[Terrain tools] --> D[Packed data]
+  D --> H[Height lookup]
+  H --> S[Scene]
+  H --> P[Camera path]
+  M[Trail map] --> P
+  P --> S
+```
+
+| Part | File | What it does |
+| --- | --- | --- |
+| Terrain tools | `tools/build_terrain.py` | Crops and packs elevation; bakes shadows |
+| Sky | `src/sky.js`, `tools/bake_sky.js` | Works out sky and haze colours |
+| Height lookup | `src/terrain-data.js` | Height of the snow at any point |
+| Level of detail | `src/lod.js` | Chooses which squares of ground to draw |
+| Camera path | `src/path.js` | Clicks to a smooth ride |
+| Trail map | `src/map.js` | Draws the map; handles tracing |
+| Scene | `src/scene.js` | Draws ground, lake and sky |
+| Page | `src/main.js` | Ride, controls and settings |
+
+## Concepts
+
+```mermaid
+flowchart TD
+  G[Grid of heights] --> N[Slope and light]
+  G --> L[Level of detail]
+  G --> C[Curve plus height]
+  G --> V[Line of sight]
+  A[Scattered sunlight] --> N
+```
+
+- **Slope and light** (`src/scene.js`). Snow is bright where it squarely faces the sun and dimmer where it tilts away. The tilt comes from the height difference between neighbouring grid points.
+- **Level of detail** (`src/lod.js`). Ground is drawn in squares, each twice the size of the last as they get further away. Corners slide between sizes as you approach, so nothing pops or cracks.
+- **Curve plus height** (`src/path.js`). The path is a flat curve through your clicks. The height comes from the grid, smoothed, plus 1.7 m.
+- **Line of sight** (`src/path.js`). March outward from the eye and remember the steepest ground so far. If the water is steeper than that, you can see it.
+- **Scattered sunlight** (`src/sky.js`). Air scatters blue light more than red. The same rule colours the sky, the distant haze and the light in shadows.
+
+## One click, traced
+
+You press M, choose **Trace a new path**, and click on the map.
+
+1. `src/map.js`, `listen`: the pointer lifts without dragging, so `toGround` turns the pixel into metres east and south, and the point is added.
+2. `src/main.js`, `describe`: with two or more points, a draft `RidePath` gives the length and drop shown under the map.
+3. `src/path.js`, `curveThrough`: when you press **Ride this path**, a smooth curve is drawn through every click.
+4. `src/path.js`, `resample` and the `RidePath` constructor: the curve becomes one point per metre, each with snow height, eye height, heading, slope and lean.
+5. `src/path.js`, `lakeFinder`: every 20 m, 90 sight lines look for water and set the turn toward the lake.
+6. `src/main.js`, `frame`: each frame moves the ride forward and asks the path where the camera is.
+7. `src/lod.js`, `select`, then `src/scene.js`, `render`: squares of ground are chosen around that spot and drawn.

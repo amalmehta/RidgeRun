@@ -33,7 +33,7 @@
    "lightWidth": 1237,
    "lightHeight": 1041,
    "lightCell": 2.0,
-   "bytes": 4405937
+   "bytes": 4405936
   },
   {
    "name": "mid",
@@ -48,7 +48,7 @@
    "lightWidth": 1501,
    "lightHeight": 1501,
    "lightCell": 8.0,
-   "bytes": 2415819
+   "bytes": 2414349
   },
   {
    "name": "far",
@@ -63,7 +63,7 @@
    "lightWidth": 1051,
    "lightHeight": 951,
    "lightCell": 80.0,
-   "bytes": 3273260
+   "bytes": 3277198
   }
  ]
 }

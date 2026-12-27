@@ -72,7 +72,7 @@ A traced path and the settings live in `localStorage`. Nothing else is kept.
 | Slopes in a texture | Normals per vertex | Full detail at any distance, and slopes average correctly when shrunk |
 | Shadows baked ahead of time | Live shadow maps | The sun never moves, and baked shadows reach 15 km without artefacts |
 | Sky from scattering physics | A gradient or photo | The haze and the blue in shadows come from the same calculation, so they agree |
-| Lake floor sunk 12 m under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
+| Lake floor sloping down under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
 | Elevation profile as the scrubber | A plain progress bar | It shows the shape of the run and where you are on it |
 
 The one non-obvious idea is the gaze that knows where the lake is. The obvious version points the camera straight ahead, which looks away from the lake for most of the first 900 m.

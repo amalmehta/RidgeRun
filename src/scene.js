@@ -11,7 +11,7 @@ import { FEATHER } from './terrain-data.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
-const EXPOSURE = 5.2; // set by eye so sunlit snow is bright but keeps its shape
+const EXPOSURE = 4.9; // set by eye so sunlit snow is bright but keeps its shape
 const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
 export const FIELD_OF_VIEW = 52;
@@ -101,7 +101,8 @@ export class RidgeScene {
   }
 
   async start() {
-    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+    const older = new URLSearchParams(location.search).has('webgl'); // ?webgl tries the fallback on purpose
+    const adapter = older ? null : await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
     this.renderer = new THREE.WebGPURenderer({
       canvas: this.canvas,
       antialias: true,
