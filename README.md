@@ -2,6 +2,8 @@
 
 Glide down Ridge Run at Heavenly, Lake Tahoe, on ground rebuilt from real lidar, in your browser.
 
+**[Ride it](https://amalmehta.github.io/RidgeRun/)**
+
 ![The view from Ridge Run over Lake Tahoe](docs/images/ride.jpg)
 
 The camera follows the run and turns gently toward the lake whenever the lake is in sight. Drag to look around, or press M to click out your own path on the map.

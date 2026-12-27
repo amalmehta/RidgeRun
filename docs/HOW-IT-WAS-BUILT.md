@@ -1,4 +1,4 @@
-<!-- ProjectForge explainer at 200fb29 -->
+<!-- ProjectForge explainer at c7f2fe5 -->
 # How Ridge Run was built
 
 Ridge Run is a web page that moves a camera down a real ski run at Heavenly, Lake Tahoe. It is for anyone curious what a run looks like when rebuilt from survey data. One idea makes it work: the ground is a grid of measured heights, and everything else (the slope you see, the path you follow, where the lake shows) is worked out by asking that grid questions.
