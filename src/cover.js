@@ -7,6 +7,8 @@ import { gunzip } from './terrain-data.js';
 export const COVER_STEP = 5; // percent; as in tools/build_cover.py
 export const BELT = 1800; // metres
 export const BELT_FADE = 700; // planted trees thin out, and the colour takes over, across this last part
+const EDGE = 1; // metres just inside the lidar area where no lidar trees are kept; as in tools/build_trees.py
+const LIFT_CLEARANCE = 6; // metres each side of a lift line; as in tools/build_trees.py
 const SHORTEST = 6; // metres; shorter trees can't be seen from this far
 
 // The map reads low: checked against the lidar trees around the run, these turn its percentage into
@@ -43,11 +45,32 @@ export function planted(near, x, z) {
   return t * t * (3 - 2 * t);
 }
 
+/** Answers whether a point is under a lift. lifts: [{line: [[x, z], ...]}, ...] */
+export function underLift(lifts) {
+  const size = 1;
+  const key = (x, z) => Math.floor(x / size) * 1000003 + Math.floor(z / size);
+  const cells = new Set();
+  for (const { line } of lifts)
+    for (let k = 1; k < line.length; k++) {
+      const [[ax, az], [bx, bz]] = [line[k - 1], line[k]];
+      const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / size) || 1;
+      for (let i = 0; i <= steps; i++) {
+        const x = ax + ((bx - ax) * i) / steps;
+        const z = az + ((bz - az) * i) / steps;
+        for (let u = -LIFT_CLEARANCE; u <= LIFT_CLEARANCE; u += size)
+          for (let v = -LIFT_CLEARANCE; v <= LIFT_CLEARANCE; v += size)
+            if (Math.hypot(u, v) <= LIFT_CLEARANCE) cells.add(key(x + u, z + v));
+      }
+    }
+  return (x, z) => cells.has(key(x, z));
+}
+
 /**
  * Trees for the belt around the lidar area, block by block. Each borrows its height and width from a random
  * lidar tree. The same seed always plants the same forest.
  */
-export function plantBelt(trees, cover, near) {
+export function plantBelt(trees, cover, near, lifts = []) {
+  const cleared = underLift(lifts);
   let seed = 20270210;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const models = [];
@@ -71,8 +94,9 @@ export function plantBelt(trees, cover, near) {
         const px = left + random() * BLOCK;
         const pz = top + random() * BLOCK;
         const chance = random();
-        if (near.inset(px, pz) > 0) continue;
+        if (near.inset(px, pz) > EDGE) continue;
         if (chance * most >= ((treesPerHectare(cover.at(px, pz)) * BLOCK * BLOCK) / 1e4) * planted(near, px, pz)) continue;
+        if (cleared(px, pz)) continue;
         x.push(px);
         z.push(pz);
         model.push(models[Math.floor(random() * models.length)]);

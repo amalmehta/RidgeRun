@@ -60,8 +60,8 @@ function findBlocks({ count, x, y, z, tall }, near) {
 }
 
 export class Forest {
-  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them. */
-  constructor(trees, terrain, cover) {
+  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. */
+  constructor(trees, terrain, cover, lifts) {
     Object.assign(this, trees);
     this.near = terrain.near;
     this.cover = cover;
@@ -69,7 +69,8 @@ export class Forest {
     this.hidden = new Uint8Array(this.count);
     for (let i = 0; i < this.count; i++) this.y[i] = terrain.heightAt(this.x[i], this.z[i]);
     this.blocks = findBlocks(this, this.near);
-    this.belt = cover ? plantBelt(trees, cover, this.near) : { count: 0 };
+    this.belt = cover ? plantBelt(trees, cover, this.near, lifts) : { count: 0 };
+    this.belt.hidden = new Uint8Array(this.belt.count);
     if (cover) {
       this.belt.y = Float32Array.from(this.belt.x, (x, i) => terrain.heightAt(x, this.belt.z[i]));
       this.beltBlocks = findBlocks(this.belt, this.near);
@@ -82,7 +83,6 @@ export class Forest {
 
   /** Leave out the trees a path runs through. Returns how many. */
   clear(line) {
-    this.hidden.fill(0);
     const cells = new Map();
     const size = 8;
     const key = (x, z) => Math.floor(x / size) * 100003 + Math.floor(z / size);
@@ -92,16 +92,19 @@ export class Forest {
       cells.get(k).push(p);
     }
     let gone = 0;
-    for (let i = 0; i < this.count; i++) {
-      const room = this.wide[i] + ROOM;
-      search: for (let a = -1; a <= 1; a++)
-        for (let b = -1; b <= 1; b++)
-          for (const [x, z] of cells.get(key(this.x[i] + a * size, this.z[i] + b * size)) ?? [])
-            if ((x - this.x[i]) ** 2 + (z - this.z[i]) ** 2 < room * room) {
-              this.hidden[i] = 1;
-              gone++;
-              break search;
-            }
+    for (const t of [this, this.belt]) {
+      t.hidden.fill(0);
+      for (let i = 0; i < t.count; i++) {
+        const room = t.wide[i] + ROOM;
+        search: for (let a = -1; a <= 1; a++)
+          for (let b = -1; b <= 1; b++)
+            for (const [x, z] of cells.get(key(t.x[i] + a * size, t.z[i] + b * size)) ?? [])
+              if ((x - t.x[i]) ** 2 + (z - t.z[i]) ** 2 < room * room) {
+                t.hidden[i] = 1;
+                gone++;
+                break search;
+              }
+      }
     }
     return gone;
   }
@@ -133,7 +136,7 @@ export class Forest {
   }
 }
 
-export async function loadForest(base, terrain) {
+export async function loadForest(base, terrain, lifts) {
   const [trees, cover] = await Promise.all([gunzip(`${base}trees.bin`), loadCover(`${base}cover.bin`, terrain.far)]);
-  return new Forest(unpackTrees(trees, terrain.near), terrain, cover);
+  return new Forest(unpackTrees(trees, terrain.near), terrain, cover, lifts);
 }

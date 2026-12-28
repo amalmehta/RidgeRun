@@ -23,6 +23,7 @@ from lidar_points import canopy
 
 CELL = 0.5  # metres per canopy cell
 SHORTEST = 2.5  # metres; shorter plants would be under the snow or read as noise
+EDGE = 1.0  # metres; the same as in src/cover.js
 SPIKE = 4.0  # metres
 LIFT_CLEARANCE = 6.0  # metres each side of a lift line: cables, chairs and towers, in a corridor kept clear of trees
 BLOCK = 64  # metres; the same as in src/forest.js, along with the three steps below
@@ -63,6 +64,8 @@ def find_trees(top, points, split, roof, lifts):
     lower = np.where(rank[pairs[:, 0]] < rank[pairs[:, 1]], pairs[:, 0], pairs[:, 1])
     keep = np.ones(len(i), bool)
     keep[lower[apart <= reach[lower]]] = False
+    # Crowns cut off at the edge of the area each leave a false peak there. src/cover.js plants this strip instead.
+    keep &= (np.minimum(i, w - 1 - i) >= EDGE / CELL) & (np.minimum(j, h - 1 - j) >= EDGE / CELL)
     i, j = i[keep], j[keep]
     label = np.zeros(top.shape, "i4")
     label[j, i] = np.arange(1, len(i) + 1)

@@ -70,9 +70,9 @@ The turn toward the lake is worked out along the whole path when it loads. From 
 1. The 2022 lidar holds about 7 points per square metre here. Subtracting the ground from each gives height above ground.
 2. The highest point in each half metre makes a canopy map. Every peak at least 2.5 m tall that stands clear of taller neighbours is a tree.
 3. The canopy is divided among the peaks like land among river basins. Each share gives a crown width, held between 10% and 30% of the tree's height.
-4. Anything within 6 m of a lift line is left out, since cables, chairs and towers look like trees to the lidar. A few hundred real trees may go with them. So are lone stray echoes, and tall things that rarely split a laser pulse, such as roofs and rock.
+4. Anything within 1 m of the area's edge is dropped, since crowns cut off there leave false peaks. Anything within 6 m of a lift line is left out, since cables, chairs and towers look like trees to the lidar. A few hundred real trees may go with them. So are lone stray echoes, and tall things that rarely split a laser pulse, such as roofs and rock.
 
-The points line up with the scene's ground to 0.01 m sideways and 0.06 m in height. Trees touching at the top can merge into one, and small ones under big ones are missed, so 133,269 is likely an undercount.
+The points line up with the scene's ground to 0.01 m sideways and 0.06 m in height. Trees touching at the top can merge into one, and small ones under big ones are missed, so 132,633 is likely an undercount.
 
 Shadows are drawn once per path into a half-metre map that stores how high the shade reaches above the snow. One map then shades both the snow and any branch below that height.
 
@@ -82,7 +82,7 @@ A tree whose branches come within 0.8 m of the camera's path is left out for tha
 
 The lidar trees stop about 500 m from the run. Past them, the only guide is a map giving the share of each 30 m square under trees.
 
-1. **To 1.8 km past the lidar area**, single trees are planted at random until each spot has the density the map asks for. Each borrows its size from a random lidar tree. There are about 406,000.
+1. **To 1.8 km past the lidar area**, single trees are planted at random until each spot has the density the map asks for. Each borrows its size from a random lidar tree. There are about 406,000. They cast no shadows of their own; the snow among them is darkened evenly instead.
 2. **Beyond that**, the ground is coloured as forest. The lower the angle you look from, the more the crowns hide the snow, so the share of dark colour depends on the view. The two overlap over 700 m.
 
 The map reads low: where it says 30%, the lidar found 45% of the ground under branches. Both cover the area around the run, so the lidar sets the correction. The two agree square by square with a correlation of 0.68.
@@ -138,7 +138,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Download: about 12 MB.
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
-- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: about 6 ms at 0.75 and 1.25 pixel density, 9 to 11 ms at 2. About one frame in 14 refreshes the list of trees and takes up to about 16 ms. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
+- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: 6 to 10 ms at 1.25 pixel density. About one frame in 14 refreshes the list of trees and takes about 18 ms, now and then 25 to 40. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
 
 **Known limits.** Frame rate on screen has not been measured. Safari has not been tried. The mapped line may be a few metres off the real run.
 

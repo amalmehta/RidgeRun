@@ -116,17 +116,15 @@ export class Trees {
       const spans = this.blocks.map((b) => [end, (end += Math.ceil((b.end - b.start) / one))]);
       return { spans, source: new Float32Array(end * STRIDE) };
     });
-    this.thinOut(this.blocks.length);
     this.box = new THREE.Box3();
     this.wide = new THREE.PerspectiveCamera();
     this.frustum = new THREE.Frustum();
   }
 
-  /** Fill the thinned copies of the first `count` blocks. */
-  thinOut(count) {
+  thinOut() {
     this.thin.forEach(({ spans, source }, level) => {
       const { one, wider } = THIN[level];
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < this.blocks.length; i++) {
         let to = spans[i][0] * STRIDE;
         for (let k = this.blocks[i].start; k < this.blocks[i].end; k += one, to += STRIDE) {
           for (let m = 0; m < STRIDE; m++) source[to + m] = this.source[k * STRIDE + m];
@@ -139,11 +137,13 @@ export class Trees {
   /** Call after forest.clear(): redraws the shadows without the trees that were left out. */
   update(renderer) {
     const { forest, source, shadeScene } = this;
-    for (let i = 0; i < forest.count; i++) {
-      source[i * STRIDE + 3] = forest.hidden[i] ? 0 : forest.tall[i];
-      source[i * STRIDE + 4] = forest.hidden[i] ? 0 : forest.wide[i];
-    }
-    this.thinOut(forest.blocks.length);
+    let k = 3;
+    for (const t of [forest, forest.belt])
+      for (let i = 0; i < t.count; i++, k += STRIDE) {
+        source[k] = t.hidden[i] ? 0 : t.tall[i];
+        source[k + 1] = t.hidden[i] ? 0 : t.wide[i];
+      }
+    this.thinOut();
     this.casters.needsUpdate = true;
     this.chosen = null;
     const colour = renderer.getClearColor(new THREE.Color());
@@ -225,6 +225,9 @@ export class Trees {
       const geometry = shape(detail);
       const data = new THREE.InstancedInterleavedBuffer(new Float32Array(Math.min(this.count, detail.room ?? Infinity) * STRIDE), STRIDE);
       // Not marked dynamic: Three.js would send all of it again every frame, changed or not.
+      // Two attributes share this buffer. Three.js forgets the changed range after sending the first and would
+      // then send all 13 MB for the second, so the range is kept here until choose() replaces it.
+      data.clearUpdateRanges = () => {};
       geometry.setAttribute('place', new THREE.InterleavedBufferAttribute(data, 4, 0));
       geometry.setAttribute('build', new THREE.InterleavedBufferAttribute(data, 2, 4));
 
@@ -363,7 +366,7 @@ export class Trees {
     }
     levels.forEach((l, i) => {
       l.geometry.instanceCount = used[i];
-      l.data.clearUpdateRanges();
+      l.data.updateRanges.length = 0;
       l.data.addUpdateRange(0, used[i] * STRIDE);
       l.data.needsUpdate = true;
     });

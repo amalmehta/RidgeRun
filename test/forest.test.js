@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { Cover } from '../src/cover.js';
 import { BLOCK, Forest, shadeTop, unpackTrees } from '../src/forest.js';
 import { lakeFinder } from '../src/path.js';
 import { Tier } from '../src/terrain-data.js';
@@ -43,6 +44,16 @@ test('trees on the path are left out, and come back for another path', () => {
   assert.deepEqual([...f.hidden], [1, 0]);
   assert.equal(f.clear([[10, 10], [11, 10]]), 0);
   assert.deepEqual([...f.hidden], [0, 0]);
+});
+
+test('a path that swings past the lidar area clears the planted trees too', () => {
+  const far = { x: -4000, z: -4000, width: 201, height: 201, cell: 40 };
+  const f = new Forest({ count: 1, x: Float32Array.of(100), z: Float32Array.of(100), tall: Float32Array.of(12), wide: Float32Array.of(2), y: new Float32Array(1) },
+    flat, new Cover(new Uint8Array(201 * 201).fill(10), far));
+  const line = Array.from({ length: 200 }, (_, i) => [250, i]);
+  assert.ok(f.clear(line) > 5);
+  for (let i = 0; i < f.belt.count; i++)
+    if (!f.belt.hidden[i] && f.belt.z[i] > 0 && f.belt.z[i] < 199) assert.ok(Math.abs(f.belt.x[i] - 250) > f.belt.wide[i] + 0.7);
 });
 
 test('a wall of trees hides the lake, and a gap in it does not', () => {

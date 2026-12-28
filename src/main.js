@@ -48,7 +48,7 @@ async function main() {
     }),
     loadSky(`${base}sky.bin`),
   ]);
-  const forest = await loadForest(base, terrain);
+  const forest = await loadForest(base, terrain, trails.lifts);
   loaded = true;
   const height = (x, z) => terrain.heightAt(x, z);
   const lakeAt = lakeFinder(terrain, forest);

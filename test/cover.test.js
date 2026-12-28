@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
-import { BELT, Cover, plantBelt, planted, treesPerHectare } from '../src/cover.js';
+import { BELT, Cover, plantBelt, planted, underLift, treesPerHectare } from '../src/cover.js';
 import { unpackTrees } from '../src/forest.js';
 import { Tier } from '../src/terrain-data.js';
 
@@ -15,12 +15,21 @@ test('the belt matches the map: right density, nothing on bare ground or among t
   const belt = plantBelt(trees, uniform(8), near); // 40 percent
   let inside = 0;
   for (let i = 0; i < belt.count; i++) {
-    assert.ok(near.inset(belt.x[i], belt.z[i]) <= 0);
+    assert.ok(near.inset(belt.x[i], belt.z[i]) <= 1); // the lidar trees stop 1 m short of the edge
     assert.equal(belt.tall[i], 12); // too short to see from afar, the 3 m tree is never copied
     if (belt.x[i] > 300 && belt.x[i] < 800 && belt.z[i] > -300 && belt.z[i] < 500) inside++;
   }
   assert.ok(Math.abs(inside / 40 / treesPerHectare(40) - 1) < 0.05, `${inside / 40} per hectare`);
   assert.equal(plantBelt(trees, uniform(0), near).count, 0);
+});
+
+test('no trees are planted under a lift', () => {
+  const lifts = [{ line: [[300, -500], [700, 600]] }];
+  const cleared = underLift(lifts);
+  assert.ok(cleared(500, 50) && cleared(504, 50) && !cleared(515, 50));
+  const all = plantBelt(trees, uniform(8), near);
+  const kept = plantBelt(trees, uniform(8), near, lifts);
+  assert.ok(kept.count < all.count && kept.x.every((x, i) => !cleared(x, kept.z[i])));
 });
 
 test('the same forest is planted every time', () => {

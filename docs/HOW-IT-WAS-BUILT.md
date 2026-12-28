@@ -22,7 +22,7 @@ flowchart TD
 - **First version.** Ground, lake, sky, ride and map all working.
 - **Faster drawing.** Frame time at 1536 × 864 fell from 20.2 to 11.4 ms by reading only the terrain tiers in view. The height check had been asking in the wrong map datum, about 1.5 m off.
 - **Fixes.** The shoreline lost its stair-steps, and the map frames the whole run.
-- **Forest.** 133,269 trees found in the lidar points, each at its measured place and height. The turn toward the lake now waits for a gap in the trees.
+- **Forest.** 132,633 trees found in the lidar points, each at its measured place and height. The turn toward the lake now waits for a gap in the trees.
 - **Lakeshore.** Beyond the lidar, forest follows a national tree-cover map: planted trees for 1.8 km, then coloured ground to the horizon.
 
 ## Code map
