@@ -10,7 +10,7 @@ export const BLOCK = 64; // metres; trees are stored and drawn in square blocks 
 export const SHADE_CELL = 0.5; // metres per shadow texel
 export const SHADE_TOP = 60; // metres; the shadow height stored as 255
 const ROOM = 0.8; // metres kept clear between the camera and a branch
-const SIGHT_CELL = 2;
+const SIGHT_CELL = 1;
 
 /** Columns of x, z (16 bits each), height and crown radius (8 bits each), measured from the near tier's corner. */
 export function unpackTrees(bytes, near) {
@@ -108,8 +108,8 @@ export class Forest {
       for (let j = Math.max(0, Math.round(tz - r)); j < Math.min(h, Math.round(tz + r)); j++)
         for (let i = Math.max(0, Math.round(tx - r)); i < Math.min(w, Math.round(tx + r)); i++) {
           const away = Math.hypot(i + 0.5 - tx, j + 0.5 - tz) / r;
-          const top = this.tall[t] * Math.max(0, 1 - Math.max(0, away - 0.35));
-          if (away < 1.2) this.sight[j * w + i] = Math.max(this.sight[j * w + i], Math.min(255, top * 4));
+          const top = this.tall[t] * (1 - away);
+          if (top > 0) this.sight[j * w + i] = Math.max(this.sight[j * w + i], Math.min(255, top * 4));
         }
     }
   }

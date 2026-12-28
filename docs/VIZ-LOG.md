@@ -40,4 +40,4 @@
 3. Shadows smeared into stripes on the far ridge. They now stop at the edge of the detailed area.
 4. A black spike stood over the forest. It was a stray laser echo, now filtered out.
 
-**What still gives it away.** Every tree is the same narrow conifer, and the forest stops about 1 km from the run.
+**What still gives it away.** Every tree is the same narrow conifer, and the forest stops about 500 m from the run.

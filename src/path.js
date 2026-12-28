@@ -174,7 +174,7 @@ export function lakeFinder(terrain, forest) {
   const EARTH = 2 * 6371000 * 1.15; // twice the radius, allowing for air bending light downward
   const distances = [];
   // Short steps while there may be trees to hit, then longer and longer ones.
-  for (let d = forest ? 4 : 15; d < 42000; d += forest && d < 600 ? 3 : d * 0.055) distances.push(d);
+  for (let d = forest ? 4 : 15; d < 42000; d += forest && d < 600 ? 1 : d * 0.055) distances.push(d);
   return (x, y, z) => {
     let sx = 0;
     let sz = 0;

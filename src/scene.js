@@ -319,12 +319,12 @@ export class RidgeScene {
     this.ground.frustumCulled = false;
     this.scene.add(this.ground);
 
-    // ---- Trees, which all stand in the near tier ----
+    // ---- Trees, which all stand within the near tier ----
     const lightAt = (xz) => {
       const near = info[0];
       return texture(near.light, xz.sub(near.origin).div(near.lightCell).add(0.5).div(near.lightSize)).level(0).rg;
     };
-    this.scene.add(this.trees.build({ toSun, sunlight, around, throughAir, lightAt, nearHeight: (xz) => heightIn(info[0], xz), snow: SNOW, curve: EARTH_CURVE }));
+    this.scene.add(this.trees.build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow: SNOW, curve: EARTH_CURVE }));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };

@@ -165,8 +165,8 @@ export class Trees {
   }
 
   /** light: the scene's shared shading pieces. Returns what to add to the scene. */
-  build({ toSun, sunlight, around, throughAir, lightAt, nearHeight, snow, curve }) {
-    this.buildShade(nearHeight);
+  build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow, curve }) {
+    this.buildShade(groundHeight);
     const group = new THREE.Group();
     this.levels = DETAIL.map((detail) => {
       const geometry = shape(detail);
