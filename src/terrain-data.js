@@ -1,7 +1,7 @@
 // Loads the packed elevation tiers and answers "how high is the ground at (x, z)?" on the CPU.
 // Scene coordinates are metres: x east, z south, y up, from the origin in terrain.json.
 
-async function gunzip(url, onBytes) {
+export async function gunzip(url, onBytes) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Could not load ${url} (${response.status})`);
   const counted = response.body.pipeThrough(

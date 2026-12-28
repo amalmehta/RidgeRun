@@ -12,6 +12,7 @@ flowchart TD
   C --> D[27 Dec 2026: first working version]
   D --> E[27 Dec 2026: faster drawing, height check corrected]
   E --> F[27 Dec 2026: smoother shoreline, map fixes, docs]
+  F --> G[27 Dec 2026: the real forest, from lidar points]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -20,6 +21,7 @@ flowchart TD
 - **First version.** Ground, lake, sky, ride and map all working.
 - **Faster drawing.** Frame time at 1536 × 864 fell from 20.2 to 11.4 ms by reading only the terrain tiers in view. The height check had been asking in the wrong map datum, about 1.5 m off.
 - **Fixes.** The shoreline lost its stair-steps, and the map frames the whole run.
+- **Forest.** 133,269 trees found in the lidar points, each at its measured place and height. The turn toward the lake now waits for a gap in the trees.
 
 ## Code map
 
@@ -38,6 +40,8 @@ flowchart TD
 | Terrain tools | `tools/build_terrain.py` | Crops and packs elevation; bakes shadows |
 | Sky | `src/sky.js`, `tools/bake_sky.js` | Works out sky and haze colours |
 | Height lookup | `src/terrain-data.js` | Height of the snow at any point |
+| Tree finder | `tools/build_trees.py`, `tools/lidar_points.py` | Finds each tree in the lidar points |
+| Forest | `src/forest.js`, `src/trees.js` | Shade, sight lines and drawing |
 | Level of detail | `src/lod.js` | Chooses which squares of ground to draw |
 | Camera path | `src/path.js` | Clicks to a smooth ride |
 | Trail map | `src/map.js` | Draws the map; handles tracing |
@@ -69,6 +73,6 @@ You press M, choose **Trace a new path**, and click on the map.
 2. `src/main.js`, `describe`: with two or more points, a draft `RidePath` gives the length and drop shown under the map.
 3. `src/path.js`, `curveThrough`: when you press **Ride this path**, a smooth curve is drawn through every click.
 4. `src/path.js`, `resample` and the `RidePath` constructor: the curve becomes one point per metre, each with snow height, eye height, heading, slope and lean.
-5. `src/path.js`, `lakeFinder`: every 20 m, 90 sight lines look for water and set the turn toward the lake.
+5. `src/path.js`, `lakeFinder`: every 20 m, 90 sight lines look for water between the trees and set the turn toward the lake.
 6. `src/main.js`, `frame`: each frame moves the ride forward and asks the path where the camera is.
 7. `src/lod.js`, `select`, then `src/scene.js`, `render`: squares of ground are chosen around that spot and drawn.

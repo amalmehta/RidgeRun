@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test 'test/*.test.js'",
-    "terrain": "uv run tools/build_terrain.py && node tools/bake_sky.js",
+    "terrain": "uv run tools/build_terrain.py && uv run tools/build_trees.py && node tools/bake_sky.js",
     "check-terrain": "uv run tools/check_terrain.py"
   },
   "dependencies": {

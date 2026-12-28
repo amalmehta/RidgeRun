@@ -10,9 +10,9 @@ The camera follows the run and turns gently toward the lake whenever the lake is
 
 ![The trail map, with Ridge Run in blue](docs/images/map.jpg)
 
-**Real:** the ground (USGS lidar, one height per metre near the run), the peaks, the shoreline and the midday February sun.
+**Real:** the ground (USGS lidar, one height per metre near the run), the peaks, the shoreline, the midday February sun, and where each of 133,000 trees stands, how tall it is and how wide.
 **Approximate:** sky colour, haze and shadows.
-**Invented:** the snow's fine grain and sparkle. There are no trees, moguls or groomer lines yet.
+**Invented:** the snow's fine grain and sparkle, and the shape of each tree and the snow on it. There are no moguls or groomer lines yet, and no forest beyond the 2.5 × 2.1 km around the run.
 
 Shipped heights differ from USGS's own point service by 0.05 m (RMS) at 24 points along the run.
 
@@ -35,4 +35,4 @@ It needs a browser with WebGPU, such as a recent Chrome, Edge or Safari, and fal
 
 ## Sources
 
-Elevation: U.S. Geological Survey, 3D Elevation Program (public domain). Runs and lifts: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. Lettering: Overpass, under the SIL Open Font License.
+Elevation and trees: U.S. Geological Survey, 3D Elevation Program (public domain). Runs and lifts: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the ODbL. Lettering: Overpass, under the SIL Open Font License.

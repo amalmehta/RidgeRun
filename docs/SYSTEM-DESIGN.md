@@ -7,8 +7,12 @@ flowchart TD
   usgs[USGS lidar and 10 m elevation] --> build[tools/build_terrain.py]
   osm[OpenStreetMap runs and lifts] --> build
   build --> data[public/data]
+  points[USGS lidar points] --> find[tools/build_trees.py] --> data
   sun[Sun position] --> bake[tools/bake_sky.js] --> data
   data --> terrain[terrain-data.js: heights]
+  data --> forest[forest.js: trees, shade, sight lines]
+  forest --> trees[trees.js: drawing] --> scene
+  forest --> path
   terrain --> scene[scene.js: ground, lake, sky]
   terrain --> path[path.js: camera move]
   map[map.js: clicked points] --> path
@@ -21,9 +25,13 @@ flowchart TD
 | --- | --- |
 | `tools/cog.py` | Reads only the needed squares of a large USGS file over HTTP |
 | `tools/build_terrain.py` | Crops, reprojects and packs elevation; finds the lake; bakes shadow and sky openness |
+| `tools/lidar_points.py` | Reads the lidar points and boils them down to a map of canopy height |
+| `tools/build_trees.py` | Finds each tree's place, height and crown width |
 | `tools/bake_sky.js` | Works out the sky's colour for the fixed sun |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
 | `src/terrain-data.js` | Unpacks the files; answers "how high is the ground here?" |
+| `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
+| `src/trees.js` | Draws the trees at three levels of detail, and their shadow map |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
 | `src/path.js` | Clicked points to a smooth camera move, with the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
@@ -32,7 +40,7 @@ flowchart TD
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
-`lod.js`, `path.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
+`lod.js`, `path.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
 
 ## From a grid of heights to a slope you can see
 
@@ -50,7 +58,20 @@ Step 3 uses the full 1 m detail even where the triangles are coarse, which is wh
 3. That height is smoothed over about 5 m, the way legs absorb bumps, and eye height (1.7 m) is added.
 4. Wherever a bump would bring the snow too close, the camera is lifted.
 
-The turn toward the lake is worked out along the whole path when it loads. From a point every 20 m, 90 sight lines are marched across the terrain to see where water is visible. The camera turns up to 35° that way, and not at all if the lake is behind.
+The turn toward the lake is worked out along the whole path when it loads. From a point every 20 m, 90 sight lines are marched across the terrain and trees to see where water is visible. The camera turns up to 35° that way, and not at all if the lake is behind.
+
+## Finding and drawing the trees
+
+1. The 2022 lidar holds about 7 points per square metre here. Subtracting the ground from each gives height above ground.
+2. The highest point in each half metre makes a canopy map. Every peak at least 2.5 m tall that stands clear of taller neighbours is a tree.
+3. The canopy is divided among the peaks like land among river basins. Each share gives a crown width, held between 10% and 30% of the tree's height.
+4. Lift lines (6 m each side), roofs and lone stray echoes are left out.
+
+The points line up with the scene's ground to 0.01 m sideways and 0.06 m in height. Trees touching at the top can merge into one, and small ones under big ones are missed, so 133,269 is likely an undercount.
+
+Shadows are drawn once per path into a half-metre map that stores how high the shade reaches above the snow. One map then shades both the snow and any branch below that height.
+
+A tree within 0.8 m of the camera's path is left out for that ride. None stands on the mapped run.
 
 ## Data
 
@@ -71,6 +92,7 @@ A traced path and the settings live in `localStorage`. Nothing else is kept.
 | Three.js with WebGPU, WebGL 2 as fallback | Native Metal | Faster to change, and a link can be shared |
 | CDLOD (Strugar, 2009) | One big mesh | 5 million lidar points is too many triangles; this draws detail only near the camera |
 | Slopes in a texture | Normals per vertex | Full detail at any distance, and slopes average correctly when shrunk |
+| Real trees from lidar points | Trees scattered by rule | The forest edges and gaps are Ridge Run's own |
 | Shadows baked ahead of time | Live shadow maps | The sun never moves, and baked shadows reach 15 km without artefacts |
 | Sky from scattering physics | A gradient or photo | The haze and the blue in shadows come from the same calculation, so they agree |
 | Lake floor sloping down under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
@@ -86,15 +108,17 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 
 - **Measured:** heights, shoreline, lake level, sun position.
 - **Approximate:** sky and haze, snow and water reflectance, air refraction (a 15% larger Earth). Exposure is set by eye.
-- **Invented:** snow grain and sparkle. The haze is a third of the standard amount, for a clear winter day.
+- **Measured in 2022:** each tree's place, height and crown width.
+- **Invented:** snow grain and sparkle; tree shape and the snow on it. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
 - `npm test`: path, level of detail (including cracks between squares), sky, unpacking, sharpness, and the real ride.
 - On the real run: eye 1.33 to 2.08 m above the snow, at most 2.86 m from the mapped line, 156 s from top to bottom.
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
-- Download: 11.1 MB.
-- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: 8.3 ms at 0.75 pixel density, 11.4 ms at 1.25, 17.9 ms at 2. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
+- Download: about 12 MB.
+- Tree shadow map: within 0.13 m of the tested formula at 1,452 spots.
+- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: 6 to 9 ms at 0.75 pixel density, 8 to 12 ms at 1.25, 11 to 14 ms at 2, at four spots including the densest forest. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
 
 **Known limits.** Frame rate on screen has not been measured. Safari has not been tried. The mapped line may be a few metres off the real run.
 
@@ -104,7 +128,8 @@ There are no accounts, no personal data, no analytics and no third-party request
 
 ## Later steps, and what they would change
 
-- **Trees, moguls, groomer lines:** drawn on top of `groundHeight`; moguls also change it, in both `terrain-data.js` and `scene.js`.
+- **Forest to the lakeshore:** needs land-cover data, as the lidar trees stop at the near tier's edge.
+- **Moguls, groomer lines:** moguls change `groundHeight`, in both `terrain-data.js` and `scene.js`.
 - **Carving physics:** replaces `Ride` in `path.js`. The physics can use `heightAt` directly.
 - **Other times of day:** needs shadows and sky rebaked, or live shadows.
 - **More runs:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

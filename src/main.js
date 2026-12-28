@@ -1,5 +1,6 @@
 // Starts the app and connects the scene, the ride, the map and the controls.
 import './style.css';
+import { loadForest } from './forest.js';
 import { TrailMap } from './map.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample } from './path.js';
 import { RidgeScene } from './scene.js';
@@ -47,9 +48,10 @@ async function main() {
     }),
     loadSky(`${base}sky.bin`),
   ]);
+  const forest = await loadForest(`${base}trees.bin`, terrain);
   loaded = true;
   const height = (x, z) => terrain.heightAt(x, z);
-  const lakeAt = lakeFinder(terrain);
+  const lakeAt = lakeFinder(terrain, forest);
   let { settings, path: traced } = readStore(terrain.near);
   const save = () => {
     $('forget').textContent = 'Delete my path and settings';
@@ -60,7 +62,7 @@ async function main() {
     }
   };
 
-  const scene = new RidgeScene($('view'), terrain, sky);
+  const scene = new RidgeScene($('view'), terrain, sky, forest);
   await scene.start();
 
   // ---- The ride ----
@@ -71,6 +73,9 @@ async function main() {
   const pose = {};
 
   const usePath = (points) => {
+    forest.clear(new RidePath(points, height).line);
+    forest.mapSight();
+    scene.trees.update(scene.renderer);
     path = new RidePath(points, height, lakeAt);
     ride = new Ride(path.length);
     drawProfile();
@@ -397,7 +402,7 @@ async function main() {
   setTimeout(() => ($('opening').hidden = true), 800);
   wake();
   if (import.meta.env.DEV || new URLSearchParams(location.search).has('check'))
-    window.ridgeRun = { scene, terrain, look, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { scene, forest, terrain, look, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
 }
 

@@ -8,6 +8,7 @@ import {
 import { GRID, MORPH_START, Quadtree } from './lod.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { FEATHER } from './terrain-data.js';
+import { Trees } from './trees.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
@@ -90,10 +91,11 @@ function grainTexture() {
 }
 
 export class RidgeScene {
-  constructor(canvas, terrain, sky) {
+  constructor(canvas, terrain, sky, forest) {
     this.canvas = canvas;
     this.terrain = terrain;
     this.sky = sky;
+    this.trees = new Trees(forest);
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
@@ -255,6 +257,16 @@ export class RidgeScene {
     const point = varying(snow.positionNode, 'vGround');
     const grainMap = grainTexture();
     const softColours = uniformArray(soft.coefficients.map((c) => new THREE.Vector3(...c)), 'vec3');
+    /** Soft light from the sky and the snow around, on a surface facing `n`. */
+    const around = (n) => {
+      const [x, y, z] = [n.x, n.y, n.z];
+      const c = (i) => softColours.element(i);
+      return c(0).mul(0.282095)
+        .add(c(1).mul(y.mul(0.488603))).add(c(2).mul(z.mul(0.488603))).add(c(3).mul(x.mul(0.488603)))
+        .add(c(4).mul(x.mul(y).mul(1.092548))).add(c(5).mul(y.mul(z).mul(1.092548)))
+        .add(c(6).mul(z.mul(z).mul(3).sub(1).mul(0.315392))).add(c(7).mul(x.mul(z).mul(1.092548)))
+        .add(c(8).mul(x.mul(x).sub(y.mul(y)).mul(0.546274)));
+    };
 
     snow.colorNode = Fn(() => {
       const xz = point.xz;
@@ -272,7 +284,7 @@ export class RidgeScene {
         ));
       });
       const slope = both.xy.toVar();
-      const light = both.zw.toVar();
+      const light = both.zw.mul(this.trees.onSnow(xz)).toVar();
       const ray = point.sub(cameraPosition);
       const distance = ray.length().toVar();
 
@@ -283,16 +295,9 @@ export class RidgeScene {
 
       const n = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
       const direct = sunlight.mul(max(dot(n, toSun), 0)).mul(light.x);
-      const [x, y, z] = [n.x, n.y, n.z];
-      const c = (i) => softColours.element(i);
-      const around = c(0).mul(0.282095)
-        .add(c(1).mul(y.mul(0.488603))).add(c(2).mul(z.mul(0.488603))).add(c(3).mul(x.mul(0.488603)))
-        .add(c(4).mul(x.mul(y).mul(1.092548))).add(c(5).mul(y.mul(z).mul(1.092548)))
-        .add(c(6).mul(z.mul(z).mul(3).sub(1).mul(0.315392))).add(c(7).mul(x.mul(z).mul(1.092548)))
-        .add(c(8).mul(x.mul(x).sub(y.mul(y)).mul(0.546274)));
       // Hollows lose sky but gain light from the snow around them.
       const open = light.y.div(light.y.oneMinus().mul(0.93).oneMinus());
-      const lit = vec3(...SNOW).mul(direct.add(max(around, 0).mul(open))).div(Math.PI).toVar();
+      const lit = vec3(...SNOW).mul(direct.add(max(around(n), 0).mul(open))).div(Math.PI).toVar();
 
       // Invented sparkle: a few crystals per square metre happen to mirror the sun at the eye.
       const place = xz.div(0.045);
@@ -313,6 +318,14 @@ export class RidgeScene {
     this.ground = new THREE.Mesh(shapes, snow);
     this.ground.frustumCulled = false;
     this.scene.add(this.ground);
+
+    // ---- Trees, which all stand in the near tier ----
+    const lightAt = (xz) => {
+      const near = info[0];
+      return texture(near.light, xz.sub(near.origin).div(near.lightCell).add(0.5).div(near.lightSize)).level(0).rg;
+    };
+    this.scene.add(this.trees.build({ toSun, sunlight, around, throughAir, lightAt, nearHeight: (xz) => heightIn(info[0], xz), snow: SNOW, curve: EARTH_CURVE }));
+
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
     this.tree = new Quadtree(bounds, (x, z) => this.terrain.heightAt(x, z));
@@ -380,6 +393,7 @@ export class RidgeScene {
     });
     this.count = count;
     this.nearestFirst(count, pose);
+    this.trees.choose(pose, frustum);
     this.ground.geometry.instanceCount = count;
     this.squares.needsUpdate = true;
     this.renderer.render(this.scene, camera);

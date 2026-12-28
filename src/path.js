@@ -168,12 +168,13 @@ export class RidePath {
   }
 }
 
-/** Where the lake is from a viewpoint, by marching sight lines across the terrain. */
-export function lakeFinder(terrain) {
+/** Where the lake is from a viewpoint, by marching sight lines across the terrain and trees. */
+export function lakeFinder(terrain, forest) {
   const { level, minX, maxX, minZ, maxZ } = terrain.meta.lake;
   const EARTH = 2 * 6371000 * 1.15; // twice the radius, allowing for air bending light downward
   const distances = [];
-  for (let d = 15; d < 42000; d *= 1.055) distances.push(d);
+  // Short steps while there may be trees to hit, then longer and longer ones.
+  for (let d = forest ? 4 : 15; d < 42000; d += forest && d < 600 ? 3 : d * 0.055) distances.push(d);
   return (x, y, z) => {
     let sx = 0;
     let sz = 0;
@@ -189,7 +190,8 @@ export function lakeFinder(terrain) {
         const pz = z + dz * d;
         const ground = terrain.heightAt(px, pz);
         const water = ground < level && px > minX && px < maxX && pz > minZ && pz < maxZ;
-        const slope = ((water ? level : ground) - (d * d) / EARTH - y) / d;
+        const top = water ? level : ground + (forest && d < 2500 ? forest.topAt(px, pz) : 0);
+        const slope = (top - (d * d) / EARTH - y) / d;
         if (water && slope > steepest) {
           sx += dx;
           sz += dz;
@@ -197,6 +199,7 @@ export function lakeFinder(terrain) {
           break;
         }
         if (slope > steepest) steepest = slope;
+        if (steepest > 0 && y > level) break; // hidden above eye level, and the lake is always below it
       }
     }
     return seen ? { bearing: Math.atan2(sx, -sz), share: seen / rays } : null;

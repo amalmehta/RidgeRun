@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { Forest, unpackTrees } from '../src/forest.js';
 import { RidePath, lakeFinder } from '../src/path.js';
 import { Terrain, Tier, unpackHeights, unpackLight } from '../src/terrain-data.js';
 
@@ -44,7 +45,16 @@ test('the shipped terrain matches the real place', { skip: !existsSync(new URL('
   assert.ok(Math.abs(meta.lake.level - 1897) < 2);
   assert.ok(Math.abs(meta.lake.areaKm2 - 496) < 10, 'Lake Tahoe is about 496 square kilometres');
 
-  const path = new RidePath(run, (x, z) => terrain.heightAt(x, z), lakeFinder(terrain));
+  const forest = new Forest(unpackTrees(gunzipSync(read('trees.bin')), terrain.near), terrain);
+  assert.ok(forest.count > 100000 && forest.count < 170000, `${forest.count} trees`);
+  assert.ok(forest.tall.every((t) => t >= 2.4 && t < 60) && forest.wide.every((w) => w > 0.2 && w < 13));
+  assert.ok(forest.clear(new RidePath(run, () => 0).line) < 5, 'the mapped run is open snow');
+  forest.mapSight();
+  const height = (x, z) => terrain.heightAt(x, z);
+  const bare = new RidePath(run, height, lakeFinder(terrain));
+  const path = new RidePath(run, height, lakeFinder(terrain, forest));
+  const turned = (p) => p.lakeYaw.reduce((sum, v) => sum + Math.abs(v), 0);
+  assert.ok(turned(path) < turned(bare), 'trees hide some of the lake');
   const heights = [];
   let stray = 0;
   for (let s = 0; s <= path.length; s += 0.5) {
@@ -65,7 +75,7 @@ test('the shipped terrain matches the real place', { skip: !existsSync(new URL('
   assert.ok(heights[0] > 1 && Math.abs(middle - 1.7) < 0.1);
   assert.ok(stray < 3);
   const most = Math.max(...path.lakeYaw.map(Math.abs)) * (180 / Math.PI);
-  assert.ok(most > 20 && most <= 35, `turns ${most} degrees at most`);
+  assert.ok(most > 10 && most <= 35, `turns ${most} degrees at most`);
 
   const total = meta.tiers.reduce((n, t) => n + t.bytes, 0);
   assert.ok(total < 13e6, `${total} bytes`);

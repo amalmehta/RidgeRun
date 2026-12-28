@@ -25,4 +25,19 @@
 3. Sparkles looked like confetti. Made them pixel-sized and faint.
 4. The shoreline had stair-steps. The lake floor now deepens gradually instead of dropping 12 m at the edge.
 
-**What still gives it away.** With no trees, nothing shows scale. The valley floor by the lake is bare white where there should be forest and a town. The snow has no drifts, tracks or groomer lines.
+**What still gives it away.** The valley floor by the lake is bare white where there should be forest and a town. The snow has no drifts, tracks or groomer lines.
+
+## 2026-12-27: the forest
+
+**What it adds.** Scale, and the feel of a run cut through trees: the view opens and closes as it does on the mountain.
+
+**Data.** Trees found one by one in the USGS lidar points (CA_SierraNevada_8_2022).
+
+**What changed after looking.**
+
+1. Close trees looked like cut paper. Branch edges are now cut into needles, and snow lies along the branch tops.
+2. Trees further off faded to flat grey. Their snow is now patchy, one roll of the dice per branch.
+3. Shadows smeared into stripes on the far ridge. They now stop at the edge of the detailed area.
+4. A black spike stood over the forest. It was a stray laser echo, now filtered out.
+
+**What still gives it away.** Every tree is the same narrow conifer, and the forest stops about 1 km from the run.
