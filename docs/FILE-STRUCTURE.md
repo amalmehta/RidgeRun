@@ -6,6 +6,7 @@ src/
   main.js             starts the app; ride, controls, settings
   scene.js            ground, lake, sky and haze on the graphics card
   forest.js           where trees stand; shade and sight lines
+  cover.js            the forest beyond the lidar, from the tree-cover map
   trees.js            tree shape, snow and shadows on the graphics card
   terrain-data.js     unpacks elevation; height at any point
   lod.js              which squares of ground to draw
@@ -17,6 +18,7 @@ src/
 tools/
   build_terrain.py    USGS and OpenStreetMap to public/data
   build_trees.py      finds each tree in the lidar points
+  build_cover.py      tree-cover map to public/data
   lidar_points.py     reads the lidar points
   bake_sky.js         sky colours to public/data
   check_terrain.py    accuracy check against a separate service

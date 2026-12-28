@@ -8,8 +8,11 @@ flowchart TD
   osm[OpenStreetMap runs and lifts] --> build
   build --> data[public/data]
   points[USGS lidar points] --> find[tools/build_trees.py] --> data
+  map30[Forest Service tree-cover map] --> tint[tools/build_cover.py] --> data
   sun[Sun position] --> bake[tools/bake_sky.js] --> data
   data --> terrain[terrain-data.js: heights]
+  data --> cover[cover.js: forest beyond the lidar] --> forest
+  cover --> scene
   data --> forest[forest.js: trees, shade, sight lines]
   forest --> trees[trees.js: drawing] --> scene
   forest --> path
@@ -27,11 +30,13 @@ flowchart TD
 | `tools/build_terrain.py` | Crops, reprojects and packs elevation; finds the lake; bakes shadow and sky openness |
 | `tools/lidar_points.py` | Reads the lidar points and boils them down to a map of canopy height |
 | `tools/build_trees.py` | Finds each tree's place, height and crown width |
+| `tools/build_cover.py` | Puts the tree-cover map on the far tier's grid |
 | `tools/bake_sky.js` | Works out the sky's colour for the fixed sun |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
 | `src/terrain-data.js` | Unpacks the files; answers "how high is the ground here?" |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
-| `src/trees.js` | Draws the trees at three levels of detail, and their shadow map |
+| `src/cover.js` | Plants trees beyond the lidar to match the cover map |
+| `src/trees.js` | Draws the trees at four levels of detail, and their shadow map |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
 | `src/path.js` | Clicked points to a smooth camera move, with the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
@@ -73,6 +78,17 @@ Shadows are drawn once per path into a half-metre map that stores how high the s
 
 A tree whose branches come within 0.8 m of the camera's path is left out for that ride. None stands on the mapped run.
 
+## The forest beyond the lidar
+
+The lidar trees stop about 500 m from the run. Past them, the only guide is a map giving the share of each 30 m square under trees.
+
+1. **To 1.8 km past the lidar area**, single trees are planted at random until each spot has the density the map asks for. Each borrows its size from a random lidar tree. There are about 406,000.
+2. **Beyond that**, the ground is coloured as forest. The lower the angle you look from, the more the crowns hide the snow, so the share of dark colour depends on the view. The two overlap over 700 m.
+
+The map reads low: where it says 30%, the lidar found 45% of the ground under branches. Both cover the area around the run, so the lidar sets the correction. The two agree square by square with a correlation of 0.68.
+
+Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each wider to match. The list of trees to draw is rebuilt only when the camera has moved 4 m or turned about 3°.
+
 ## Data
 
 | Tier | Spacing | Covers | Source |
@@ -82,6 +98,8 @@ A tree whose branches come within 0.8 m of the camera's path is left out for tha
 | far | 40 m | 84 × 76 km | The same, reduced |
 
 Finer tiers fade into coarser ones over their last 80 m and 400 m. Heights are stored as misses from a flat-plane guess and gzipped. Positions are NAD83 / UTM zone 11N metres from a fixed origin.
+
+Tree cover: USDA Forest Service, 2021, in steps of 5% on the far tier's grid.
 
 A traced path and the settings live in `localStorage`. Nothing else is kept.
 
@@ -109,6 +127,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Measured:** heights, shoreline, lake level, sun position.
 - **Approximate:** sky and haze, snow and water reflectance, air refraction (a 15% larger Earth). Exposure is set by eye.
 - **Measured in 2022:** each tree's place, height and crown width.
+- **Approximate:** the amount of forest beyond the lidar area, from the cover map. Which spot each tree stands on is invented.
 - **Invented:** snow grain and sparkle; tree shape and the snow on it. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
@@ -119,7 +138,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Download: about 12 MB.
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
-- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: 6 to 9 ms at 0.75 pixel density, 8 to 12 ms at 1.25, 11 to 14 ms at 2, at four spots including the densest forest. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
+- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: about 6 ms at 0.75 and 1.25 pixel density, 9 to 11 ms at 2. About one frame in 14 refreshes the list of trees and takes up to about 16 ms. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
 
 **Known limits.** Frame rate on screen has not been measured. Safari has not been tried. The mapped line may be a few metres off the real run.
 
@@ -129,7 +148,6 @@ There are no accounts, no personal data, no analytics and no third-party request
 
 ## Later steps, and what they would change
 
-- **Forest to the lakeshore:** needs land-cover data, as the lidar trees stop at the near tier's edge.
 - **Moguls, groomer lines:** moguls change `groundHeight`, in both `terrain-data.js` and `scene.js`.
 - **Carving physics:** replaces `Ride` in `path.js`. The physics can use `heightAt` directly.
 - **Other times of day:** needs shadows and sky rebaked, or live shadows.

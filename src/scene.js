@@ -5,12 +5,14 @@ import {
   normalize, positionGeometry, positionWorldDirection, pow, sin, smoothstep, sqrt, texture, textureLoad, uniform,
   uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
+import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { FEATHER } from './terrain-data.js';
 import { Trees } from './trees.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
+const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
 const EXPOSURE = 4.9; // set by eye so sunlit snow is bright but keeps its shape
 const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
@@ -256,6 +258,8 @@ export class RidgeScene {
     snow.positionNode = groundPoint();
     const point = varying(snow.positionNode, 'vGround');
     const grainMap = grainTexture();
+    const { steps } = this.trees.forest.cover;
+    const coverMap = filtered(new THREE.DataTexture(steps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
     const softColours = uniformArray(soft.coefficients.map((c) => new THREE.Vector3(...c)), 'vec3');
     /** Soft light from the sky and the snow around, on a surface facing `n`. */
     const around = (n) => {
@@ -312,6 +316,27 @@ export class RidgeScene {
       const glint = pow(max(dot(facing, mirror), 0), 500).mul(speck).mul(smoothstep(14, 4, distance));
       lit.addAssign(sunlight.mul(min(glint, 1).mul(0.14)).mul(light.x).mul(this.grain));
 
+      // ---- Forest beyond the single trees: seen from afar, crowns cover more of the ground the lower you look.
+      const beyond = max(max(info[0].origin.sub(xz), xz.sub(info[0].end)), 0);
+      const past = max(beyond.x, beyond.y).toVar();
+      If(past.greaterThan(0), () => {
+        const read = (map, uv, scale) => texture(map, uv).grad(across.div(scale), down.div(scale));
+        const patchy = read(grainMap, xz.div(1500), 1500).r.mul(0.35).add(read(grainMap, turned.div(420), 420).g.mul(0.35)).toVar();
+        const far = info[2];
+        const percent = read(coverMap, uvOf(far), far.size.mul(far.cell)).r.mul(255 * COVER_STEP).mul(patchy.add(1).max(0.1)).toVar();
+        const branches = min(percent.div(5), 1).mul(percent.mul(0.0095).add(0.15)).min(0.95).toVar();
+        const single = smoothstep(BELT, BELT - BELT_FADE, past);
+        // Among planted trees, the snow between them lies partly in their shade.
+        lit.mulAssign(branches.mul(0.75).mul(smoothstep(0, 60, past)).oneMinus());
+        const level = max(dot(n, ray.div(distance).negate()), 0.04).toVar();
+        const slant = level.mul(level).oneMinus().max(0).sqrt().div(level).min(4);
+        const hidden = pow(branches.oneMinus(), slant.mul(1.5).add(1)).oneMinus().mul(single.oneMinus());
+        const crowns = vec3(...FOREST)
+          .mul(sunlight.mul(light.x).mul(max(dot(n, toSun), 0).mul(0.5).add(0.2)).add(around(n).max(0).mul(open).mul(0.6)))
+          .mul(patchy.mul(1.3).add(1).max(0.5)).div(Math.PI);
+        lit.assign(mix(lit, crowns, hidden));
+      });
+
       return throughAir(lit, point);
     })();
 
@@ -319,10 +344,10 @@ export class RidgeScene {
     this.ground.frustumCulled = false;
     this.scene.add(this.ground);
 
-    // ---- Trees, which all stand within the near tier ----
+    // ---- Trees ----
     const lightAt = (xz) => {
-      const near = info[0];
-      return texture(near.light, xz.sub(near.origin).div(near.lightCell).add(0.5).div(near.lightSize)).level(0).rg;
+      const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
+      return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
     this.scene.add(this.trees.build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow: SNOW, curve: EARTH_CURVE }));
 
@@ -393,7 +418,7 @@ export class RidgeScene {
     });
     this.count = count;
     this.nearestFirst(count, pose);
-    this.trees.choose(pose, frustum);
+    this.trees.follow(camera);
     this.ground.geometry.instanceCount = count;
     this.squares.needsUpdate = true;
     this.renderer.render(this.scene, camera);

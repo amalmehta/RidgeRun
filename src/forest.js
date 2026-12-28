@@ -1,6 +1,7 @@
 // The trees: where each one stands, the shadow it casts, and what it hides from view.
 // Places, heights and widths come from the lidar (tools/build_trees.py). For shadows and sight lines
 // every tree is a plain cone.
+import { loadCover, plantBelt } from './cover.js';
 import { gunzip } from './terrain-data.js';
 
 export const PLACE_STEP = 0.05; // metres; how finely each value is stored, as in tools/build_trees.py
@@ -11,6 +12,8 @@ export const SHADE_CELL = 0.5; // metres per shadow texel
 export const SHADE_TOP = 60; // metres; the shadow height stored as 255
 const ROOM = 0.8; // metres kept clear between the camera and a branch
 const SIGHT_CELL = 1;
+const CLOSED = 30; // percent on the cover map; beyond the lidar, forest this thick blocks the view
+const TYPICAL = 11; // metres; the middle height of the lidar's taller trees, near enough
 
 /** Columns of x, z (16 bits each), height and crown radius (8 bits each), measured from the near tier's corner. */
 export function unpackTrees(bytes, near) {
@@ -40,34 +43,41 @@ export function shadeTop(across, behind, tall, wide, climb) {
   return behind * level >= lean * side ? tall - steep * level * side - behind * climb : tall - steep * Math.hypot(across, behind);
 }
 
+/** Trees are listed block by block, so each block is one run of the list. */
+function findBlocks({ count, x, y, z, tall }, near) {
+  const blocks = [];
+  let current;
+  for (let i = 0; i < count; i++) {
+    const bx = Math.floor((x[i] - near.x) / BLOCK);
+    const bz = Math.floor((z[i] - near.z) / BLOCK);
+    if (!current || current.bx !== bx || current.bz !== bz)
+      blocks.push((current = { bx, bz, start: i, end: i, x: near.x + bx * BLOCK, z: near.z + bz * BLOCK, low: Infinity, high: -Infinity }));
+    current.end = i + 1;
+    current.low = Math.min(current.low, y[i]);
+    current.high = Math.max(current.high, y[i] + tall[i]);
+  }
+  return blocks;
+}
+
 export class Forest {
-  constructor(trees, terrain) {
+  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them. */
+  constructor(trees, terrain, cover) {
     Object.assign(this, trees);
     this.near = terrain.near;
+    this.cover = cover;
     this.sun = terrain.meta.sun;
     this.hidden = new Uint8Array(this.count);
     for (let i = 0; i < this.count; i++) this.y[i] = terrain.heightAt(this.x[i], this.z[i]);
-    this.blocks = this.findBlocks();
+    this.blocks = findBlocks(this, this.near);
+    this.belt = cover ? plantBelt(trees, cover, this.near) : { count: 0 };
+    if (cover) {
+      this.belt.y = Float32Array.from(this.belt.x, (x, i) => terrain.heightAt(x, this.belt.z[i]));
+      this.beltBlocks = findBlocks(this.belt, this.near);
+    } else this.beltBlocks = [];
     this.shadeWidth = Math.ceil((this.near.width - 1) / SHADE_CELL);
     this.shadeHeight = Math.ceil((this.near.height - 1) / SHADE_CELL);
     this.sightWidth = Math.ceil(this.near.width / SIGHT_CELL);
     this.sightHeight = Math.ceil(this.near.height / SIGHT_CELL);
-  }
-
-  /** The file lists trees block by block, so each block is one run of the list. */
-  findBlocks() {
-    const blocks = [];
-    let current;
-    for (let i = 0; i < this.count; i++) {
-      const bx = Math.floor((this.x[i] - this.near.x) / BLOCK);
-      const bz = Math.floor((this.z[i] - this.near.z) / BLOCK);
-      if (!current || current.bx !== bx || current.bz !== bz)
-        blocks.push((current = { bx, bz, start: i, end: i, x: this.near.x + bx * BLOCK, z: this.near.z + bz * BLOCK, low: Infinity, high: -Infinity }));
-      current.end = i + 1;
-      current.low = Math.min(current.low, this.y[i]);
-      current.high = Math.max(current.high, this.y[i] + this.tall[i]);
-    }
-    return blocks;
   }
 
   /** Leave out the trees a path runs through. Returns how many. */
@@ -118,10 +128,12 @@ export class Forest {
   topAt(x, z) {
     const i = Math.floor((x - this.near.x) / SIGHT_CELL);
     const j = Math.floor((z - this.near.z) / SIGHT_CELL);
-    return i >= 0 && j >= 0 && i < this.sightWidth && j < this.sightHeight ? this.sight[j * this.sightWidth + i] / 4 : 0;
+    if (i >= 0 && j >= 0 && i < this.sightWidth && j < this.sightHeight) return this.sight[j * this.sightWidth + i] / 4;
+    return this.cover && this.cover.at(x, z) >= CLOSED ? TYPICAL : 0;
   }
 }
 
-export async function loadForest(url, terrain) {
-  return new Forest(unpackTrees(await gunzip(url), terrain.near), terrain);
+export async function loadForest(base, terrain) {
+  const [trees, cover] = await Promise.all([gunzip(`${base}trees.bin`), loadCover(`${base}cover.bin`, terrain.far)]);
+  return new Forest(unpackTrees(trees, terrain.near), terrain, cover);
 }

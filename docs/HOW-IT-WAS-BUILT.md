@@ -13,6 +13,7 @@ flowchart TD
   D --> E[27 Dec 2026: faster drawing, height check corrected]
   E --> F[27 Dec 2026: smoother shoreline, map fixes, docs]
   F --> G[27 Dec 2026: the real forest, from lidar points]
+  G --> H[27 Dec 2026: forest out to the lakeshore]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -22,6 +23,7 @@ flowchart TD
 - **Faster drawing.** Frame time at 1536 × 864 fell from 20.2 to 11.4 ms by reading only the terrain tiers in view. The height check had been asking in the wrong map datum, about 1.5 m off.
 - **Fixes.** The shoreline lost its stair-steps, and the map frames the whole run.
 - **Forest.** 133,269 trees found in the lidar points, each at its measured place and height. The turn toward the lake now waits for a gap in the trees.
+- **Lakeshore.** Beyond the lidar, forest follows a national tree-cover map: planted trees for 1.8 km, then coloured ground to the horizon.
 
 ## Code map
 
@@ -41,7 +43,7 @@ flowchart TD
 | Sky | `src/sky.js`, `tools/bake_sky.js` | Works out sky and haze colours |
 | Height lookup | `src/terrain-data.js` | Height of the snow at any point |
 | Tree finder | `tools/build_trees.py`, `tools/lidar_points.py` | Finds each tree in the lidar points |
-| Forest | `src/forest.js`, `src/trees.js` | Shade, sight lines and drawing |
+| Forest | `src/forest.js`, `src/cover.js`, `src/trees.js` | Shade, sight lines and drawing |
 | Level of detail | `src/lod.js` | Chooses which squares of ground to draw |
 | Camera path | `src/path.js` | Clicks to a smooth ride |
 | Trail map | `src/map.js` | Draws the map; handles tracing |

@@ -25,7 +25,7 @@
 3. Sparkles looked like confetti. Made them pixel-sized and faint.
 4. The shoreline had stair-steps. The lake floor now deepens gradually instead of dropping 12 m at the edge.
 
-**What still gives it away.** The valley floor by the lake is bare white where there should be forest and a town. The snow has no drifts, tracks or groomer lines.
+**What still gives it away.** The snow has no drifts, tracks or groomer lines.
 
 ## 2026-12-27: the forest
 
@@ -40,4 +40,17 @@
 3. Shadows smeared into stripes on the far ridge. They now stop at the edge of the detailed area.
 4. A black spike stood over the forest. It was a stray laser echo, now filtered out.
 
-**What still gives it away.** Every tree is the same narrow conifer, and the forest stops about 500 m from the run.
+**What still gives it away.** Every tree is the same narrow conifer.
+
+## 2026-12-27: forest to the lakeshore
+
+**What it adds.** The place itself. With forest on the valley floor and the far shore, the bare granite and high snow of the west-shore peaks stand out as they do in life.
+
+**Data.** USDA Forest Service tree canopy cover, 2021 (National Land Cover Database), corrected with the lidar trees.
+
+**What changed after looking.**
+
+1. The valley forest was one flat dark slab. It now varies in depth of colour, an invented detail.
+2. Drawing was too slow. Far trees are now thinned, and tree data is sent to the graphics card only when it changes.
+
+**What still gives it away.** The town of South Lake Tahoe is missing: only its trees and clearings show.
