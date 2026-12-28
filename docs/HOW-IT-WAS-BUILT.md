@@ -14,6 +14,7 @@ flowchart TD
   E --> F[27 Dec 2026: smoother shoreline, map fixes, docs]
   F --> G[27 Dec 2026: the real forest, from lidar points]
   G --> H[27 Dec 2026: forest out to the lakeshore]
+  H --> I[28 Dec 2026: groomed snow, kinds of tree, the town, steadier frames]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -24,6 +25,7 @@ flowchart TD
 - **Fixes.** The shoreline lost its stair-steps, and the map frames the whole run.
 - **Forest.** 132,633 trees found in the lidar points, each at its measured place and height. The turn toward the lake now waits for a gap in the trees.
 - **Lakeshore.** Beyond the lidar, forest follows a national tree-cover map: planted trees for 1.8 km, then coloured ground to the horizon.
+- **Finer detail.** Groomer lines and ski tracks follow the mapped runs, trees come in four kinds, and South Lake Tahoe has its buildings and roads. The hotel towers' heights come from the lidar.
 
 ## Code map
 
@@ -44,6 +46,8 @@ flowchart TD
 | Height lookup | `src/terrain-data.js` | Height of the snow at any point |
 | Tree finder | `tools/build_trees.py`, `tools/lidar_points.py` | Finds each tree in the lidar points |
 | Forest | `src/forest.js`, `src/cover.js`, `src/trees.js` | Shade, sight lines and drawing |
+| Groomed snow | `src/piste.js` | Distance along and across each groomed run |
+| Town | `src/town.js`, `tools/build_town.py` | Buildings and roads |
 | Level of detail | `src/lod.js` | Chooses which squares of ground to draw |
 | Camera path | `src/path.js` | Clicks to a smooth ride |
 | Trail map | `src/map.js` | Draws the map; handles tracing |

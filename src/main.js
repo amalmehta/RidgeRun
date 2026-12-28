@@ -1,12 +1,13 @@
 // Starts the app and connects the scene, the ride, the map and the controls.
 import './style.css';
-import { loadForest } from './forest.js';
+import { growForest, loadGrowth } from './forest.js';
 import { TrailMap } from './map.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample } from './path.js';
 import { RidgeScene } from './scene.js';
 import { Sharpness } from './sharpness.js';
 import { loadSky } from './sky.js';
 import { loadTerrain } from './terrain-data.js';
+import { loadTown } from './town.js';
 
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
@@ -40,15 +41,17 @@ let loaded = false; // tells the error screen which half of start-up failed
 
 async function main() {
   const base = `${import.meta.env.BASE_URL}data/`;
-  const [terrain, trails, sky] = await Promise.all([
+  const [terrain, trails, sky, town, growth] = await Promise.all([
     loadTerrain(base, (share) => ($('loading').value = share * 0.9)),
     fetch(`${base}trails.json`).then((r) => {
       if (!r.ok) throw new Error('Could not load the trail map');
       return r.json();
     }),
     loadSky(`${base}sky.bin`),
+    loadTown(`${base}town.bin`),
+    loadGrowth(base),
   ]);
-  const forest = await loadForest(base, terrain, trails.lifts);
+  const forest = growForest(growth, terrain, trails.lifts, town.buildings);
   loaded = true;
   const height = (x, z) => terrain.heightAt(x, z);
   const lakeAt = lakeFinder(terrain, forest);
@@ -62,7 +65,7 @@ async function main() {
     }
   };
 
-  const scene = new RidgeScene($('view'), terrain, sky, forest);
+  const scene = new RidgeScene($('view'), terrain, sky, forest, trails.runs, town);
   await scene.start();
 
   // ---- The ride ----

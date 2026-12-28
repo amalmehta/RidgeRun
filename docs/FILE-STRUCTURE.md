@@ -7,7 +7,9 @@ src/
   scene.js            ground, lake, sky and haze on the graphics card
   forest.js           where trees stand; shade and sight lines
   cover.js            the forest beyond the lidar, from the tree-cover map
-  trees.js            tree shape, snow and shadows on the graphics card
+  piste.js            where the runs are groomed
+  town.js             South Lake Tahoe's buildings and roads
+  trees.js            tree shapes, snow and shadows on the graphics card
   terrain-data.js     unpacks elevation; height at any point
   lod.js              which squares of ground to draw
   path.js             clicked points to camera move; turn toward the lake
@@ -18,6 +20,7 @@ src/
 tools/
   build_terrain.py    USGS and OpenStreetMap to public/data
   build_trees.py      finds each tree in the lidar points
+  build_town.py       buildings and roads to public/data
   build_cover.py      tree-cover map to public/data
   lidar_points.py     reads the lidar points
   bake_sky.js         sky colours to public/data

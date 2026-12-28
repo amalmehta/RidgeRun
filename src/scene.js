@@ -2,21 +2,30 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, If, abs, acos, attribute, cameraPosition, clamp, dFdx, dFdy, dot, exp, float, floor, fract, int, ivec2, max, min, mix,
-  normalize, positionGeometry, positionWorldDirection, pow, sin, smoothstep, sqrt, texture, textureLoad, uniform,
+  normalize, positionGeometry, positionWorldDirection, pow, select, sin, smoothstep, sqrt, texture, textureLoad, uniform,
   uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
+import { GROOMED, PISTE_CELL, SKIED, mapPistes } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { FEATHER } from './terrain-data.js';
+import { buildTown, drawRoads } from './town.js';
 import { Trees } from './trees.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
 const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
+const ROAD = [0.13, 0.13, 0.135]; // approximate: ploughed, wet, partly snowed over
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
 const EXPOSURE = 4.9; // set by eye so sunlit snow is bright but keeps its shape
 const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
+const DETAILED = 800; // metres; beyond this the snow surface is left plain
+const WIND = [Math.sin(0.785), -Math.cos(0.785)]; // the usual storm wind blows from the south-west
+const PASS = 5.5; // metres; the width of one groomer pass
+const RIB = 0.045; // metres between the fine ridges a groomer leaves
+// Invented skiers: how far apart the tracks in each layer are, on average, and how many of those places are used.
+const TRACKS = [{ apart: 3.7, used: 0.55, turn: 21 }, { apart: 5.9, used: 0.6, turn: 34 }, { apart: 8.3, used: 0.6, turn: 49 }];
 export const FIELD_OF_VIEW = 52;
 
 function heightTexture(tier) {
@@ -93,10 +102,12 @@ function grainTexture() {
 }
 
 export class RidgeScene {
-  constructor(canvas, terrain, sky, forest) {
+  constructor(canvas, terrain, sky, forest, runs, town) {
     this.canvas = canvas;
     this.terrain = terrain;
     this.sky = sky;
+    this.runs = runs;
+    this.town = town;
     this.trees = new Trees(forest);
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
@@ -260,6 +271,11 @@ export class RidgeScene {
     const grainMap = grainTexture();
     const { steps } = this.trees.forest.cover;
     const coverMap = filtered(new THREE.DataTexture(steps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
+    const piste = mapPistes(this.runs, tiers[0], this.trees.forest);
+    const pisteMap = new THREE.DataTexture(piste.data, piste.width, piste.height, THREE.RGBAFormat, THREE.FloatType);
+    pisteMap.needsUpdate = true;
+    const roads = drawRoads(this.town);
+    const roadMap = filtered(new THREE.DataTexture(roads.picture, roads.width, roads.height, THREE.RedFormat, THREE.UnsignedByteType));
     const softColours = uniformArray(soft.coefficients.map((c) => new THREE.Vector3(...c)), 'vec3');
     /** Soft light from the sky and the snow around, on a surface facing `n`. */
     const around = (n) => {
@@ -292,16 +308,79 @@ export class RidgeScene {
       const ray = point.sub(cameraPosition);
       const distance = ray.length().toVar();
 
-      // Invented surface detail. The texture's smaller copies fade it out with distance.
-      const turned = vec2(xz.x.mul(0.8).sub(xz.y.mul(0.6)), xz.x.mul(0.6).add(xz.y.mul(0.8)));
-      const bumps = texture(grainMap, xz.div(1.9)).rg.mul(0.055).add(texture(grainMap, turned.div(13)).rg.mul(0.03));
-      slope.addAssign(bumps.mul(this.grain));
+      // Invented surface detail. The texture's smaller copies fade it out with distance, so far snow skips it.
+      const turn = (v) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8)));
+      const turned = turn(xz);
+      const tone = float(1).toVar();
+      const fade = smoothstep(DETAILED, DETAILED * 0.7, distance).mul(this.grain).toVar();
+      If(fade.greaterThan(0), () => {
+        const detail = (at, a, d, size) => texture(grainMap, at.div(size)).grad(a.div(size), d.div(size)).rg;
+        const bumps = detail(xz, across, down, 1.9).mul(0.055).add(detail(turned, turn(across), turn(down), 13).mul(0.03));
+        const worked = float(0).toVar(); // how groomed the snow is here
+        const [windX, windZ] = WIND;
+        const wind = vec2(windX, windZ);
+        const cross = vec2(-windZ, windX);
+        const blow = (v) => vec2(dot(v, cross), dot(v, wind));
+        const blown = blow(xz).toVar();
+        const ripples = detail(blown, blow(across), blow(down), vec2(5.5, 21)).toVar();
+        const drifts = detail(blown, blow(across), blow(down), vec2(31, 90)).toVar();
+        If(min(min(xz.sub(info[0].origin).x, xz.sub(info[0].origin).y), min(info[0].end.sub(xz).x, info[0].end.sub(xz).y)).greaterThan(PISTE_CELL), () => {
+          const g = xz.sub(info[0].origin).div(PISTE_CELL).toVar();
+          const i = floor(g);
+          const f = fract(g);
+          const at = (x, y) => textureLoad(pisteMap, ivec2(int(i.x.add(x)), int(i.y.add(y))));
+          const run = mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y).toVar();
+          const clear = run.zw.length().toVar();
+          If(clear.greaterThan(0.02), () => {
+            const side = run.zw.div(clear).toVar(); // across the run
+            const ahead = vec2(side.y, side.x.negate()); // down the run
+            const wobble = ripples.x.mul(0.5);
+            const off = abs(run.y).add(wobble).toVar();
+            worked.assign(smoothstep(0.35, 0.8, clear).mul(smoothstep(GROOMED + 1, GROOMED - 1.5, off)));
+            // How much ground one pixel covers across the run: marks finer than that fade out before they flicker.
+            const pixel = abs(dot(across, side)).add(abs(dot(down, side))).toVar();
+            const ribs = sin(run.y.mul(2 * Math.PI / RIB)).mul(0.2).mul(smoothstep(RIB * 0.5, RIB * 0.18, pixel));
+            const lane = run.y.div(PASS).add(0.5); // a pass, not a seam, down the middle
+            const edge = fract(lane).sub(0.5).mul(PASS).toVar();
+            const seam = PASS / 2;
+            const fromSeam = select(edge.greaterThan(0), edge.sub(seam), edge.add(seam)).div(0.13).toVar();
+            const ridge = fromSeam.mul(exp(fromSeam.mul(fromSeam).negate())).mul(-0.42).mul(smoothstep(0.4, 0.1, pixel));
+            slope.addAssign(side.mul(ribs.add(ridge)).mul(worked));
+            // Neighbouring passes went opposite ways, so they catch the light a little differently.
+            tone.assign(mix(float(1), select(fract(lane.mul(0.5)).lessThan(0.5), float(0.965), float(1.02)), worked.mul(smoothstep(3, 0.6, pixel))));
+
+            const skied = smoothstep(0.35, 0.8, clear).mul(smoothstep(SKIED, SKIED - 6, off)).mul(smoothstep(0.3, 0.08, pixel)).toVar();
+            If(skied.greaterThan(0.01), () => {
+              TRACKS.forEach(({ apart, used, turn }, n) => {
+                const spot = run.y.div(apart).add(n * 0.37);
+                const own = floor(spot).add(n * 57);
+                const luck = (k) => fract(sin(own.mul(k).add(n * 3.1)).mul(4375.85));
+                const swing = luck(12.99).mul(0.14).add(0.1).mul(apart);
+                const bend = run.x.mul(2 * Math.PI).div(turn).mul(luck(7.71).mul(0.5).add(0.75)).add(luck(3.17).mul(6.28)).toVar();
+                const middle = sin(bend).mul(swing);
+                const lean = bend.cos().mul(swing).mul(2 * Math.PI / turn).toVar(); // how far across per metre down
+                const square = lean.mul(lean).add(1).inverseSqrt();
+                const d = fract(spot).sub(0.5).mul(apart).sub(middle).mul(square).toVar();
+                // Two skis, a shoulder's width apart; each leaves a shallow groove.
+                const ski = abs(d).sub(0.12).div(0.05).toVar();
+                const push = ski.mul(exp(ski.mul(ski).negate())).mul(d.sign()).mul(0.36);
+                const there = select(luck(39.35).lessThan(used), float(1), float(0));
+                slope.addAssign(side.sub(ahead.mul(lean)).mul(square).mul(push).mul(there).mul(skied));
+              });
+            });
+          });
+        });
+        // Off the groomed strip, wind has pushed the snow into long low waves.
+        const wild = worked.oneMinus();
+        slope.addAssign(cross.mul(ripples.x.mul(0.05).add(drifts.x.mul(0.05))).add(wind.mul(ripples.y.mul(0.015).add(drifts.y.mul(0.02)))).mul(wild).mul(fade));
+        slope.addAssign(bumps.mul(worked.mul(0.6).oneMinus()).mul(fade));
+      });
 
       const n = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
       const direct = sunlight.mul(max(dot(n, toSun), 0)).mul(light.x);
       // Hollows lose sky but gain light from the snow around them.
       const open = light.y.div(light.y.oneMinus().mul(0.93).oneMinus());
-      const lit = vec3(...SNOW).mul(direct.add(max(around(n), 0).mul(open))).div(Math.PI).toVar();
+      const lit = vec3(...SNOW).mul(tone).mul(direct.add(max(around(n), 0).mul(open))).div(Math.PI).toVar();
 
       // Invented sparkle: a few crystals per square metre happen to mirror the sun at the eye.
       const place = xz.div(0.045);
@@ -325,12 +404,14 @@ export class RidgeScene {
         const far = info[2];
         const percent = read(coverMap, uvOf(far), far.size.mul(far.cell)).r.mul(255 * COVER_STEP).mul(patchy.add(1).max(0.1)).toVar();
         const branches = min(percent.div(5), 1).mul(percent.mul(0.0095).add(0.15)).min(0.95).toVar();
+        const road = read(roadMap, xz.sub(vec2(...roads.origin)).div(vec2(...roads.size)), vec2(...roads.size)).r.toVar();
+        lit.mulAssign(mix(vec3(1), vec3(...ROAD), road.mul(0.85)));
         const single = smoothstep(BELT, BELT - BELT_FADE, past);
         // Among planted trees, the snow between them lies partly in their shade.
         lit.mulAssign(branches.mul(0.75).mul(smoothstep(0, 60, past)).oneMinus());
         const level = max(dot(n, ray.div(distance).negate()), 0.04).toVar();
         const slant = level.mul(level).oneMinus().max(0).sqrt().div(level).min(4);
-        const hidden = pow(branches.oneMinus(), slant.mul(1.5).add(1)).oneMinus().mul(single.oneMinus());
+        const hidden = pow(branches.oneMinus(), slant.mul(1.5).add(1)).oneMinus().mul(single.oneMinus()).mul(road.mul(0.7).oneMinus());
         const crowns = vec3(...FOREST)
           .mul(sunlight.mul(light.x).mul(max(dot(n, toSun), 0).mul(0.5).add(0.2)).add(around(n).max(0).mul(open).mul(0.6)))
           .mul(patchy.mul(1.3).add(1).max(0.5)).div(Math.PI);
@@ -349,7 +430,9 @@ export class RidgeScene {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
-    this.scene.add(this.trees.build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow: SNOW, curve: EARTH_CURVE }));
+    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, snow: SNOW, curve: EARTH_CURVE };
+    this.scene.add(this.trees.build(shared));
+    this.scene.add(buildTown(this.town, (x, z) => this.terrain.heightAt(x, z), shared));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };

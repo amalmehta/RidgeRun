@@ -9,6 +9,7 @@ flowchart TD
   build --> data[public/data]
   points[USGS lidar points] --> find[tools/build_trees.py] --> data
   map30[Forest Service tree-cover map] --> tint[tools/build_cover.py] --> data
+  streets[OpenStreetMap buildings and roads, lidar roof heights] --> pack[tools/build_town.py] --> data
   sun[Sun position] --> bake[tools/bake_sky.js] --> data
   data --> terrain[terrain-data.js: heights]
   data --> cover[cover.js: forest beyond the lidar] --> forest
@@ -16,6 +17,8 @@ flowchart TD
   data --> forest[forest.js: trees, shade, sight lines]
   forest --> trees[trees.js: drawing] --> scene
   forest --> path
+  forest --> piste[piste.js: groomed snow] --> scene
+  data --> town[town.js: buildings, roads] --> scene
   terrain --> scene[scene.js: ground, lake, sky]
   terrain --> path[path.js: camera move]
   map[map.js: clicked points] --> path
@@ -31,12 +34,15 @@ flowchart TD
 | `tools/lidar_points.py` | Reads the lidar points and boils them down to a map of canopy height |
 | `tools/build_trees.py` | Finds each tree's place, height and crown width |
 | `tools/build_cover.py` | Puts the tree-cover map on the far tier's grid |
+| `tools/build_town.py` | Packs the town's buildings and roads; measures the hotel towers from lidar |
 | `tools/bake_sky.js` | Works out the sky's colour for the fixed sun |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
 | `src/terrain-data.js` | Unpacks the files; answers "how high is the ground here?" |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
 | `src/cover.js` | Plants trees beyond the lidar to match the cover map |
-| `src/trees.js` | Draws the trees at four levels of detail, and their shadow map |
+| `src/trees.js` | Draws four kinds of tree at falling levels of detail, and their shadow map |
+| `src/piste.js` | How far along and to the side of a groomed run each spot is |
+| `src/town.js` | Unpacks the town; draws its buildings and its road picture |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
 | `src/path.js` | Clicked points to a smooth camera move, with the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
@@ -87,7 +93,25 @@ The lidar trees stop about 500 m from the run. Past them, the only guide is a ma
 
 The map reads low: where it says 30%, the lidar found 45% of the ground under branches. Both cover the area around the run, so the lidar sets the correction. The two agree square by square with a correlation of 0.68.
 
-Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each wider to match. The list of trees to draw is rebuilt only when the camera has moved 4 m or turned about 3°.
+Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each wider to match. 
+## Keeping frames even
+
+1. Every tree's numbers stay on the graphics card in one texture. A frame sends only a list of which trees to draw, about 0.3 MB at a time instead of 2.2 MB.
+2. That list is made for a view 10° wider than the screen, so it stays good until the camera has moved 4 m or turned about 3°.
+3. The next list is started halfway there and built over several frames. If the view swings fast, the rest is finished at once, so no tree goes missing.
+
+## Groomed snow
+
+1. For every 4 m near a green or blue run, `piste.js` stores how far down the run the spot is and how far to its side.
+2. The shader turns those two numbers into slopes: fine ridges, a seam every 5.5 m between groomer passes, and pairs of ski grooves that wind down the run. Slopes change the light, not the ground.
+3. Each mark fades out before it is finer than a pixel, so nothing shimmers.
+4. Snow under trees, on black runs and where two runs meet is left ungroomed, with long low wind drifts instead.
+
+The runs' lines are mapped. The 26 m groomed width and every mark are invented.
+
+## The town
+
+OpenStreetMap gives about 9,300 buildings and the main roads. It has gaps, so some houses are missing. Each building is one plain box, shrunk to its outline's area. In the middle of Stateline, roof heights come from the lidar, and a hotel tower is split from the low casino around it. The tallest is 63 m. Elsewhere, most heights are a usual one for the building's size. The dark road picture is 8 m per dot.
 
 ## Data
 
@@ -98,6 +122,8 @@ Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each 
 | far | 40 m | 84 × 76 km | The same, reduced |
 
 Finer tiers fade into coarser ones over their last 80 m and 400 m. Heights are stored as misses from a flat-plane guess and gzipped. Positions are NAD83 / UTM zone 11N metres from a fixed origin.
+
+Town: OpenStreetMap, December 2026, with USGS lidar heights at Stateline.
 
 Tree cover: USDA Forest Service, 2021, in steps of 5% on the far tier's grid.
 
@@ -128,17 +154,20 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Approximate:** sky and haze, snow and water reflectance, air refraction (a 15% larger Earth). Exposure is set by eye.
 - **Measured in 2022:** each tree's place, height and crown width.
 - **Approximate:** the amount of forest beyond the lidar area, from the cover map. Which spot each tree stands on is invented.
-- **Invented:** snow grain and sparkle; tree shape and the snow on it. The haze is a third of the standard amount, for a clear winter day.
+- **Mapped:** building outlines, roads and the runs' lines.
+- **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
+- **Invented:** groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
 - `npm test`: path, level of detail (including cracks between squares), sky, unpacking, sharpness, and the real ride.
 - On the real run: eye 1.33 to 2.08 m above the snow, at most 2.86 m from the mapped line, 156 s from top to bottom.
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
-- Download: about 12 MB.
+- Download: about 12.1 MB.
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
-- Drawing time per frame at 1536 × 864 on a Radeon Pro 5300M: 6 to 10 ms at 1.25 pixel density. About one frame in 14 refreshes the list of trees and takes about 18 ms, now and then 25 to 40. Timed one frame at a time with the window hidden and the Mac busy, so it is an estimate; 60 fps allows 16.7 ms.
+- Drawing time per frame at 1536 × 864 and 1.25 pixel density on a Radeon Pro 5300M: typically 9 to 10 ms, with the slowest 3% at 12 to 18 ms. The version before was 7 ms, with the slowest 3% at 19 to 43 ms. Both were timed in turns, one frame at a time, with the window hidden and the Mac very busy; 60 fps allows 16.7 ms.
+- Loading, from files on the same Mac: about 5 s, against 3 to 4 s before.
 
 **Known limits.** Frame rate on screen has not been measured. Safari has not been tried. The mapped line may be a few metres off the real run.
 
@@ -148,7 +177,7 @@ There are no accounts, no personal data, no analytics and no third-party request
 
 ## Later steps, and what they would change
 
-- **Moguls, groomer lines:** moguls change `groundHeight`, in both `terrain-data.js` and `scene.js`.
+- **Moguls:** change `groundHeight`, in both `terrain-data.js` and `scene.js`.
 - **Carving physics:** replaces `Ride` in `path.js`. The physics can use `heightAt` directly.
 - **Other times of day:** needs shadows and sky rebaked, or live shadows.
 - **More runs:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

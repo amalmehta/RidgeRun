@@ -1,7 +1,7 @@
 // The trees: where each one stands, the shadow it casts, and what it hides from view.
 // Places, heights and widths come from the lidar (tools/build_trees.py). For shadows and sight lines
 // every tree is a plain cone.
-import { loadCover, plantBelt } from './cover.js';
+import { Cover, plantBelt } from './cover.js';
 import { gunzip } from './terrain-data.js';
 
 export const PLACE_STEP = 0.05; // metres; how finely each value is stored, as in tools/build_trees.py
@@ -10,6 +10,8 @@ export const WIDE_STEP = 0.05;
 export const BLOCK = 64; // metres; trees are stored and drawn in square blocks of this size
 export const SHADE_CELL = 0.5; // metres per shadow texel
 export const SHADE_TOP = 60; // metres; the shadow height stored as 255
+export const DEAD = 3; // the kinds are 0 fir, 1 pine, 2 spire, 3 dead
+export const DEAD_SHADE = 0.3; // a dead tree's shadow is this share of its crown's width
 const ROOM = 0.8; // metres kept clear between the camera and a branch
 const SIGHT_CELL = 1;
 const CLOSED = 30; // percent on the cover map; beyond the lidar, forest this thick blocks the view
@@ -43,6 +45,39 @@ export function shadeTop(across, behind, tall, wide, climb) {
   return behind * level >= lean * side ? tall - steep * level * side - behind * climb : tall - steep * Math.hypot(across, behind);
 }
 
+/** Invented, but led by the measured shape: broad crowns are mostly pines, slim ones mostly spires. */
+export function kindOf(tall, wide, chance) {
+  if (chance < 0.05) return DEAD;
+  const c = (chance - 0.05) / 0.95;
+  const broad = Math.min(1, Math.max(0, (wide / tall - 0.12) / 0.22));
+  if (c < broad * 0.7) return 1;
+  return broad < 0.4 && c > 0.6 ? 2 : 0;
+}
+
+const kinds = ({ count, tall, wide }) => Uint8Array.from({ length: count }, (_, i) => kindOf(tall[i], wide[i], (i * 0.7548777) % 1));
+
+/** 1 for each tree standing in a building, or within a metre of its walls. */
+function insideBuildings(trees, b) {
+  const inside = new Uint8Array(trees.count);
+  if (!b || !trees.count) return inside;
+  const size = 100;
+  const key = (i, j) => i * 100003 + j;
+  const cells = new Map();
+  for (let k = 0; k < b.count; k++) {
+    const reach = Math.hypot(b.long[k], b.wide[k]) / 2 + 1;
+    for (let i = Math.floor((b.x[k] - reach) / size); i <= (b.x[k] + reach) / size; i++)
+      for (let j = Math.floor((b.z[k] - reach) / size); j <= (b.z[k] + reach) / size; j++)
+        cells.set(key(i, j), [...(cells.get(key(i, j)) ?? []), k]);
+  }
+  for (let t = 0; t < trees.count; t++)
+    for (const k of cells.get(key(Math.floor(trees.x[t] / size), Math.floor(trees.z[t] / size))) ?? []) {
+      const [dx, dz] = [trees.x[t] - b.x[k], trees.z[t] - b.z[k]];
+      const [c, s] = [Math.cos(b.angle[k]), Math.sin(b.angle[k])];
+      if (Math.abs(dx * c + dz * s) < b.long[k] / 2 + 1 && Math.abs(dz * c - dx * s) < b.wide[k] / 2 + 1) inside[t] = 1;
+    }
+  return inside;
+}
+
 /** Trees are listed block by block, so each block is one run of the list. */
 function findBlocks({ count, x, y, z, tall }, near) {
   const blocks = [];
@@ -60,21 +95,25 @@ function findBlocks({ count, x, y, z, tall }, near) {
 }
 
 export class Forest {
-  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. */
-  constructor(trees, terrain, cover, lifts) {
+  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. buildings, optional: no tree stands in one. */
+  constructor(trees, terrain, cover, lifts, buildings) {
     Object.assign(this, trees);
     this.near = terrain.near;
     this.cover = cover;
     this.sun = terrain.meta.sun;
     this.hidden = new Uint8Array(this.count);
+    this.kind = kinds(this);
     for (let i = 0; i < this.count; i++) this.y[i] = terrain.heightAt(this.x[i], this.z[i]);
     this.blocks = findBlocks(this, this.near);
     this.belt = cover ? plantBelt(trees, cover, this.near, lifts) : { count: 0 };
+    this.belt.kind = kinds(this.belt);
     this.belt.hidden = new Uint8Array(this.belt.count);
     if (cover) {
       this.belt.y = Float32Array.from(this.belt.x, (x, i) => terrain.heightAt(x, this.belt.z[i]));
       this.beltBlocks = findBlocks(this.belt, this.near);
     } else this.beltBlocks = [];
+    this.built = insideBuildings(this, buildings);
+    this.belt.built = insideBuildings(this.belt, buildings);
     this.shadeWidth = Math.ceil((this.near.width - 1) / SHADE_CELL);
     this.shadeHeight = Math.ceil((this.near.height - 1) / SHADE_CELL);
     this.sightWidth = Math.ceil(this.near.width / SIGHT_CELL);
@@ -93,8 +132,9 @@ export class Forest {
     }
     let gone = 0;
     for (const t of [this, this.belt]) {
-      t.hidden.fill(0);
+      t.hidden.set(t.built);
       for (let i = 0; i < t.count; i++) {
+        if (t.built[i]) continue;
         const room = t.wide[i] + ROOM;
         search: for (let a = -1; a <= 1; a++)
           for (let b = -1; b <= 1; b++)
@@ -136,7 +176,9 @@ export class Forest {
   }
 }
 
-export async function loadForest(base, terrain, lifts) {
-  const [trees, cover] = await Promise.all([gunzip(`${base}trees.bin`), loadCover(`${base}cover.bin`, terrain.far)]);
-  return new Forest(unpackTrees(trees, terrain.near), terrain, cover, lifts);
+/** Both tree files, still packed: they can arrive before the terrain they are measured from. */
+export const loadGrowth = (base) => Promise.all([gunzip(`${base}trees.bin`), gunzip(`${base}cover.bin`)]);
+
+export function growForest([trees, cover], terrain, lifts, buildings) {
+  return new Forest(unpackTrees(trees, terrain.near), terrain, new Cover(cover, terrain.far), lifts, buildings);
 }

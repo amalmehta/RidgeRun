@@ -2,7 +2,6 @@
 // For BELT metres past the lidar trees, single trees are planted to match that share. Further out, the
 // ground itself is coloured as forest (scene.js).
 import { BLOCK } from './forest.js';
-import { gunzip } from './terrain-data.js';
 
 export const COVER_STEP = 5; // percent; as in tools/build_cover.py
 export const BELT = 1800; // metres
@@ -109,8 +108,4 @@ export function plantBelt(trees, cover, near, lifts = []) {
     tall: Float32Array.from(model, (i) => trees.tall[i]),
     wide: Float32Array.from(model, (i) => trees.wide[i]),
   };
-}
-
-export async function loadCover(url, far) {
-  return new Cover(await gunzip(url), far);
 }

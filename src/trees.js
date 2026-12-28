@@ -1,15 +1,25 @@
-// Draws the forest: one tree shape at three levels of detail, copied to every place a tree stands.
-// The shape is invented (a narrow mountain conifer); its height, width and place are measured.
+// Draws the forest: four kinds of tree at falling levels of detail, copied to every place a tree stands.
+// The shapes are invented; each tree's height, width and place are measured.
+// Every tree's numbers stay on the graphics card in one texture. A frame only says which of them to draw.
 import * as THREE from 'three/webgpu';
 import {
-  Discard, Fn, abs, attribute, cameraPosition, dot, float, floor, fract, frontFacing, max, min, mix, mx_noise_float, normalize,
-  positionGeometry, select, sin, smoothstep, texture, varying, vec2, vec3, vec4,
+  Discard, Fn, abs, attribute, cameraPosition, dot, float, floor, fract, frontFacing, instanceIndex, int, ivec2, max, min, mix, mx_noise_float, normalize,
+  positionGeometry, select, sin, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { BLOCK, SHADE_CELL, SHADE_TOP } from './forest.js';
+import { BLOCK, DEAD, DEAD_SHADE, SHADE_CELL, SHADE_TOP } from './forest.js';
 
 const NEEDLES = [0.026, 0.046, 0.024]; // approximate share of light a dark conifer reflects
+const PINE = [0.029, 0.047, 0.024]; // a little yellower
 const BARK = [0.07, 0.05, 0.036];
-const CROWN_BASE = 0.07; // share of the height that is bare trunk
+const GREY = [0.17, 0.155, 0.14]; // weathered dead wood
+// base: share of the height that is bare trunk. width: crown radius from its foot (0) to the top (1).
+// ragged: how much branches differ in length. rings: rings of branches seen close up, against a fir's.
+const KINDS = [
+  { base: 0.07, width: (f) => (1 - f) ** 0.85, ragged: 1, rings: 1 }, // fir: an even cone
+  { base: 0.2, width: (f) => Math.sqrt(1 - f * f) * Math.min(1, 0.55 + f * 1.8), ragged: 1.9, rings: 0.72 }, // pine: a high, round, open crown
+  { base: 0.03, width: (f) => (1 - f) ** 0.5 * (1 - 0.18 * f), ragged: 1.3, rings: 1.1 }, // spire: a column with a pointed top
+  { dead: true }, // bare trunk and broken branches
+];
 const DETAIL = [
   { until: 90, tiers: 24, points: 9, trunk: 6, needles: true, room: 20000 },
   { until: 320, tiers: 11, points: 6, trunk: 0, room: 80000 },
@@ -25,10 +35,13 @@ const THIN = [
 const MOVED = 4; // metres
 const TURNED = 0.05; // radians
 const WIDER = 10; // degrees
-const STRIDE = 6; // x, y, z, height, radius, a number of its own
+const PART = 6000; // trees handled per frame while a new choice is made
+const ROW = 1024; // trees per row of the texture; each takes two texels: x, y, z, height; then radius, a number of its own, kind
+const THINNED = 4; // a tree is listed as its number times this, plus how far it is thinned
 
 /** One tree, 1 unit tall and 1 unit in radius: a stack of drooping, ragged skirts of branches. */
-function shape({ tiers, points, trunk }) {
+function shape({ tiers: rings, points, trunk }, kind) {
+  const tiers = kind.dead ? 0 : Math.max(1, Math.round(rings * (rings > 20 ? kind.rings : 1)));
   const position = [];
   const normal = [];
   const part = []; // how far out along the branch (0 to 1), which branch of the ring, and 1 for bark
@@ -41,11 +54,11 @@ function shape({ tiers, points, trunk }) {
   };
   let seed = 11;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const crown = 1 - CROWN_BASE;
+  const crown = 1 - kind.base;
   for (let t = 0; t < tiers; t++) {
-    const low = CROWN_BASE + (crown * t) / tiers;
+    const low = kind.base + (crown * t) / tiers;
     const high = Math.min(1, low + (crown / tiers) * (tiers > 3 ? 2.1 : 1.35));
-    const width = Math.pow(1 - t / tiers, 0.85);
+    const width = kind.width(t / tiers);
     const turn = random() * 6.28;
     const tip = add([0, t === tiers - 1 ? 1 : high, 0], [0, 1, 0], 0, 0, 0);
     const ring = [];
@@ -56,7 +69,7 @@ function shape({ tiers, points, trunk }) {
         break;
       }
       const a = turn + (Math.PI * k) / points + (random() - 0.5) * (1.6 / points);
-      const long = k % 2 ? 0.62 + random() * 0.12 : 0.88 + random() * 0.24;
+      const long = k % 2 ? 0.62 + random() * 0.12 : 1 + (random() - 0.5) * 0.24 * kind.ragged;
       const r = width * long;
       const y = low + (crown / tiers) * (k % 2 ? 0.45 : random() * 0.25 - 0.1);
       ring.push(add([Math.sin(a) * r, y, Math.cos(a) * r], [Math.sin(a) * 0.85, 0.53, Math.cos(a) * 0.85], long, k / 2, 0));
@@ -67,11 +80,25 @@ function shape({ tiers, points, trunk }) {
       index.push(own, ring[k], ring[k + 1]);
     }
   }
+  if (kind.dead) {
+    trunk = Math.max(3, trunk);
+    const branches = rings * 2;
+    for (let k = 0; k < branches; k++) {
+      const a = k * 2.4 + random();
+      const up = 0.2 + (0.75 * k) / branches;
+      const long = (1 - up * 0.75) * (0.35 + random() * 0.55);
+      const [x, z] = [Math.sin(a), Math.cos(a)];
+      const n = [x * 0.4, 0.9, z * 0.4];
+      const at = (out, side, rise) => add([x * out + z * side, up + rise, z * out - x * side], n, 0, 0, 1);
+      index.push(at(0, -0.045, 0), at(0, 0.045, 0), at(long, 0, random() * 0.08 - 0.03));
+      index.push(at(0, 0, -0.006), at(0, 0, 0.008), at(long, 0, 0.02));
+    }
+  }
   for (let k = 0; k < trunk; k++) {
     const a = (2 * Math.PI * k) / trunk;
     const n = [Math.sin(a), 0, Math.cos(a)];
     const foot = add([n[0] * 0.09, -0.06, n[2] * 0.09], n, 0, 0, 1); // starts below the snow, for steep ground
-    add([n[0] * 0.05, 0.5, n[2] * 0.05], n, 0, 0, 1);
+    add(kind.dead ? [n[0] * 0.012, 1, n[2] * 0.012] : [n[0] * 0.05, 0.5, n[2] * 0.05], n, 0, 0, 1);
     const next = foot - 2 * k + 2 * ((k + 1) % trunk);
     index.push(foot, next, foot + 1, next, next + 1, foot + 1);
   }
@@ -80,7 +107,6 @@ function shape({ tiers, points, trunk }) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
   g.setAttribute('part', new THREE.Float32BufferAttribute(part, 3));
   g.setIndex(index);
-  g.instanceCount = 0;
   return g;
 }
 
@@ -97,55 +123,42 @@ export class Trees {
     // The lidar's trees first, then the planted belt.
     const { belt } = forest;
     this.count = forest.count + belt.count;
-    this.source = new Float32Array(this.count * STRIDE);
-    const copy = (t, at) => {
-      for (let i = 0, k = at * STRIDE; i < t.count; i++, k += STRIDE) {
-        this.source[k] = t.x[i];
-        this.source[k + 1] = t.y[i];
-        this.source[k + 2] = t.z[i];
-        this.source[k + 3] = t.tall[i];
-        this.source[k + 4] = t.wide[i];
-        this.source[k + 5] = (i * 0.61803) % 1;
-      }
+    const join = (Kind, of) => {
+      const all = new Kind(this.count);
+      all.set(forest[of]);
+      if (belt.count) all.set(belt[of], forest.count);
+      return all;
     };
-    copy(forest, 0);
-    copy(belt, forest.count);
+    this.x = join(Float32Array, 'x');
+    this.z = join(Float32Array, 'z');
+    this.kind = join(Uint8Array, 'kind');
+    this.own = Float32Array.from({ length: this.count }, (_, i) => (i * 0.61803) % 1);
+    this.numbers = new Float32Array(ROW * 2 * Math.ceil(this.count / ROW) * 4);
+    for (let i = 0; i < this.count; i++) this.numbers.set([this.x[i], 0, this.z[i], 0, 0, this.own[i], this.kind[i], 0], i * 8);
+    join(Float32Array, 'y').forEach((y, i) => (this.numbers[i * 8 + 1] = y));
+    this.list = new THREE.DataTexture(this.numbers, ROW * 2, this.numbers.length / (ROW * 8), THREE.RGBAFormat, THREE.FloatType);
     this.blocks = [...forest.blocks, ...forest.beltBlocks.map((b) => ({ ...b, start: b.start + forest.count, end: b.end + forest.count }))];
-    this.thin = THIN.map(({ one }) => {
-      let end = 0;
-      const spans = this.blocks.map((b) => [end, (end += Math.ceil((b.end - b.start) / one))]);
-      return { spans, source: new Float32Array(end * STRIDE) };
-    });
     this.box = new THREE.Box3();
     this.wide = new THREE.PerspectiveCamera();
     this.frustum = new THREE.Frustum();
   }
 
-  thinOut() {
-    this.thin.forEach(({ spans, source }, level) => {
-      const { one, wider } = THIN[level];
-      for (let i = 0; i < this.blocks.length; i++) {
-        let to = spans[i][0] * STRIDE;
-        for (let k = this.blocks[i].start; k < this.blocks[i].end; k += one, to += STRIDE) {
-          for (let m = 0; m < STRIDE; m++) source[to + m] = this.source[k * STRIDE + m];
-          source[to + 4] *= wider;
-        }
-      }
-    });
+  /** For the shaders: tree number `i` as [x, y, z, height] and [radius, a number of its own, kind]. */
+  read(i) {
+    const at = ivec2(i.mod(ROW).mul(2), i.div(ROW));
+    return [textureLoad(this.list, at), textureLoad(this.list, at.add(ivec2(1, 0)))];
   }
 
   /** Call after forest.clear(): redraws the shadows without the trees that were left out. */
   update(renderer) {
-    const { forest, source, shadeScene } = this;
+    const { forest, numbers, shadeScene } = this;
     let k = 3;
     for (const t of [forest, forest.belt])
-      for (let i = 0; i < t.count; i++, k += STRIDE) {
-        source[k] = t.hidden[i] ? 0 : t.tall[i];
-        source[k + 1] = t.hidden[i] ? 0 : t.wide[i];
+      for (let i = 0; i < t.count; i++, k += 8) {
+        numbers[k] = t.hidden[i] ? 0 : t.tall[i];
+        numbers[k + 1] = t.hidden[i] ? 0 : t.wide[i];
       }
-    this.thinOut();
-    this.casters.needsUpdate = true;
-    this.chosen = null;
+    this.list.needsUpdate = true;
     const colour = renderer.getClearColor(new THREE.Color());
     renderer.setClearColor(0x000000, 0);
     renderer.setRenderTarget(this.shadeTarget);
@@ -164,11 +177,8 @@ export class Trees {
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
     g.instanceCount = forest.count;
-    this.casters = new THREE.InstancedInterleavedBuffer(this.source.subarray(0, forest.count * STRIDE), STRIDE);
-    g.setAttribute('place', new THREE.InterleavedBufferAttribute(this.casters, 4, 0));
-    g.setAttribute('build', new THREE.InterleavedBufferAttribute(this.casters, 2, 4));
-    const place = attribute('place', 'vec4');
-    const wide = attribute('build', 'vec2').x;
+    const [place, build] = this.read(int(instanceIndex));
+    const wide = build.x.mul(select(build.z.equal(DEAD), DEAD_SHADE, 1)); // bare branches shade little
     const m = new THREE.MeshBasicNodeMaterial({
       side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending,
       blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
@@ -221,155 +231,187 @@ export class Trees {
   build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow, curve }) {
     this.buildShade(groundHeight);
     const group = new THREE.Group();
-    this.levels = DETAIL.map((detail) => {
-      const geometry = shape(detail);
-      const data = new THREE.InstancedInterleavedBuffer(new Float32Array(Math.min(this.count, detail.room ?? Infinity) * STRIDE), STRIDE);
-      // Not marked dynamic: Three.js would send all of it again every frame, changed or not.
-      // Two attributes share this buffer. Three.js forgets the changed range after sending the first and would
-      // then send all 13 MB for the second, so the range is kept here until choose() replaces it.
-      data.clearUpdateRanges = () => {};
-      geometry.setAttribute('place', new THREE.InterleavedBufferAttribute(data, 4, 0));
-      geometry.setAttribute('build', new THREE.InterleavedBufferAttribute(data, 2, 4));
-
-      const place = attribute('place', 'vec4');
-      const build = attribute('build', 'vec2');
-      const reachOut = varying(build.x, 'vWide');
-      const part = attribute('part', 'vec3');
-      const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-      const turned = (v) => {
-        const a = build.y.mul(6.283);
-        const [s, c] = [a.sin(), a.cos()];
-        return vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)));
-      };
-      material.positionNode = Fn(() => {
-        const p = turned(positionGeometry).mul(vec3(build.x, place.w, build.x)).add(place.xyz).toVar();
-        const away = p.xz.sub(cameraPosition.xz);
-        p.y.subAssign(dot(away, away).mul(curve));
-        return p;
-      })();
-      const point = varying(material.positionNode, 'vTree');
-      const up = varying(positionGeometry.y, 'vUp');
-      const above = varying(positionGeometry.y.mul(place.w), 'vAbove');
-      const facing = varying(turned(attribute('normal', 'vec3')), 'vFacing');
-      const branch = varying(part, 'vBranch');
-      const own = varying(build.y, 'vOwn');
-      const flatLight = varying(lightAt(place.xz), 'vTreeLight');
-
-      material.colorNode = Fn(() => {
-        const n = normalize(facing).toVar();
-        const under = select(frontFacing, float(0), float(1));
-        const distance = point.sub(cameraPosition).length();
-        const settle = smoothstep(35, 85, distance); // detail fades to its average before it is smaller than a pixel
-        const crest = abs(fract(branch.y).sub(0.5)).mul(2).toVar(); // 1 along the middle of a branch, 0 between two
-        let rough = float(0.5);
-        if (detail.needles) {
-          const twig = abs(fract(branch.y.mul(5).add(own.mul(7))).sub(0.5)).mul(2);
-          const needle = abs(fract(branch.x.mul(reachOut).mul(16).sub(twig.mul(1.4))).sub(0.5)).mul(2);
-          const thin = branch.x.mul(0.95).sub(crest.mul(0.5)).sub(twig.mul(0.28)).add(needle.mul(0.16));
-          Discard(thin.greaterThan(settle.mul(0.6).add(0.42)).and(branch.z.lessThan(0.5)));
-          rough = mix(mx_noise_float(point.mul(3.1)).mul(0.7).add(mx_noise_float(point.mul(13)).mul(0.5)).add(0.5), float(0.5), settle).toVar();
-        }
-        // Snow lies along the tops of the branches, more of it toward the treetop.
-        const lies = up.mul(0.24).add(crest.mul(0.3)).add(branch.x.oneMinus().mul(0.12));
-        const dusted = smoothstep(0.62, 0.86, rough.add(lies).sub(0.12));
-        // Further off, one roll of the dice per branch keeps the snow patchy without fine noise.
-        const luck = fract(sin(floor(branch.y).mul(12.99).add(floor(up.mul(DETAIL[1].tiers)).mul(78.23)).add(own.mul(311.7))).mul(4375.85));
-        const plain = smoothstep(0.3, 0.6, lies.add(luck.mul(0.5)).sub(0.25)).mul(0.62);
-        const far = smoothstep(140, 380, distance);
-        const white = mix(mix(dusted, plain, detail.needles ? settle : 1), up.mul(0.1).add(0.05), far)
-          .mul(under.oneMinus()).mul(0.85);
-        const green = vec3(...NEEDLES).mul(own.mul(0.6).add(0.7)).mul(rough.mul(0.8).add(0.6));
-        const colour = mix(mix(green, vec3(...snow), white), vec3(...BARK), branch.z);
-
-        // Shaded if the forest's shadow at this spot reaches higher than this branch.
-        const uv = this.shadeUv(point.xz);
-        const mapped = this.known(uv);
-        const reach = texture(this.shade, uv).level(0).g.mul(SHADE_TOP).mul(mapped);
-        const sun = smoothstep(0.6, 2.6, reach.sub(above)).mul(0.93).oneMinus()
-          .mul(mix(up.mul(0.6).add(0.4), float(1), mapped)); // beyond it, neighbours shade the lower branches
-        const towards = max(dot(n, toSun).mul(0.8).add(0.2), 0).mul(under.mul(0.75).oneMinus());
-        // Deep inside the crown, and low among neighbours, less of the sky shows.
-        const open = branch.x.mul(0.6).add(0.4).mul(up.mul(0.5).add(0.5)).mul(under.mul(0.5).oneMinus());
-        const lit = colour.mul(sunlight.mul(towards).mul(sun).mul(flatLight.x).add(max(around(n), 0).mul(open).mul(flatLight.y))).div(Math.PI);
-        return throughAir(lit, point);
-      })();
-      const mesh = new THREE.Mesh(geometry, material);
-      mesh.frustumCulled = false;
-      group.add(mesh);
-      return { ...detail, geometry, data };
+    const last = DETAIL.length - 1;
+    const every = KINDS.map((_, kind) => this.kind.reduce((n, k) => n + (k === kind), 0));
+    // From far off all kinds look alike, so the last level draws them with one shape.
+    this.levels = DETAIL.map((detail, level) => {
+      const material = this.material(detail, level === last, { toSun, sunlight, around, throughAir, lightAt, snow, curve });
+      const sets = (level === last ? KINDS.slice(0, 1) : KINDS).map((kind, k) => {
+        const geometry = shape(detail, kind);
+        const room = level === last ? this.count : Math.min(every[k], detail.room);
+        // Not marked dynamic: Three.js would send all of it again every frame, changed or not.
+        const ids = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, room)), 1);
+        geometry.setAttribute('tree', ids);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.frustumCulled = false;
+        group.add(mesh);
+        return { mesh, ids, room, used: 0 };
+      });
+      return { until: detail.until, sets };
     });
     return group;
   }
 
-  /** Refresh the trees to draw, if the view has changed enough to matter. */
+  material(detail, mixed, { toSun, sunlight, around, throughAir, lightAt, snow, curve }) {
+    const listed = attribute('tree', 'float');
+    const number = floor(listed.div(THINNED));
+    const thinned = listed.sub(number.mul(THINNED));
+    const [place, raw] = this.read(int(number));
+    const dead = raw.z.equal(DEAD);
+    const wider = select(thinned.greaterThan(1.5), THIN[1].wider, select(thinned.greaterThan(0.5), THIN[0].wider, 1));
+    const build = vec2(raw.x.mul(wider).mul(mixed ? select(dead, 0.3, 1) : 1), raw.y);
+    const reachOut = varying(build.x, 'vWide');
+    const part = attribute('part', 'vec3');
+    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+    const turned = (v) => {
+      const a = build.y.mul(6.283);
+      const [s, c] = [a.sin(), a.cos()];
+      return vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)));
+    };
+    material.positionNode = Fn(() => {
+      const p = turned(positionGeometry).mul(vec3(build.x, place.w, build.x)).add(place.xyz).toVar();
+      const away = p.xz.sub(cameraPosition.xz);
+      p.y.subAssign(dot(away, away).mul(curve));
+      return p;
+    })();
+    const point = varying(material.positionNode, 'vTree');
+    const up = varying(positionGeometry.y, 'vUp');
+    const above = varying(positionGeometry.y.mul(place.w), 'vAbove');
+    const facing = varying(turned(attribute('normal', 'vec3')), 'vFacing');
+    const branch = varying(part, 'vBranch');
+    const own = varying(build.y, 'vOwn');
+    const bare = varying(select(dead, float(1), float(0)), 'vBare');
+    const pine = varying(select(raw.z.equal(1), float(1), float(0)), 'vPine');
+    const flatLight = varying(lightAt(place.xz), 'vTreeLight');
+
+    material.colorNode = Fn(() => {
+      const n = normalize(facing).toVar();
+      const under = select(frontFacing, float(0), float(1));
+      const distance = point.sub(cameraPosition).length();
+      const settle = smoothstep(35, 85, distance); // detail fades to its average before it is smaller than a pixel
+      const crest = abs(fract(branch.y).sub(0.5)).mul(2).toVar(); // 1 along the middle of a branch, 0 between two
+      let rough = float(0.5);
+      if (detail.needles) {
+        const twig = abs(fract(branch.y.mul(5).add(own.mul(7))).sub(0.5)).mul(2);
+        const needle = abs(fract(branch.x.mul(reachOut).mul(16).sub(twig.mul(1.4))).sub(0.5)).mul(2);
+        const thin = branch.x.mul(0.95).sub(crest.mul(0.5)).sub(twig.mul(0.28)).add(needle.mul(0.16));
+        Discard(thin.greaterThan(settle.mul(0.6).add(0.42)).and(branch.z.lessThan(0.5)));
+        rough = mix(mx_noise_float(point.mul(3.1)).mul(0.7).add(mx_noise_float(point.mul(13)).mul(0.5)).add(0.5), float(0.5), settle).toVar();
+      }
+      // Snow lies along the tops of the branches, more of it toward the treetop.
+      const lies = up.mul(0.24).add(crest.mul(0.3)).add(branch.x.oneMinus().mul(0.12));
+      const dusted = smoothstep(0.62, 0.86, rough.add(lies).sub(0.12));
+      // Further off, one roll of the dice per branch keeps the snow patchy without fine noise.
+      const luck = fract(sin(floor(branch.y).mul(12.99).add(floor(up.mul(DETAIL[1].tiers)).mul(78.23)).add(own.mul(311.7))).mul(4375.85));
+      const plain = smoothstep(0.3, 0.6, lies.add(luck.mul(0.5)).sub(0.25)).mul(0.62);
+      const far = smoothstep(140, 380, distance);
+      const white = mix(mix(dusted, plain, detail.needles ? settle : 1), up.mul(0.1).add(0.05), far)
+        .mul(under.oneMinus()).mul(0.85);
+      const green = mix(vec3(...NEEDLES), vec3(...PINE), pine).mul(own.mul(0.6).add(0.7)).mul(rough.mul(0.8).add(0.6));
+      const colour = mix(mix(green, vec3(...snow), white), mix(vec3(...BARK), vec3(...GREY), bare), max(branch.z, bare));
+
+      // Shaded if the forest's shadow at this spot reaches higher than this branch.
+      const uv = this.shadeUv(point.xz);
+      const mapped = this.known(uv);
+      const reach = texture(this.shade, uv).level(0).g.mul(SHADE_TOP).mul(mapped);
+      const sun = smoothstep(0.6, 2.6, reach.sub(above)).mul(0.93).oneMinus()
+        .mul(mix(up.mul(0.6).add(0.4), float(1), mapped)); // beyond it, neighbours shade the lower branches
+      const towards = max(dot(n, toSun).mul(0.8).add(0.2), 0).mul(under.mul(0.75).oneMinus());
+      // Deep inside the crown, and low among neighbours, less of the sky shows.
+      const open = branch.x.mul(0.6).add(0.4).mul(up.mul(0.5).add(0.5)).mul(under.mul(0.5).oneMinus());
+      const lit = colour.mul(sunlight.mul(towards).mul(sun).mul(flatLight.x).add(max(around(n), 0).mul(open).mul(flatLight.y))).div(Math.PI);
+      return throughAir(lit, point);
+    })();
+    return material;
+  }
+
+  /**
+   * Refresh the trees to draw, if the view has changed enough to matter. A new choice is started early, halfway
+   * to the limit, and made a part per frame; if the view reaches the limit first, the rest is done at once.
+   */
   follow(camera) {
     const { position: p, rotation: r } = camera;
     const now = [p.x, p.y, p.z, r.x, r.y, r.z, camera.aspect];
-    const was = this.chosen;
-    if (was && Math.hypot(now[0] - was[0], now[1] - was[1], now[2] - was[2]) < MOVED && now[6] === was[6] &&
-      Math.abs(Math.sin((now[4] - was[4]) / 2)) * 2 + Math.abs(now[3] - was[3]) + Math.abs(now[5] - was[5]) < TURNED) return;
-    this.chosen = now;
-    const { wide } = this;
-    wide.copy(camera, false);
-    wide.fov += WIDER;
-    wide.updateProjectionMatrix();
-    wide.updateMatrixWorld();
-    this.frustum.setFromProjectionMatrix(wide.projectionMatrix.clone().multiply(wide.matrixWorldInverse), wide.coordinateSystem, wide.reversedDepth);
-    this.choose(p, this.frustum);
+    /** How far the view has gone from an earlier one: 1 is the limit. */
+    const strayed = (was) => (!was || now[6] !== was[6] ? Infinity : Math.max(
+      Math.hypot(now[0] - was[0], now[1] - was[1], now[2] - was[2]) / MOVED,
+      (Math.abs(Math.sin((now[4] - was[4]) / 2)) * 2 + Math.abs(now[3] - was[3]) + Math.abs(now[5] - was[5])) / TURNED,
+    ));
+    const begin = () => {
+      const { wide } = this;
+      wide.copy(camera, false);
+      wide.fov += WIDER;
+      wide.updateProjectionMatrix();
+      wide.updateMatrixWorld();
+      this.frustum.setFromProjectionMatrix(wide.projectionMatrix.clone().multiply(wide.matrixWorldInverse), wide.coordinateSystem, wide.reversedDepth);
+      this.next = { view: now, work: this.choose(now[0], now[2], this.frustum) };
+    };
+    const carryOn = () => {
+      if (!this.next.work.next().done) return;
+      this.chosen = this.next.view;
+      this.next = null;
+    };
+    if (strayed(this.chosen) >= 1) {
+      if (this.next && strayed(this.next.view) >= 1) this.next = null;
+      if (!this.next) begin();
+      while (this.next) carryOn();
+    } else if (this.next) carryOn();
+    else if (strayed(this.chosen) >= 0.5) begin();
   }
 
-  /** Share the trees in view out among the levels of detail. */
-  choose({ x, z }, frustum) {
-    const { source, levels, box } = this;
-    const arrays = levels.map((l) => l.data.array);
-    const used = levels.map(() => 0);
+  /** Share the trees in view out among the levels of detail, stopping every PART trees. Nothing shows until the end. */
+  *choose(x, z, frustum) {
+    const { x: tx, z: tz, own, kind, levels, box } = this;
+    for (const { sets } of levels) for (const s of sets) s.used = 0;
     const spots = [];
-    for (let i = 0; i < this.blocks.length; i++) {
-      const b = this.blocks[i];
+    for (const b of this.blocks) {
       box.min.set(b.x - 10, b.low - 6, b.z - 10);
       box.max.set(b.x + BLOCK + 10, b.high + 4, b.z + BLOCK + 10);
       if (!frustum.intersectsBox(box)) continue;
       const dx = Math.max(b.x - x, 0, x - b.x - BLOCK);
       const dz = Math.max(b.z - z, 0, z - b.z - BLOCK);
-      spots.push([Math.hypot(dx, dz), b, i]);
+      spots.push([Math.hypot(dx, dz), b]);
     }
     spots.sort((a, b) => a[0] - b[0]);
     const last = levels.length - 1;
-    for (const [closest, b, index] of spots) {
-      const thin = THIN.findLastIndex((t) => closest > t.from);
-      if (thin >= 0) {
-        const [start, end] = this.thin[thin].spans[index];
-        levels[last].data.array.set(this.thin[thin].source.subarray(start * STRIDE, end * STRIDE), used[last] * STRIDE);
-        used[last] += end - start;
+    const [distant] = levels[last].sets;
+    yield;
+    let handled = 0;
+    for (const [closest, b] of spots) {
+      if (handled > PART) {
+        handled = 0;
+        yield;
+      }
+      const thin = THIN.findLastIndex((t) => closest > t.from) + 1;
+      if (thin || closest > levels[last - 1].until * 1.15) {
+        const step = thin ? THIN[thin - 1].one : 1;
+        const ids = distant.ids.array;
+        let { used } = distant;
+        for (let i = b.start; i < b.end; i += step) ids[used++] = i * THINNED + thin;
+        handled += (b.end - b.start) / step / 4; // no choice to make, so far quicker
+        distant.used = used;
         continue;
       }
-      const furthest = closest + BLOCK * 1.5;
-      const nearLevel = levels.findIndex((l) => closest < l.until * 1.15);
-      const farLevel = levels.findIndex((l) => furthest < l.until * 0.85);
-      const count = b.end - b.start;
-      if (nearLevel === farLevel && used[nearLevel] + count <= levels[nearLevel].data.count) {
-        levels[nearLevel].data.array.set(source.subarray(b.start * STRIDE, b.end * STRIDE), used[nearLevel] * STRIDE);
-        used[nearLevel] += count;
-        continue;
-      }
+      handled += b.end - b.start;
       for (let i = b.start; i < b.end; i++) {
-        const k = i * STRIDE;
         // Each tree changes over at its own distance, so no line sweeps through the forest.
-        const away = Math.hypot(source[k] - x, source[k + 2] - z) * (0.87 + source[k + 5] * 0.26);
+        const away = Math.hypot(tx[i] - x, tz[i] - z) * (0.87 + own[i] * 0.26);
         let level = 0;
         while (away >= levels[level].until) level++;
-        while (level < last && used[level] >= levels[level].data.count) level++; // a full level spills into the next
-        const to = arrays[level];
-        const at = used[level]++ * STRIDE;
-        for (let m = 0; m < STRIDE; m++) to[at + m] = source[k + m];
+        let set;
+        // A full level spills into the next.
+        while ((set = level === last ? distant : levels[level].sets[kind[i]]) !== distant && set.used >= set.room) level++;
+        set.ids.array[set.used++] = i * THINNED;
       }
     }
-    levels.forEach((l, i) => {
-      l.geometry.instanceCount = used[i];
-      l.data.updateRanges.length = 0;
-      l.data.addUpdateRange(0, used[i] * STRIDE);
-      l.data.needsUpdate = true;
-    });
-    this.drawn = used;
+    yield;
+    for (const { sets } of levels)
+      for (const { mesh, ids, used } of sets) {
+        mesh.geometry.instanceCount = used;
+        ids.clearUpdateRanges();
+        ids.addUpdateRange(0, used);
+        ids.needsUpdate = true;
+      }
+    this.drawn = levels.map(({ sets }) => sets.map((s) => s.used));
   }
 }

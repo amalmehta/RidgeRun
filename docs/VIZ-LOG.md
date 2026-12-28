@@ -54,3 +54,16 @@
 2. Drawing was too slow. Far trees are now thinned, and tree data is sent to the graphics card only when it changes.
 
 **What still gives it away.** The town of South Lake Tahoe is missing: only its trees and clearings show.
+
+## 2026-12-28: groomed snow, kinds of tree, the town
+
+**What it adds.** Speed. Lines running away down the snow show where the run goes and how fast the ground is passing, which plain white could not. The town gives the drop below a scale.
+
+**What changed after looking.**
+
+1. The ski tracks looked like tyre marks. They are now narrower and closer together.
+2. A groomer seam ran straight under the camera the whole way down. A pass now runs down the middle instead.
+3. Pines in the middle distance were olive blobs. They now have as many rings of branches as the firs.
+4. Trees stood inside lodges. Any tree in a building is now left out.
+
+**What still gives it away.** Every groomed run is perfectly fresh, and buildings are bare boxes when seen close up.
