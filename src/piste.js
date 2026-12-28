@@ -7,13 +7,11 @@ export const PISTE_CELL = 4; // metres
 export const GROOMED = 13; // metres each side of a run's middle
 export const SKIED = 20; // metres each side with ski tracks
 const REACH = 28; // metres each side that get numbers at all, so blending never meets a blank
+const END = 60; // metres from either end of a run in which a spot is checked for lying past it
 const GROOMABLE = ['easy', 'intermediate'];
 
-/**
- * Four numbers per cell: metres down the run, metres to the side, and the sideways direction in x and z.
- * That direction's length is how clear the spot is: 0 off the runs, under trees, and where two runs meet.
- */
-export function mapPistes(runs, near, trees) {
+/** Lays every groomed run on a grid: metres down the run, metres to the side, and the sideways direction in x and z. */
+export function layPistes(runs, near) {
   const w = Math.ceil((near.maxX - near.x) / PISTE_CELL) + 1;
   const h = Math.ceil((near.maxZ - near.z) / PISTE_CELL) + 1;
   const data = new Float32Array(w * h * 4);
@@ -22,6 +20,14 @@ export function mapPistes(runs, near, trees) {
   runs.forEach(({ level, line }, r) => {
     if (!GROOMABLE.includes(level) || line.length < 2) return;
     const { points, step } = resample(curveThrough(line), 4);
+    const [first, last] = [points[0], points.at(-1)];
+    const heading = (a, b) => [(b[0] - a[0]) / step, (b[1] - a[1]) / step];
+    const setOff = heading(first, points[1]);
+    const arrive = heading(points.at(-2), last);
+    /** Past either end of the run there is nothing to measure from. */
+    const past = (x, z, k) =>
+      (k * step < END && (x - first[0]) * setOff[0] + (z - first[1]) * setOff[1] < 0) ||
+      ((points.length - k) * step < END && (x - last[0]) * arrive[0] + (z - last[1]) * arrive[1] > 0);
     for (let k = 1; k < points.length; k++) {
       const [ax, az] = points[k - 1];
       const [dx, dz] = [(points[k][0] - ax) / step, (points[k][1] - az) / step];
@@ -33,12 +39,10 @@ export function mapPistes(runs, near, trees) {
           const px = near.x + i * PISTE_CELL - ax;
           const pz = near.z + j * PISTE_CELL - az;
           const along = px * dx + pz * dz;
-          // Past either end of the run there is nothing to measure from.
-          if ((k === 1 && along < 0) || (k === points.length - 1 && along > step)) continue;
           const t = Math.min(step, Math.max(0, along));
           const away = Math.hypot(px - dx * t, pz - dz * t);
           const at = j * w + i;
-          if (away >= best[at]) continue;
+          if (away >= best[at] || past(ax + px, az + pz, k)) continue;
           best[at] = away;
           owner[at] = r + 1;
           const side = Math.sign(pz * dx - px * dz) || 1;
@@ -47,21 +51,37 @@ export function mapPistes(runs, near, trees) {
     }
   });
 
+  return { data, owner, width: w, height: h, near };
+}
+
+/**
+ * The same grid with the sideways direction shortened to show how clear each spot is: 0 off the runs, under
+ * trees, in buildings, and where two runs meet. Call again when a path changes which trees are left out.
+ */
+export function clearPistes({ data: laid, owner, width: w, height: h, near }, trees, buildings) {
+  const data = laid.slice();
   const clear = new Float32Array(w * h).fill(1);
   for (let t = 0; t < trees.count; t++) {
+    if (trees.hidden?.[t]) continue;
     const room = trees.wide[t] + 1;
     const x = (trees.x[t] - near.x) / PISTE_CELL;
     const z = (trees.z[t] - near.z) / PISTE_CELL;
     for (let j = Math.max(0, Math.floor(z)); j <= Math.min(h - 1, Math.floor(z) + 1); j++)
       for (let i = Math.max(0, Math.floor(x)); i <= Math.min(w - 1, Math.floor(x) + 1); i++) {
         const at = j * w + i;
-        if (best[at] < 4) continue; // the line itself is open: trees on it are left out of the scene
         clear[at] = Math.min(clear[at], Math.max(0, (Math.hypot(i - x, j - z) * PISTE_CELL - room) / PISTE_CELL));
       }
+  }
+  for (let k = 0; k < (buildings?.count ?? 0); k++) {
+    const [x, z] = [(buildings.x[k] - near.x) / PISTE_CELL, (buildings.z[k] - near.z) / PISTE_CELL];
+    const reach = Math.hypot(buildings.long[k], buildings.wide[k]) / 2 / PISTE_CELL + 1;
+    for (let j = Math.max(0, Math.ceil(z - reach)); j <= Math.min(h - 1, z + reach); j++)
+      for (let i = Math.max(0, Math.ceil(x - reach)); i <= Math.min(w - 1, x + reach); i++) if (Math.hypot(i - x, j - z) <= reach) clear[j * w + i] = 0;
   }
   for (let j = 0; j < h; j++)
     for (let i = 0; i < w; i++) {
       const at = j * w + i;
+      if (!owner[at]) continue;
       for (let b = Math.max(0, j - 1); b <= Math.min(h - 1, j + 1); b++)
         for (let a = Math.max(0, i - 1); a <= Math.min(w - 1, i + 1); a++) {
           const by = b * w + a;
@@ -71,5 +91,5 @@ export function mapPistes(runs, near, trees) {
       data[at * 4 + 2] *= clear[at];
       data[at * 4 + 3] *= clear[at];
     }
-  return { data, width: w, height: h };
+  return data;
 }

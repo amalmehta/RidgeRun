@@ -96,7 +96,7 @@ The map reads low: where it says 30%, the lidar found 45% of the ground under br
 Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each wider to match. 
 ## Keeping frames even
 
-1. Every tree's numbers stay on the graphics card in one texture. A frame sends only a list of which trees to draw, about 0.3 MB at a time instead of 2.2 MB.
+1. Every tree's numbers stay on the graphics card in one texture. A frame sends only a list of which trees to draw, 0.3 to 0.4 MB at a time instead of 2.2 MB.
 2. That list is made for a view 10° wider than the screen, so it stays good until the camera has moved 4 m or turned about 3°.
 3. The next list is started halfway there and built over several frames. If the view swings fast, the rest is finished at once, so no tree goes missing.
 
@@ -105,7 +105,7 @@ Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each 
 1. For every 4 m near a green or blue run, `piste.js` stores how far down the run the spot is and how far to its side.
 2. The shader turns those two numbers into slopes: fine ridges, a seam every 5.5 m between groomer passes, and pairs of ski grooves that wind down the run. Slopes change the light, not the ground.
 3. Each mark fades out before it is finer than a pixel, so nothing shimmers.
-4. Snow under trees, on black runs and where two runs meet is left ungroomed, with long low wind drifts instead.
+4. Snow under trees, around buildings, on black runs and where two runs meet is left ungroomed, with long low wind drifts instead.
 
 The runs' lines are mapped. The 26 m groomed width and every mark are invented.
 

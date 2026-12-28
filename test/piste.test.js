@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PISTE_CELL, mapPistes } from '../src/piste.js';
+import { PISTE_CELL, clearPistes, layPistes } from '../src/piste.js';
 import { Tier } from '../src/terrain-data.js';
 
+const mapPistes = (runs, area, trees, buildings) => {
+  const laid = layPistes(runs, area);
+  return { ...laid, data: clearPistes(laid, trees, buildings) };
+};
 const near = new Tier({ x: 0, z: 0, width: 401, height: 401, cell: 1 }, []);
 const none = { count: 0 };
 const run = (line, level = 'intermediate') => ({ level, line });
@@ -20,7 +24,7 @@ test('distance down the run and to the side of it are right', () => {
   // Stepping along the stored direction by a metre must raise the sideways distance by a metre.
   assert.ok(Math.abs(east.dx * 8 - east.side) < 0.01 && Math.abs(east.dz) < 0.01);
   assert.equal(at(300, 200).clear, 0);
-  assert.equal(at(200, 20).clear, 0, 'nothing is groomed above the top of the run');
+  for (const z of [16, 24, 32, 368, 376]) for (const x of [200, 208, 216]) assert.equal(at(x, z).clear, 0, 'nothing is groomed past either end');
 });
 
 test('steep runs, trees and places where runs meet are left ungroomed', () => {
@@ -29,6 +33,12 @@ test('steep runs, trees and places where runs meet are left ungroomed', () => {
   const wooded = reader(mapPistes([run([[200, 40], [200, 360]])], near, tree));
   assert.equal(wooded(208, 200).clear, 0);
   assert.ok(wooded(208, 240).clear > 0.99);
+  // On the run's own line too, unless the ride has cleared that tree away.
+  const middle = { count: 1, x: [200], z: [200], wide: [2], hidden: [0] };
+  assert.equal(reader(mapPistes([run([[200, 40], [200, 360]])], near, middle))(200, 200).clear, 0);
+  assert.ok(reader(mapPistes([run([[200, 40], [200, 360]])], near, { ...middle, hidden: [1] }))(200, 200).clear > 0.99);
+  const lodge = { count: 1, x: [204], z: [200], long: [20], wide: [8] };
+  assert.equal(reader(mapPistes([run([[200, 40], [200, 360]])], near, none, lodge))(208, 204).clear, 0);
   const two = mapPistes([run([[200, 40], [200, 360]]), run([[224, 40], [224, 360]])], near, none);
   // No cell may mix the numbers of two runs: every corner of such a cell must be marked unusable.
   const at = reader(two);

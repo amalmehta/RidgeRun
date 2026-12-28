@@ -26,7 +26,7 @@ test('no tree stands in a building', () => {
   const xs = [50, 58, 50, 50];
   const zs = [50, 50, 58, 40];
   const f = new Forest({ count: 4, x: Float32Array.from(xs), z: Float32Array.from(zs), y: new Float32Array(4), tall: new Float32Array(4).fill(9), wide: new Float32Array(4).fill(1) },
-    terrain, null, [], { count: 1, x: [50], z: [50], long: [20], wide: [6], angle: [0] });
+    terrain, null, [], { roads: [], buildings: { count: 1, x: [50], z: [50], long: [20], wide: [6], angle: [0] } });
   f.clear([[0, 0]]);
   assert.deepEqual([...f.hidden], [1, 1, 0, 0]);
 });

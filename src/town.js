@@ -7,7 +7,7 @@ import {
 import { gunzip } from './terrain-data.js';
 
 const STEP = 0.5; // metres; as in tools/build_town.py
-const SUNK = 3; // metres of each box below the ground, for slopes and coarse far-off ground
+const SUNK = 2; // metres each box goes below the lowest ground under it, as far-off ground is drawn coarsely
 const ROAD_CELL = 8; // metres per dot of the road picture
 const TOWER = 15; // metres; taller buildings get hotel colours and rows of windows
 const HOUSES = [[0.16, 0.11, 0.075], [0.24, 0.2, 0.15], [0.12, 0.13, 0.12], [0.33, 0.3, 0.26]]; // invented wall colours
@@ -67,6 +67,18 @@ export function drawRoads({ left, top, roads }) {
   return { picture: Uint8Array.from({ length: width * height }, (_, i) => rgba[i * 4 + 3]), width, height, origin, size: [width * ROAD_CELL, height * ROAD_CELL] };
 }
 
+/** The lowest ground at the middle, corners and sides of building i. */
+export function lowestUnder(b, i, heightAt) {
+  const [c, s] = [Math.cos(b.angle[i]), Math.sin(b.angle[i])];
+  let low = Infinity;
+  for (const u of [-0.5, 0, 0.5])
+    for (const v of [-0.5, 0, 0.5]) {
+      const [p, q] = [u * b.long[i], v * b.wide[i]];
+      low = Math.min(low, heightAt(b.x[i] + p * c - q * s, b.z[i] + p * s + q * c));
+    }
+  return low;
+}
+
 /** Every building in one draw. light: the scene's shared shading pieces. */
 export function buildTown({ buildings: b }, heightAt, { toSun, sunlight, around, throughAir, lightAt, snow, curve }) {
   const g = new THREE.InstancedBufferGeometry();
@@ -76,19 +88,24 @@ export function buildTown({ buildings: b }, heightAt, { toSun, sunlight, around,
   g.instanceCount = b.count;
   const place = new Float32Array(b.count * 4);
   const size = new Float32Array(b.count * 4);
+  const depth = new Float32Array(b.count);
   for (let i = 0; i < b.count; i++) {
-    place.set([b.x[i], heightAt(b.x[i], b.z[i]), b.z[i], b.angle[i]], i * 4);
+    const ground = heightAt(b.x[i], b.z[i]);
+    place.set([b.x[i], ground, b.z[i], b.angle[i]], i * 4);
+    depth[i] = ground - lowestUnder(b, i, heightAt) + SUNK;
     size.set([b.long[i], b.tall[i], b.wide[i], (i * 0.61803) % 1], i * 4);
   }
   g.setAttribute('place', new THREE.InstancedBufferAttribute(place, 4));
   g.setAttribute('size', new THREE.InstancedBufferAttribute(size, 4));
+  g.setAttribute('depth', new THREE.InstancedBufferAttribute(depth, 1));
+  const deep = attribute('depth', 'float');
   const at = attribute('place', 'vec4');
   const by = attribute('size', 'vec4');
   const [s, c] = [at.w.sin(), at.w.cos()];
   const turned = (v) => vec3(v.x.mul(c).sub(v.z.mul(s)), v.y, v.x.mul(s).add(v.z.mul(c)));
   const m = new THREE.MeshBasicNodeMaterial();
   m.positionNode = Fn(() => {
-    const up = positionGeometry.y.mul(by.y.add(SUNK)).sub(SUNK);
+    const up = positionGeometry.y.mul(by.y.add(deep)).sub(deep);
     const p = turned(vec3(positionGeometry.x.mul(by.x), up, positionGeometry.z.mul(by.z))).add(at.xyz).toVar();
     const away = p.xz.sub(cameraPosition.xz);
     p.y.subAssign(dot(away, away).mul(curve));
@@ -99,7 +116,7 @@ export function buildTown({ buildings: b }, heightAt, { toSun, sunlight, around,
   const flatLight = varying(lightAt(at.xz), 'vTownLight');
   const tall = varying(by.y, 'vTownTall');
   const own = varying(by.w, 'vTownOwn');
-  const above = varying(positionGeometry.y.mul(by.y.add(SUNK)).sub(SUNK), 'vTownAbove');
+  const above = varying(positionGeometry.y.mul(by.y.add(deep)).sub(deep), 'vTownAbove');
   m.colorNode = Fn(() => {
     const roof = smoothstep(0.5, 0.9, facing.y);
     const pick = (k) => select(own.lessThan((k + 1) / HOUSES.length), vec3(...HOUSES[k]), k < HOUSES.length - 1 ? pick(k + 1) : vec3(...HOUSES[k]));

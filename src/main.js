@@ -51,7 +51,7 @@ async function main() {
     loadTown(`${base}town.bin`),
     loadGrowth(base),
   ]);
-  const forest = growForest(growth, terrain, trails.lifts, town.buildings);
+  const forest = growForest(growth, terrain, trails.lifts, town);
   loaded = true;
   const height = (x, z) => terrain.heightAt(x, z);
   const lakeAt = lakeFinder(terrain, forest);
@@ -78,7 +78,7 @@ async function main() {
   const usePath = (points) => {
     forest.clear(new RidePath(points, height).line);
     forest.mapSight();
-    scene.trees.update(scene.renderer);
+    scene.pathChanged();
     path = new RidePath(points, height, lakeAt);
     ride = new Ride(path.length);
     drawProfile();

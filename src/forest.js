@@ -56,24 +56,33 @@ export function kindOf(tall, wide, chance) {
 
 const kinds = ({ count, tall, wide }) => Uint8Array.from({ length: count }, (_, i) => kindOf(tall[i], wide[i], (i * 0.7548777) % 1));
 
-/** 1 for each tree standing in a building, or within a metre of its walls. */
-function insideBuildings(trees, b) {
+const asBoxes = (b) => Array.from({ length: b.count }, (_, k) => ({ x: b.x[k], z: b.z[k], long: b.long[k], wide: b.wide[k], angle: b.angle[k] }));
+
+const roadBoxes = (roads) => roads.flatMap(({ width, line }) => line.slice(1).map(([x, z], k) => {
+  const [ax, az] = line[k];
+  return { x: (x + ax) / 2, z: (z + az) / 2, long: Math.hypot(x - ax, z - az) + width, wide: width, angle: Math.atan2(z - az, x - ax) };
+}));
+
+/** 1 for each tree standing in a box, or within a metre of its sides. */
+function insideBoxes(trees, boxes) {
   const inside = new Uint8Array(trees.count);
-  if (!b || !trees.count) return inside;
+  if (!boxes.length || !trees.count) return inside;
   const size = 100;
   const key = (i, j) => i * 100003 + j;
   const cells = new Map();
-  for (let k = 0; k < b.count; k++) {
-    const reach = Math.hypot(b.long[k], b.wide[k]) / 2 + 1;
-    for (let i = Math.floor((b.x[k] - reach) / size); i <= (b.x[k] + reach) / size; i++)
-      for (let j = Math.floor((b.z[k] - reach) / size); j <= (b.z[k] + reach) / size; j++)
-        cells.set(key(i, j), [...(cells.get(key(i, j)) ?? []), k]);
+  for (const b of boxes) {
+    const reach = Math.hypot(b.long, b.wide) / 2 + 1;
+    const shape = { ...b, c: Math.cos(b.angle), s: Math.sin(b.angle) };
+    for (let i = Math.floor((b.x - reach) / size); i <= (b.x + reach) / size; i++)
+      for (let j = Math.floor((b.z - reach) / size); j <= (b.z + reach) / size; j++) {
+        if (!cells.has(key(i, j))) cells.set(key(i, j), []);
+        cells.get(key(i, j)).push(shape);
+      }
   }
   for (let t = 0; t < trees.count; t++)
-    for (const k of cells.get(key(Math.floor(trees.x[t] / size), Math.floor(trees.z[t] / size))) ?? []) {
-      const [dx, dz] = [trees.x[t] - b.x[k], trees.z[t] - b.z[k]];
-      const [c, s] = [Math.cos(b.angle[k]), Math.sin(b.angle[k])];
-      if (Math.abs(dx * c + dz * s) < b.long[k] / 2 + 1 && Math.abs(dz * c - dx * s) < b.wide[k] / 2 + 1) inside[t] = 1;
+    for (const { x, z, long, wide, c, s } of cells.get(key(Math.floor(trees.x[t] / size), Math.floor(trees.z[t] / size))) ?? []) {
+      const [dx, dz] = [trees.x[t] - x, trees.z[t] - z];
+      if (Math.abs(dx * c + dz * s) < long / 2 + 1 && Math.abs(dz * c - dx * s) < wide / 2 + 1) inside[t] = 1;
     }
   return inside;
 }
@@ -95,8 +104,8 @@ function findBlocks({ count, x, y, z, tall }, near) {
 }
 
 export class Forest {
-  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. buildings, optional: no tree stands in one. */
-  constructor(trees, terrain, cover, lifts, buildings) {
+  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. town, optional: no tree stands in a building, and none is planted on a road. */
+  constructor(trees, terrain, cover, lifts, town) {
     Object.assign(this, trees);
     this.near = terrain.near;
     this.cover = cover;
@@ -112,8 +121,9 @@ export class Forest {
       this.belt.y = Float32Array.from(this.belt.x, (x, i) => terrain.heightAt(x, this.belt.z[i]));
       this.beltBlocks = findBlocks(this.belt, this.near);
     } else this.beltBlocks = [];
-    this.built = insideBuildings(this, buildings);
-    this.belt.built = insideBuildings(this.belt, buildings);
+    const buildings = town ? asBoxes(town.buildings) : [];
+    this.built = insideBoxes(this, buildings);
+    this.belt.built = insideBoxes(this.belt, town ? [...buildings, ...roadBoxes(town.roads)] : []);
     this.shadeWidth = Math.ceil((this.near.width - 1) / SHADE_CELL);
     this.shadeHeight = Math.ceil((this.near.height - 1) / SHADE_CELL);
     this.sightWidth = Math.ceil(this.near.width / SIGHT_CELL);
@@ -179,6 +189,6 @@ export class Forest {
 /** Both tree files, still packed: they can arrive before the terrain they are measured from. */
 export const loadGrowth = (base) => Promise.all([gunzip(`${base}trees.bin`), gunzip(`${base}cover.bin`)]);
 
-export function growForest([trees, cover], terrain, lifts, buildings) {
-  return new Forest(unpackTrees(trees, terrain.near), terrain, new Cover(cover, terrain.far), lifts, buildings);
+export function growForest([trees, cover], terrain, lifts, town) {
+  return new Forest(unpackTrees(trees, terrain.near), terrain, new Cover(cover, terrain.far), lifts, town);
 }

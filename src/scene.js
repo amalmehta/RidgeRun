@@ -7,7 +7,7 @@ import {
 } from 'three/tsl';
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
-import { GROOMED, PISTE_CELL, SKIED, mapPistes } from './piste.js';
+import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
@@ -271,9 +271,10 @@ export class RidgeScene {
     const grainMap = grainTexture();
     const { steps } = this.trees.forest.cover;
     const coverMap = filtered(new THREE.DataTexture(steps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
-    const piste = mapPistes(this.runs, tiers[0], this.trees.forest);
-    const pisteMap = new THREE.DataTexture(piste.data, piste.width, piste.height, THREE.RGBAFormat, THREE.FloatType);
+    this.pistes = layPistes(this.runs, tiers[0]);
+    const pisteMap = new THREE.DataTexture(this.pistes.data, this.pistes.width, this.pistes.height, THREE.RGBAFormat, THREE.FloatType);
     pisteMap.needsUpdate = true;
+    this.pisteMap = pisteMap;
     const roads = drawRoads(this.town);
     const roadMap = filtered(new THREE.DataTexture(roads.picture, roads.width, roads.height, THREE.RedFormat, THREE.UnsignedByteType));
     const softColours = uniformArray(soft.coefficients.map((c) => new THREE.Vector3(...c)), 'vec3');
@@ -347,7 +348,7 @@ export class RidgeScene {
             const ridge = fromSeam.mul(exp(fromSeam.mul(fromSeam).negate())).mul(-0.42).mul(smoothstep(0.4, 0.1, pixel));
             slope.addAssign(side.mul(ribs.add(ridge)).mul(worked));
             // Neighbouring passes went opposite ways, so they catch the light a little differently.
-            tone.assign(mix(float(1), select(fract(lane.mul(0.5)).lessThan(0.5), float(0.965), float(1.02)), worked.mul(smoothstep(3, 0.6, pixel))));
+            tone.assign(mix(float(1), select(fract(lane.mul(0.5)).lessThan(0.5), float(0.965), float(1.02)), worked.mul(smoothstep(3, 0.6, pixel)).mul(fade)));
 
             const skied = smoothstep(0.35, 0.8, clear).mul(smoothstep(SKIED, SKIED - 6, off)).mul(smoothstep(0.3, 0.08, pixel)).toVar();
             If(skied.greaterThan(0.01), () => {
@@ -462,6 +463,13 @@ export class RidgeScene {
     this.frustum = new THREE.Frustum();
     this.box = new THREE.Box3();
     this.matrix = new THREE.Matrix4();
+  }
+
+  /** Call after forest.clear(): the shadows, trees and groomed snow all depend on which trees are left out. */
+  pathChanged() {
+    this.trees.update(this.renderer);
+    this.pisteMap.image.data = clearPistes(this.pistes, this.trees.forest, this.town.buildings);
+    this.pisteMap.needsUpdate = true;
   }
 
   resize() {
