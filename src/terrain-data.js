@@ -112,7 +112,8 @@ export class Terrain {
   }
 
   heightAt(x, z) {
-    const wNear = smooth(this.near.inset(x, z) / FEATHER.near);
+    // The fine tier arrives last; until then the ground is as the coarser ones have it.
+    const wNear = this.near.heights ? smooth(this.near.inset(x, z) / FEATHER.near) : 0;
     if (wNear === 1) return this.near.heightAt(x, z);
     const wMid = smooth(this.mid.inset(x, z) / FEATHER.mid);
     let y = wMid < 1 ? this.far.heightAt(x, z) : 0;
@@ -120,23 +121,4 @@ export class Terrain {
     if (wNear > 0) y += (this.near.heightAt(x, z) - y) * wNear;
     return y;
   }
-}
-
-export async function loadTerrain(base, onProgress) {
-  const response = await fetch(`${base}terrain.json`);
-  if (!response.ok) throw new Error('Could not load the terrain description');
-  const meta = await response.json();
-  let got = 0;
-  const total = meta.tiers.reduce((sum, t) => sum + t.bytes, 0);
-  const count = (n) => onProgress?.(Math.min(1, (got += n) / total));
-  const tiers = await Promise.all(
-    meta.tiers.map(async (info) => {
-      const [h, l] = await Promise.all([
-        gunzip(`${base}${info.name}.height.bin`, count),
-        gunzip(`${base}${info.name}.light.bin`, count),
-      ]);
-      return new Tier(info, unpackHeights(h, info), unpackLight(l, info));
-    }),
-  );
-  return new Terrain(meta, tiers);
 }

@@ -1,18 +1,21 @@
 // Starts the app and connects the scene, the ride, the map and the controls.
 import './style.css';
-import { growForest, loadGrowth } from './forest.js';
+import { growForest } from './forest.js';
 import { FEEL, FreeSki, solids } from './free.js';
 import { PENALTY, Race, clock, setCourse } from './gates.js';
+import { Ghosts, Tracer, compare, ghostAt } from './ghost.js';
+import { SPEED as LIFT_SPEED, liftsFrom, runsFrom } from './lifts.js';
+import { loadGround } from './load.js';
 import { TrailMap } from './map.js';
-import { raiseMoguls } from './moguls.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample, wrap } from './path.js';
 import { listRuns } from './runs.js';
 import { RidgeScene } from './scene.js';
 import { Sharpness } from './sharpness.js';
 import { loadSky } from './sky.js';
 import { Sound } from './sound.js';
-import { gunzip, loadTerrain, unpackSuns } from './terrain-data.js';
-import { loadTown } from './town.js';
+import { gunzip, unpackSuns } from './terrain-data.js';
+import { loadTown } from './town-data.js';
+import { Film, Follower, filmRun, track } from './watch.js';
 
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
@@ -20,16 +23,24 @@ const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
 const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, steering: calmMotion ? 'relaxed' : 'balanced', gates: false, time: 'midday', weather: 'clear', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, steering: calmMotion ? 'relaxed' : 'balanced', gates: false, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
+const OPENING_HEIGHT = 45; // metres above the start, for the picture shown while the trees arrive
+const GLIDE_BACK = 1.6; // seconds for the camera to move across to the guided ride
 const PUSH_OFF = 3; // metres per second to start with, so that the first turn answers at once
 const STICK = 80; // pixels a finger slides for the hardest turn
 const AT_THE_BOTTOM = 12; // metres from the end of a run at which it counts as finished
+const TO_THE_LIFT = 330; // metres from the end of a run to a lift that can be taken back up
+const BESIDE_LIFT = 40; // metres from a lift's bottom at which it can be boarded partway down a run
+const HEAD_OVER_SEAT = 0.95; // metres
+const STEP_BACK = 0.9; // seconds for the camera to move out behind the skier, or in again
 const HARD_TURN = 5 * RAD; // lean at which the skis are loudest
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/** The camera's pitch. Looking partly along the slope keeps both the snow ahead and the far mountains in frame. */
+const tilt = (slope, aside, more) => clamp(slope * 0.55 * Math.cos(aside) - 0.02 + more, -70 * RAD, 60 * RAD);
 const metres = (v) => `${Math.round(v).toLocaleString('en-US')} m`;
 const km = (v) => `${(v / 1000).toFixed(2)} km`;
 
@@ -38,7 +49,7 @@ function readStore(tier, runs) {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['ski', 'lean', 'grain', 'sound', 'gates']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'lean', 'grain', 'sound', 'gates', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset'].includes(saved.time)) settings.time = saved.time;
     if (['clear', 'snow'].includes(saved.weather)) settings.weather = saved.weather;
@@ -58,29 +69,60 @@ function readStore(tier, runs) {
 }
 
 const checking = import.meta.env.DEV || new URLSearchParams(location.search).has('check'); // ?check opens the scene to the console
-let loaded = false; // tells the error screen which half of start-up failed
+let trouble = 'load'; // tells the error screen what start-up was busy with: 'load' or 'draw'
+const pause = new MessageChannel();
+/** Lets the browser draw and answer between two long pieces of work. A timer would be held back in a hidden tab. */
+const breathe = () => new Promise((done) => {
+  pause.port1.onmessage = done;
+  pause.port2.postMessage(0);
+});
 
 async function main() {
-  const base = `${import.meta.env.BASE_URL}data/`;
+  const lap = (name) => checking && performance.mark(name);
+  const base = new URL(`${import.meta.env.BASE_URL}data/`, location.href).href;
   const fetchList = (name) => fetch(`${base}${name}.json`).then((r) => {
     if (!r.ok) throw new Error(`Could not load ${name}.json`);
     return r.json();
   });
-  const [terrain, trails, lifts, sky, town, growth] = await Promise.all([
-    loadTerrain(base, (share) => ($('loading').value = share * 0.9)),
+  const scene = new RidgeScene($('view'), SMALL);
+  const sound = new Sound();
+  let awake = null; // the hold on the screen, see stayAwake()
+  let lost = false;
+  $('reload').addEventListener('click', () => location.reload());
+  // A phone may take the graphics chip away from a page left in the background, even while it loads.
+  scene.onLost = () => {
+    lost = true;
+    scene.renderer.setAnimationLoop(null);
+    sound.turn(false);
+    awake?.release?.();
+    awake = null;
+    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('loading').hidden = true;
+    $('growing').hidden = true;
+    $('opening').hidden = false;
+    $('opening').classList.remove('gone');
+    $('opening-says').textContent = 'The graphics chip dropped the picture. This can happen after a while in the background.';
+    $('reload').hidden = false;
+    $('reload').focus();
+  };
+  const card = scene.start().catch((error) => {
+    trouble = 'draw';
+    throw error;
+  });
+  // First what the far view needs. The fine ground, trees and town follow, while the mountain is already in view.
+  const [ground, trails, lifts, sky, cover] = await Promise.all([
+    loadGround(base, (share) => ($('loading').value = share * 0.9)),
     fetchList('trails'),
     fetchList('lifts'),
     loadSky(`${base}sky.bin`),
-    loadTown(`${base}town.bin`),
-    loadGrowth(base),
+    gunzip(`${base}cover.bin`),
   ]);
-  // Before anything is stood on the snow, so that trees and people meet the bumps.
-  const bumpyAt = raiseMoguls(terrain.near, trails.runs, town.buildings);
-  const forest = growForest(growth, terrain, trails.lifts, town);
-  loaded = true;
+  const rest = ground.arrived.then(() => Promise.all([ground.refine(), gunzip(`${base}trees.bin`), loadTown(`${base}town.bin`)]));
+  rest.catch(() => {}); // dealt with where it is waited for
+  const [terrain] = await Promise.all([ground.terrain, card]);
+  if (lost) return;
+  lap('first half in');
   const height = (x, z) => terrain.heightAt(x, z);
-  const lakeAt = lakeFinder(terrain, forest);
-  const runs = listRuns(trails, terrain.near, height);
+  let runs = listRuns(trails, terrain.near, height);
   // mine: the last path traced, kept while mapped runs are ridden. traced: the same when it is being ridden, or null.
   let { settings, mine, own: onMine, run, best } = readStore(terrain.near, runs);
   let traced = onMine ? mine : null;
@@ -93,33 +135,105 @@ async function main() {
     }
   };
 
-  const sound = new Sound();
-  let awake = null; // the hold on the screen, see stayAwake()
-  let lost = false;
-  const scene = new RidgeScene($('view'), terrain, sky, forest, trails, lifts, town, SMALL);
-  $('reload').addEventListener('click', () => location.reload());
-  // A phone may take the graphics chip away from a page left in the background.
-  scene.onLost = () => {
-    lost = true;
-    scene.renderer.setAnimationLoop(null);
-    sound.turn(false);
-    awake?.release?.();
-    awake = null;
-    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('loading').hidden = true;
-    $('opening').hidden = false;
-    $('opening').classList.remove('gone');
-    $('opening-says').textContent = 'The graphics chip dropped the picture. This can happen after a while in the background.';
-    $('reload').hidden = false;
-    $('reload').focus();
+  // ---- Time of day ----
+  let hour = 'midday';
+  const arriving = {}; // one download per time, however often it is asked for
+  const fetchTime = async (name) => {
+    if (name === 'midday') return scene.midday;
+    const [suns, light] = await Promise.all([gunzip(`${base}${name}.sun.bin`), loadSky(`${base}${name}.sky.bin`, sky.balance)]);
+    return { sun: terrain.meta.times[name], sky: light, planes: unpackSuns(suns, terrain.tiers), brighter: BRIGHTER[name] };
   };
-  await scene.start();
+  async function chooseTime() {
+    const wanted = settings.time;
+    $('time-says').textContent = wanted === hour ? '' : 'Loading';
+    if (wanted === hour) return;
+    try {
+      const light = await (arriving[wanted] ??= fetchTime(wanted));
+      if (wanted !== settings.time || wanted === hour) return; // another was picked meanwhile, or this is already done
+      scene.setTime(light);
+      hour = wanted;
+      $('time-says').textContent = '';
+    } catch (error) {
+      delete arriving[wanted];
+      console.error(error);
+      if (wanted !== settings.time) return;
+      settings.time = $('time').value = hour;
+      $('time-says').textContent = "Couldn't load. Try again.";
+    }
+  }
+
+  // Phones have very fine screens and small graphics chips, so there each step draws fewer of the pixels.
+  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
+  let chosen;
+  let sharpness;
+  let display;
+  function choosePixels() {
+    chosen = settings.quality;
+    display = devicePixelRatio;
+    scene.pixelRatio = QUALITY[chosen]();
+    sharpness = chosen === 'auto' ? new Sharpness(scene.pixelRatio) : null;
+    scene.setLevel(chosen === 'fast' ? 1 : 0);
+    scene.resize();
+  }
+  // ---- The first picture: a still of the bare mountain, from high above where the ride begins ----
+  trouble = 'draw';
+  scene.pixelRatio = 1;
+  await scene.land(terrain, sky, cover);
+  if (lost) return;
+  choosePixels();
+  if (settings.weather === 'snow') scene.setWeather(true);
+  await chooseTime();
+  if (lost) return;
+  let still;
+  const lookOut = () => {
+    if (lost) return;
+    const [[x, z], next] = traced ?? run.line;
+    const y = height(x, z) + OPENING_HEIGHT;
+    const yaw = lakeFinder(terrain)(x, y, z)?.bearing ?? Math.atan2(next[0] - x, -(next[1] - z));
+    still = { x, y, z, ground: y - OPENING_HEIGHT, yaw, pitch: -0.13, roll: 0 };
+    scene.render(still);
+  };
+  let rolling = false; // once the ride draws every frame
+  addEventListener('resize', () => {
+    if (devicePixelRatio === display) scene.resize();
+    else choosePixels();
+    if (!rolling) lookOut();
+  });
+  lookOut();
+  lap('first picture');
+  $('loading').value = 1;
+  $('opening').classList.add('gone');
+  setTimeout(() => ($('opening').hidden = $('opening').classList.contains('gone')), 800);
+  $('growing').hidden = false;
+  await breathe();
+
+  // ---- The rest of the mountain ----
+  trouble = 'load';
+  const [putFine, trees, town] = await rest;
+  trouble = 'draw';
+  lap('second half in');
+  putFine();
+  scene.refine();
+  runs = listRuns(trails, terrain.near, height);
+  run = runs.find((r) => r.name === run.name) ?? runs[0];
+  lookOut();
+  await breathe();
+  const { bumpyAt } = terrain.near;
+  const forest = growForest([trees, cover], terrain, trails.lifts, town);
+  lap('forest');
+  await breathe();
+  const lakeAt = lakeFinder(terrain, forest);
+  await scene.grow({ forest, trails, lifts, town }, breathe);
+  lap('grown');
+  if (lost) return;
 
   // ---- The ride ----
   let path;
   let ride;
   let playing = !calmMotion;
   const look = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, held: false, released: -1e9 };
-  const pose = {};
+  const pose = {}; // the rider's own eyes
+  const seen = {}; // the camera: the same, unless it watches from outside
 
   const feel = {};
   let clicked;
@@ -130,7 +244,9 @@ async function main() {
     const both = [false, true].map((way) => new RidePath(points, height, null, way, bumpyAt).line);
     forest.clear(both.flat());
     forest.mapSight();
+    putAway();
     stopSteering();
+    film.clear();
     planCourse();
     scene.pathChanged(both.flat(), course, traced || run.colour === 'black' ? null : run.line);
     handBack = 0;
@@ -153,6 +269,9 @@ async function main() {
 
   // ---- Timed gates ----
   let race = null; // the go in progress, only while steering with gates up
+  const ghosts = new Ghosts();
+  let ghost = null; // the best go at this course so far, skied again beside this one
+  let tracer = null; // writes this one down
   let course = [];
   let courseLong = 0; // metres of path it runs down
   let touching; // finds anything solid near a spot, made on first use
@@ -174,6 +293,12 @@ async function main() {
   }
   /** What a best time is kept under. A traced path is known by its length and ends, so another one doesn't share its time. */
   const courseName = () => `${traced ? `own ${Math.round(courseLong)} ${traced[0]} ${traced.at(-1)}` : run.name}, ${course.length - 2} gates`;
+  /** Line up at the start, with the ghost if there is one. */
+  function lineUp() {
+    race = course.length ? new Race(course) : null;
+    tracer = race && new Tracer();
+    ghost = race && ghosts.of(courseName(), course);
+  }
   let flash = ''; // the last thing the course said, and for how much longer it stays up
   let flashing = 0;
   function showRace() {
@@ -185,12 +310,13 @@ async function main() {
     if ($('clock').textContent !== time) $('clock').textContent = time;
     const between = course.length - 2;
     const passed = Math.max(0, Math.min(between, race.next - 1));
-    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, record && `best ${clock(record)}`].filter(Boolean).join(' · ');
+    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed]) : record && `best ${clock(record)}`].filter(Boolean).join(' · ');
     if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
   }
   function judge(dt, x, z) {
     if (!race) return;
     const says = race.step(dt, x, z, free.x, free.z);
+    if (race.state === 'racing' || says === 'finished') tracer.add(race.time, free.x, free.z);
     if (race.brushed >= 0) {
       scene.brushed = race.brushed;
       sound.knock(0.12, true);
@@ -205,6 +331,7 @@ async function main() {
         best = { ...best, [name]: total };
         save();
       }
+      if (!ghost || total < ghost.total) ghosts.keep(name, { total, splits: race.splits, trace: tracer.trace });
       const missed = race.missed ? `, with ${race.missed} missed` : '';
       flash = `Finished in ${clock(total)}${missed}. ${first ? 'That is your first time here.' : total < before ? `Your best yet, by ${(before - total).toFixed(1)} s.` : `Your best is ${clock(before)}.`}`;
       flashing = 12;
@@ -242,11 +369,13 @@ async function main() {
   const standOn = (s, speed = 0) => {
     const at = path.at(s, {});
     free.start(at.x, at.z, at.heading, speed);
-    if (course.length) race = new Race(course);
+    film.clear();
+    lineUp();
     flashing = 0;
     showRace();
   };
   function startSteering() {
+    putAway();
     if (!free) {
       const { waiting } = scene.obstacles;
       free = new FreeSki(height, solid(), (x, z) => terrain.near.inset(x, z));
@@ -274,15 +403,16 @@ async function main() {
   function stopSteering() {
     if (!steering) return;
     steering = false;
-    race = null;
+    race = ghost = null;
     showRace();
     letGo();
-    Object.assign(from, pose);
+    Object.assign(from, { zoom: 1 }, seen, { takes: GLIDE_BACK });
     $('steer').textContent = 'Ski it yourself';
     $('gauge').hidden = true;
   }
   $('steer').addEventListener('click', () => {
     if (!steering) return startSteering();
+    putAway();
     stopSteering();
     ride.v = Math.min(free.speed, settings.speed / 3.6);
     // Close to the run the camera glides back to it; from further off it simply goes there.
@@ -324,6 +454,7 @@ async function main() {
       if (up && free.fallen) sound.slide();
       judge(dt, x, z);
       if (flashing > 0) flashing -= dt;
+      film.add(dt, body());
     }
     const fast = `${Math.round(free.speed * 3.6)} km/h`;
     if ($('speed-now').textContent !== fast) $('speed-now').textContent = fast;
@@ -333,34 +464,225 @@ async function main() {
     coach(free.fallen ? FELL : flashing > 0 ? flash : stuck > 1.5 ? STUCK : free.atEdge ? EDGE : hint > 0 ? HOW : '');
   }
 
-  // ---- Time of day ----
-  let hour = 'midday';
-  const arriving = {}; // one download per time, however often it is asked for
-  const fetchTime = async (name) => {
-    if (name === 'midday') return scene.midday;
-    const [suns, light] = await Promise.all([gunzip(`${base}${name}.sun.bin`), loadSky(`${base}${name}.sky.bin`, sky.balance)]);
-    return { sun: terrain.meta.times[name], sky: light, planes: unpackSuns(suns, terrain.tiers), brighter: BRIGHTER[name] };
-  };
-  async function chooseTime() {
-    const wanted = settings.time;
-    $('time-says').textContent = wanted === hour ? '' : 'Loading';
-    if (wanted === hour) return;
-    try {
-      const light = await (arriving[wanted] ??= fetchTime(wanted));
-      if (wanted !== settings.time || wanted === hour) return; // another was picked meanwhile, or this is already done
-      scene.setTime(light);
-      hour = wanted;
-      $('time-says').textContent = '';
-    } catch (error) {
-      delete arriving[wanted];
-      console.error(error);
-      if (wanted !== settings.time) return;
-      settings.time = $('time').value = hour;
-      $('time-says').textContent = "Couldn't load. Try again.";
-    }
+  // ---- Seen from outside ----
+  const film = new Film(); // the last run skied by hand
+  const follower = new Follower(height, (x, z) => forest.topAt(x, z));
+  let outside = 0; // 0 through one's own eyes, 1 from behind
+  const watched = {}; // where the camera behind is
+  /** The skier as others see them, while steering or on the guided ride. */
+  function body() {
+    if (!steering) return { x: pose.x, z: pose.z, feet: height(pose.x, pose.z), heading: pose.heading, going: pose.heading, speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) * (skied ? 0.7 : 0.3) };
+    const { x, z, y, heading, speed, edge, skid, air, lying, side, vx, vz } = free;
+    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen ? 0 : controls().brake, s: ride.s };
   }
 
+  // ---- The replay ----
+  let worth = null; // {last, long}: how much of the film there is to watch
+  const toWatch = () => {
+    if (!worth || worth.last !== film.rows.at(-1)) worth = { last: film.rows.at(-1), long: film.trimmed().long };
+    return worth.long >= 2;
+  };
+  let replay = null; // {film, shots, time, k, aimed, now}
+  function watchRun() {
+    if (!toWatch()) return;
+    const cut = film.trimmed();
+    putAway();
+    const inside = (x, z) => solid()(x, z).length > 0;
+    replay = { film: cut, shots: filmRun(cut, { heightAt: height, topAt: (x, z) => forest.topAt(x, z), inside }), time: 0, k: -1, now: {}, was: playing };
+    replay.film.at(0, replay.now);
+    playing = true;
+    scene.marks.lift(scene.marks.crowd);
+    letGo();
+    coach('');
+    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    $('gauge').hidden = false;
+    showRace();
+    showButton();
+    view.focus({ preventScroll: true });
+  }
+  function showReplay(dt) {
+    if (playing) replay.time += dt;
+    if (replay.time >= replay.film.long) return putAway();
+    const { now, shots } = replay;
+    replay.film.at(replay.time, now);
+    if (!playing) now.speed = now.skid = 0;
+    if (replay.k < 0 || shots[replay.k].to <= replay.time || shots[replay.k].from > replay.time) {
+      replay.k = shots.findIndex((s) => replay.time < s.to);
+      replay.aimed = {};
+      follower.cut();
+    }
+    const shot = shots[replay.k];
+    if (shot.x === undefined) Object.assign(follower.step(now, look.yaw, look.pitch, dt, seen), { zoom: 1 });
+    else track(shot, now, replay.aimed, dt, seen);
+    seen.ground = height(now.x, now.z);
+    const fast = `${Math.round(now.speed * 3.6)} km/h`;
+    if ($('speed-now').textContent !== fast) $('speed-now').textContent = fast;
+  }
+
+  // ---- Riding a chairlift ----
+  let aloft = null; // {lift, was (steering before), lake, turned, looked, top (looking out from above it)}
+  let hush = 0; // tells a veil that has come down whether it is still wanted
+  /** Cover the picture for a moment while the camera goes somewhere else. */
+  function veil(then) {
+    const mine = ++hush;
+    $('veil').classList.add('down');
+    setTimeout(() => {
+      $('veil').classList.remove('down');
+      if (mine === hush && !lost) then();
+    }, 300);
+  }
+  const takeLift = (lift) => veil(() => {
+    const was = steering;
+    putAway();
+    stopSteering();
+    handBack = 0;
+    scene.lifts.board(lift, scene.clock);
+    aloft = { lift, was, lake: null, turned: 0, looked: -1e9, top: null };
+    playing = true;
+    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    $('gauge').hidden = false;
+    $('ui').classList.add('riding');
+    showButton();
+    view.focus({ preventScroll: true });
+  });
+  function showLift(dt) {
+    const { lift } = aloft;
+    if (aloft.top) return Object.assign(seen, aloft.top, { yaw: aloft.top.yaw + look.yaw, pitch: aloft.top.pitch + look.pitch });
+    const { seat, gone } = scene.lifts.ridden(scene.clock + (playing ? dt : 0));
+    const left = lift.length - gone;
+    if (left < 6 || left > lift.length) return arrive();
+    const [x, y, z, yaw] = seat;
+    const [dx, dz] = [Math.sin(yaw), -Math.cos(yaw)];
+    // Where the lake is, asked now and then, as finding it takes a moment.
+    if (Math.abs(gone - aloft.looked) > 60) {
+      aloft.looked = gone;
+      aloft.lake = settings.lean ? lakeAt(x, y + HEAD_OVER_SEAT, z) : null;
+    }
+    // Ahead while getting on and off, and round to the lake between.
+    const share = clamp(gone / 40 - 0.6, 0, 1) * clamp(left / 40 - 0.6, 0, 1);
+    const want = aloft.lake ? clamp(wrap(aloft.lake.bearing - yaw), -2.7, 2.7) * share : 0;
+    aloft.turned += (want - aloft.turned) * (1 - Math.exp(-dt / 1.8));
+    scene.lifts.aboard.outside = settings.outside;
+    if (settings.outside) {
+      // Round the chair, but close beside it, as the trees are only cleared along the line.
+      const round = aloft.turned + look.yaw;
+      const [along, side] = [-6.5 * Math.cos(round), 1.3 - 2.4 * Math.sin(round)];
+      Object.assign(seen, { x: x + dx * along - dz * side, z: z + dz * along + dx * side });
+      seen.y = Math.max(y + 1.5, height(seen.x, seen.z) + 1.5);
+      Object.assign(seen, { yaw: Math.atan2(x - seen.x, seen.z - z), pitch: Math.atan2(y + 0.6 - seen.y, Math.hypot(x - seen.x, z - seen.z)) + look.pitch });
+    } else {
+      // Leaning out from the chair to look back, so as to see over it.
+      const way = aloft.turned + look.yaw;
+      const lean = (1 - Math.cos(way)) / 2;
+      const fore = 0.16 + 0.5 * lean;
+      Object.assign(seen, { x: x + dx * fore, y: y + HEAD_OVER_SEAT + 0.2 * lean, z: z + dz * fore, yaw: yaw + way, pitch: -0.12 + look.pitch });
+    }
+    Object.assign(seen, { roll: 0, zoom: 1, ground: height(x, z) });
+    const fast = `${Math.round(playing ? LIFT_SPEED * 3.6 : 0)} km/h`;
+    if ($('speed-now').textContent !== fast) $('speed-now').textContent = fast;
+    const minutes = Math.ceil(left / LIFT_SPEED / 60);
+    coach(`${lift.name}, ${metres(Math.round(left / 50) * 50)} to the top. ${minutes > 1 ? `About ${minutes} minutes.` : 'Less than a minute.'}`);
+  }
+  /** At the top, or skipping to it: look out from above, and choose a run. */
+  function arrive() {
+    if (aloft.leaving) return;
+    aloft.leaving = true;
+    const mine = aloft;
+    veil(() => {
+      if (aloft !== mine) return;
+      const { lift, was } = aloft;
+      const end = lift.posts.at(-1);
+      const y = end.ground + OPENING_HEIGHT;
+      scene.lifts.aboard = null;
+      aloft.top = { x: end.x, y, z: end.z, ground: end.ground, yaw: lakeAt(end.x, y, end.z)?.bearing ?? 0, pitch: -0.16, roll: 0, zoom: 1 };
+      look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+      $('gauge').hidden = true;
+      $('ui').classList.add('away');
+      $('next-says').textContent = `The top of ${lift.name}. Where next?`;
+      const here = runsFrom(lift, runs);
+      // The run just skied first, if it starts here.
+      here.sort((a, b) => (b === run) - (a === run));
+      $('next-runs').replaceChildren(...here.map((r, i) => {
+        const button = document.createElement('button');
+        const facts = document.createElement('small');
+        facts.textContent = `${r.colour}, ${km(r.length)}`;
+        button.type = 'button';
+        button.classList.toggle('main', i === 0);
+        button.append(`${r.name} `, facts);
+        button.addEventListener('click', () => veil(() => {
+          const same = r === run && !traced;
+          putAway();
+          if (!same) chooseRun(r.name);
+          toTheTop();
+          if (was && !steering) startSteering();
+        }));
+        return button;
+      }));
+      $('next').hidden = false;
+      wake();
+      if (!mapOpen() && $('settings').hidden) $('next-runs').firstElementChild.focus({ preventScroll: true });
+    });
+  }
+  /** End the replay or the lift ride, whichever is on, and go back to where the ride was. */
+  function putAway() {
+    hush++;
+    if (replay) {
+      playing = replay.was;
+      replay = null;
+      scene.marks.lift(scene.marks.crowd);
+      $('gauge').hidden = !steering;
+      showRace();
+    }
+    if (aloft) {
+      aloft = scene.lifts.aboard = null;
+      $('gauge').hidden = !steering;
+      $('next').hidden = true;
+      $('ui').classList.remove('away', 'riding');
+      marked = null;
+    }
+    look.toYaw = clamp(look.toYaw, -LOOK.yaw, LOOK.yaw);
+    follower.cut();
+  }
+  $('replay').addEventListener('click', () => (replay ? putAway() : watchRun()));
+  const setOutside = () => {
+    if (replay || aloft?.top) return; // nothing to see it on
+    settings.outside = !settings.outside;
+    applySettings();
+    save();
+    view.focus({ preventScroll: true });
+  };
+  $('outside').addEventListener('click', setOutside);
+  // The speed and advice sit clear of the buttons, however many rows they take.
+  new ResizeObserver(() => document.documentElement.style.setProperty('--buttons', `${$('skiing').offsetHeight}px`)).observe($('skiing'));
+  const liftButtons = [...document.querySelectorAll('.lift')];
+  let offered = [];
+  liftButtons.forEach((button, i) => button.addEventListener('click', () => (aloft ? arrive() : offered[i] && takeLift(offered[i]))));
+  /** Lifts that can be taken from here, and the replay, when there is one to see. */
+  function showChoices(atEnd) {
+    const say = (button, text) => {
+      if (button.hidden === Boolean(text)) button.hidden = !text;
+      if (text && button.textContent !== text) button.textContent = text;
+    };
+    offered = replay || aloft || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
+    liftButtons.forEach((button, i) => say(button, aloft ? !i && 'Skip to the top' : offered[i] && `Ride ${offered[i].name} up`));
+    say($('replay'), replay ? 'Stop the replay' : !aloft && atEnd && toWatch() ? 'Watch your run' : '');
+    say($('steer'), aloft || replay ? '' : steering ? 'Back to the guided ride' : 'Ski it yourself');
+    // At the bottom these two would only crowd out the ways to go on.
+    say($('gates'), aloft || replay || atEnd ? '' : $('gates').textContent);
+    say($('outside'), replay || (atEnd && !aloft) ? '' : settings.outside ? 'Through your own eyes' : 'See yourself');
+  }
+
+  /** Move everything on by dt seconds, and say where the camera is. */
   const place = (dt) => {
+    if (replay || aloft) {
+      if (!look.held && playing && performance.now() - look.released > 3500) look.toYaw = look.toPitch = 0;
+      const follow = 1 - Math.exp(-dt * (look.held ? 14 : 2.2));
+      look.yaw += (look.toYaw - look.yaw) * follow;
+      look.pitch += (look.toPitch - look.pitch) * follow;
+      if (replay) showReplay(dt);
+      else showLift(dt);
+      if (replay || aloft) return seen;
+    }
     if (steering) skiFreely(dt);
     const p = steering ? free.pose(pose) : path.at(ride.s, pose);
     // The view drifts back to the run a few seconds after the mouse is let go.
@@ -371,28 +693,45 @@ async function main() {
     lean += ((settings.lean ? 1 : 0) - lean) * (1 - Math.exp(-dt * 2));
     const toLake = p.lakeYaw * lean;
     p.yaw = p.heading + toLake + look.yaw;
-    // Looking partly along the slope keeps both the snow ahead and the far mountains in frame.
-    p.pitch = clamp(p.pitch * 0.55 * Math.cos(toLake + look.yaw) - 0.02 + look.pitch, -70 * RAD, 60 * RAD);
+    p.pitch = tilt(p.pitch, toLake + look.yaw, look.pitch);
     if (calmMotion) p.roll = 0;
+    Object.assign(seen, p, { zoom: 1 });
+    const out = settings.outside ? 1 : 0;
+    outside = calmMotion ? out : clamp(outside + Math.sign(out - outside) * (dt / STEP_BACK), 0, 1);
+    if (Math.abs(outside - out) < 1e-6) outside = out;
+    if (outside > 0) {
+      follower.step(body(), toLake + look.yaw, look.pitch, dt, watched);
+      const t = outside * outside * (3 - 2 * outside);
+      for (const k of ['x', 'y', 'z', 'pitch', 'roll']) seen[k] += (watched[k] - seen[k]) * t;
+      seen.yaw += wrap(watched.yaw - seen.yaw) * t;
+    } else follower.cut();
     if (handBack > 0) {
-      handBack = Math.max(0, handBack - dt / 1.6);
+      handBack = Math.max(0, handBack - dt / (from.takes ?? GLIDE_BACK));
       const t = handBack * handBack * (3 - 2 * handBack);
-      p.x += (from.x - p.x) * t;
-      p.z += (from.z - p.z) * t;
-      p.y = Math.max(p.y + (from.y - p.y) * t, height(p.x, p.z) + 1);
-      p.yaw += wrap(from.yaw - p.yaw) * t;
-      p.pitch += (from.pitch - p.pitch) * t;
-      p.roll += (from.roll - p.roll) * t;
+      seen.x += (from.x - seen.x) * t;
+      seen.z += (from.z - seen.z) * t;
+      seen.y = Math.max(seen.y + (from.y - seen.y) * t, height(seen.x, seen.z) + 1);
+      seen.yaw += wrap(from.yaw - seen.yaw) * t;
+      seen.pitch += (from.pitch - seen.pitch) * t;
+      seen.roll += (from.roll - seen.roll) * t;
+      seen.zoom += ((from.zoom ?? 1) - seen.zoom) * t;
     }
-    return p;
+    return seen;
   };
   let lean = settings.lean ? 1 : 0;
   /** How the rider's own skis are moving, for the scene; null when the guided ride only glides. */
   const own = () => {
+    if (aloft) return null;
+    if (replay) return { ...replay.now, outside: true };
+    if (outside > 0.3) return { ...body(), outside: true };
     if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y };
     if (!skied || handBack > 0) return null;
     return { x: pose.x, z: pose.z, heading: pose.heading, faces: pose.yaw - look.yaw, speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) };
   };
+
+  /** The ghost, for the scene, while there is a race for it to be in. */
+  const haunting = () => (ghost && race && race.state !== 'finished' && !replay ? ghostAt(ghost, race.time, shade) : null);
+  const shade = {};
 
   // ---- Elevation profile, which is also the scrubber ----
   const profile = $('profile');
@@ -414,25 +753,40 @@ async function main() {
     shown = '';
   }
   let shown = '';
+  let marked = null; // the share and height last drawn
+  let profileWide = 0; // measured only when the window changes, as asking every frame is slow
+  addEventListener('resize', () => (marked = null));
   function showPlace() {
-    const share = ride.s / path.length;
-    const text = metres(pose.ground);
+    const s = replay?.now.s ?? ride.s;
+    const ground = replay ? seen.ground : pose.ground;
+    const share = s / path.length;
+    const rounded = Math.round(ground);
+    if (marked && shown && Math.abs(share - marked[0]) < 0.0004 && rounded === marked[1]) return;
+    if (!marked) profileWide = profile.clientWidth;
+    marked = profileWide ? [share, rounded] : null;
+    const text = metres(ground);
     profile.querySelector('.done').style.clipPath = `inset(0 ${100 - share * 100}% 0 0)`;
     const { style } = $('marker');
     style.left = `${share * 100}%`;
-    style.top = `${profileY(pose.ground)}px`;
+    style.top = `${profileY(ground)}px`;
     const { style: label } = $('here');
     label.left = style.left;
     label.top = style.top;
-    const room = 80 / profile.clientWidth; // clear of the height at the top of the run
+    const room = 80 / (profileWide || 1000); // clear of the height at the top of the run
     label.opacity = share < Math.max(0.09, room) || share > 0.93 ? 0 : 1;
     if (text !== shown) {
       $('here').textContent = shown = text;
-      profile.setAttribute('aria-valuenow', Math.round(ride.s));
-      profile.setAttribute('aria-valuetext', `${km(ride.s)} down, at ${text}`);
+      profile.setAttribute('aria-valuenow', Math.round(s));
+      profile.setAttribute('aria-valuetext', `${km(s)} down, at ${text}`);
     }
   }
   const scrubTo = (s) => {
+    if (replay) {
+      replay.time = Math.min(replay.film.timeAt(s), replay.film.long - 0.5); // moves through the replay, not the run
+      replay.k = -1;
+      return;
+    }
+    putAway();
     ride.s = clamp(s, 0, path.length);
     ride.v = 0;
     handBack = 0;
@@ -460,11 +814,14 @@ async function main() {
     if (!move) return;
     e.preventDefault();
     e.stopPropagation();
-    scrubTo(ride.s + move);
+    scrubTo((replay?.now.s ?? ride.s) + move);
   });
 
   /** Back to the top of the same run, guided or steering, whichever it was. */
   function toTheTop() {
+    const was = aloft?.was;
+    putAway();
+    if (!steering) film.clear(); // a guided ride isn't filmed, and an older run would pass for it
     ride = new Ride(path.length);
     handBack = 0;
     look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
@@ -472,7 +829,7 @@ async function main() {
     if (steering) {
       letGo();
       standOn(0, PUSH_OFF);
-    }
+    } else if (was) startSteering();
     showButton();
     view.focus({ preventScroll: true });
   }
@@ -488,17 +845,20 @@ async function main() {
   const ICONS = { Pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z', Play: 'M8 5l11 7-11 7z', 'Ride again': 'M12 5V1.5L6.5 6 12 10.500V7.200a5 5 0 1 1-5 5H4.800A7.200 7.200 0 1 0 12 5z' };
   function showButton() {
     const atEnd = steering ? path.length - ride.s < AT_THE_BOTTOM || race?.state === 'finished' : ride.done;
-    if ($('top').hidden === (steering || atEnd)) $('top').hidden = !$('top').hidden;
+    const back = (steering || atEnd) && !replay && !aloft;
+    if ($('top').hidden === back) $('top').hidden = !back;
+    showChoices(atEnd);
     $('top').classList.toggle('main', atEnd);
-    const label = ride.done && !steering ? 'Ride again' : playing ? 'Pause' : 'Play';
+    const label = ride.done && !steering && !replay && !aloft ? 'Ride again' : playing ? 'Pause' : 'Play';
     if ($('play').title === label) return;
     $('play').title = label;
     $('play').setAttribute('aria-label', label);
     $('play').querySelector('path').setAttribute('d', ICONS[label]);
   }
   const togglePlay = () => {
-    if (ride.done && !steering) {
+    if (ride.done && !steering && !replay && !aloft) {
       ride = new Ride(path.length);
+      film.clear();
       handBack = 0;
       playing = true;
     } else playing = !playing;
@@ -508,7 +868,7 @@ async function main() {
 
   // A phone would dim and lock partway down, as nobody touches it during the ride.
   const stayAwake = async () => {
-    const wanted = () => TOUCH && !lost && playing && (steering || !ride.done) && !document.hidden;
+    const wanted = () => TOUCH && !lost && playing && (steering || replay || (aloft && !aloft.top) || !ride.done) && !document.hidden;
     if (wanted() === Boolean(awake) || awake === 'asking' || !navigator.wakeLock) return;
     if (awake) {
       if (awake !== 'refused') awake.release();
@@ -538,7 +898,7 @@ async function main() {
   let last;
   let finger; // the one that turns the view; a second one is ignored
   view.addEventListener('pointerdown', (e) => {
-    if (steering && e.pointerType === 'touch') {
+    if (steering && !replay && e.pointerType === 'touch') {
       closeSettings();
       if (stick.finger !== null) return;
       view.setPointerCapture(e.pointerId);
@@ -571,7 +931,8 @@ async function main() {
       look.released = performance.now();
     });
   const turn = (yaw, pitch) => {
-    look.toYaw = clamp(look.toYaw + yaw, -LOOK.yaw, LOOK.yaw);
+    const most = aloft || settings.outside ? Math.PI : LOOK.yaw; // one can turn right round on a chair, and round the skier
+    look.toYaw = clamp(look.toYaw + yaw, -most, most);
     look.toPitch = clamp(look.toPitch + pitch, -LOOK.pitch, LOOK.pitch);
     look.released = performance.now();
   };
@@ -632,7 +993,7 @@ async function main() {
     letGo();
     $('gauge').hidden = true;
     $('map').hidden = false;
-    $('ui').inert = view.inert = true;
+    $('ui').inert = view.inert = $('next').inert = true;
     trailMap.setPath(traced ?? run.line, path.traced);
     showRun();
     trailMap.rider = [pose.x, pose.z];
@@ -640,9 +1001,9 @@ async function main() {
     $('ride-path').focus({ preventScroll: true });
   };
   const closeMap = () => {
-    $('gauge').hidden = !steering;
+    $('gauge').hidden = !(steering || replay || (aloft && !aloft.top));
     $('map').hidden = true;
-    $('ui').inert = view.inert = false;
+    $('ui').inert = view.inert = $('next').inert = false;
     trailMap.tracing = false;
     view.focus({ preventScroll: true });
   };
@@ -665,6 +1026,7 @@ async function main() {
       usePath(traced);
       showRun();
     } else {
+      putAway();
       stopSteering();
       handBack = 0;
       ride = new Ride(path.length);
@@ -686,8 +1048,6 @@ async function main() {
     $('open-settings').setAttribute('aria-expanded', String(!$('settings').hidden));
   };
   $('open-settings').addEventListener('click', toggleSettings);
-  // Phones have very fine screens and small graphics chips, so there each step draws fewer of the pixels.
-  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
   let gated = settings.gates; // whether the course on the snow was planned with gates wanted
   const applySettings = () => {
     $('speed').value = settings.speed;
@@ -708,10 +1068,8 @@ async function main() {
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
     if (settings.quality !== chosen) choosePixels();
-    if ((settings.weather === 'snow') !== scene.snowing) {
-      scene.setWeather(!scene.snowing);
-      $('ui').classList.toggle('snowing', scene.snowing);
-    }
+    $('ui').classList.toggle('snowing', settings.weather === 'snow');
+    if ((settings.weather === 'snow') !== scene.snowing) scene.setWeather(!scene.snowing);
     if (settings.ski !== skied) chooseWay();
     if (settings.sound !== sound.on && (settings.sound ? navigator.userActivation?.hasBeenActive : true)) sound.turn(settings.sound);
     return chooseTime();
@@ -719,16 +1077,6 @@ async function main() {
   document.addEventListener('visibilitychange', () => sound.hush(document.hidden));
   // Sound left on from last time has to wait for the first click or key.
   for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !lost && !sound.playing && sound.turn(true));
-  let chosen;
-  let sharpness;
-  let display;
-  function choosePixels() {
-    chosen = settings.quality;
-    display = devicePixelRatio;
-    scene.pixelRatio = QUALITY[chosen]();
-    sharpness = chosen === 'auto' ? new Sharpness(scene.pixelRatio) : null;
-    scene.resize();
-  }
   $('settings').addEventListener('input', () => {
     settings = { ...settings, steering: $('steering').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
@@ -741,6 +1089,8 @@ async function main() {
       // Storage is blocked, so nothing was saved.
     }
     settings = { ...DEFAULTS };
+    ghosts.forget();
+    ghost = null;
     best = {};
     mine = null;
     showRun();
@@ -768,6 +1118,7 @@ async function main() {
       return toggleSettings();
     }
     if (e.key === 'Escape' && mapOpen()) return closeMap();
+    if (e.key === 'Escape' && replay) return putAway();
     if (e.target.matches('input, select')) return;
     if (mapOpen()) {
       if (e.key === 'Backspace' || (command && e.key === 'z')) {
@@ -777,7 +1128,7 @@ async function main() {
       return;
     }
     if (command || e.altKey) return;
-    const control = steering && KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    const control = steering && !replay && KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (control) {
       e.preventDefault();
       held.add(control);
@@ -786,6 +1137,7 @@ async function main() {
     }
     if (e.key.toLowerCase() === 'm') openMap();
     else if (e.key.toLowerCase() === 'r') toTheTop();
+    else if (e.key.toLowerCase() === 'v') setOutside();
     else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
       e.preventDefault();
       togglePlay();
@@ -802,7 +1154,7 @@ async function main() {
     $('ui').classList.remove('resting');
     clearTimeout(resting);
     resting = setTimeout(() => {
-      const busy = !playing || !$('settings').hidden || mapOpen() || $('ui').querySelector(':focus-visible');
+      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || $('ui').querySelector(':focus-visible');
       if (!busy) $('ui').classList.add('resting');
     }, 4000);
   };
@@ -811,8 +1163,8 @@ async function main() {
   // ---- Every frame ----
   usePath(traced ?? run.line);
   showRun();
+  lap('path ready');
   place(0);
-  addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
   await applySettings();
   if (lost) return;
   showButton();
@@ -823,34 +1175,39 @@ async function main() {
     before = now;
     if (mapOpen()) return sound.follow(0, 0);
     const dt = Math.min(0.1, ms / 1000);
-    if (playing && !scrubbing && !steering) {
+    if (playing && !scrubbing && !steering && !replay && !aloft) {
       const was = ride.done;
       ride.step(dt, (settings.speed / 3.6) * pose.pace);
       if (ride.done !== was) wake();
     }
     showButton();
     stayAwake();
-    const seen = place(dt);
-    scene.render(seen, calmMotion && !playing ? 0 : dt, own()); // with reduced motion, a pause stops everyone else too
-    const edge = steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
-    sound.follow(playing && !scrubbing ? ride.v : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(steering && free.air > 0), steering && playing && !scrubbing ? free.skid : 0);
+    place(dt);
+    const still = !playing && (calmMotion || aloft); // a stopped lift stops everyone else too
+    scene.render(seen, still ? 0 : dt, own(), haunting());
+    const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
+    const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
+    sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0);
     showPlace();
     const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
+    if (sharpness && sharpness.level !== scene.level) scene.setLevel(sharpness.level);
     if (ratio !== scene.pixelRatio) {
       scene.pixelRatio = ratio;
       scene.resize();
     }
   };
 
+  // The ride picks up from the still.
+  if (!calmMotion) [handBack] = [1, Object.assign(from, still, { takes: 3.4 })];
   place(0);
-  scene.render(pose);
-  $('loading').value = 1;
+  scene.render(seen);
+  $('growing').hidden = true;
   $('ui').hidden = false;
-  $('opening').classList.add('gone');
-  setTimeout(() => ($('opening').hidden = $('opening').classList.contains('gone')), 800);
+  rolling = true;
+  lap('riding');
   wake();
   if (checking)
-    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, runs, get settings() { return settings; }, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
 }
 
@@ -859,8 +1216,10 @@ if (location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(locati
   location.replace(location.href.replace('http:', 'https:'));
 else main().catch((error) => {
   console.error(error);
-  $('loading').hidden = true;
-  $('opening-says').textContent = !loaded
+  $('loading').hidden = $('growing').hidden = $('ui').hidden = true;
+  $('opening').hidden = false;
+  $('opening').classList.remove('gone');
+  $('opening-says').textContent = trouble === 'load'
     ? 'The mountain did not finish loading. Check your connection, then reload the page.'
     : "This browser couldn't draw the mountain. A recent Chrome, Edge or Safari should work.";
   if (checking) $('opening-says').textContent += ` ${error.stack ?? error}`;

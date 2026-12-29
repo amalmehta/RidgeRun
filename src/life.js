@@ -2,7 +2,7 @@
 // Where the lodges and lifts are is mapped. Everything here is invented.
 import * as THREE from 'three/webgpu';
 import { attribute, normalLocal, positionGeometry, uniform, varying, vec3 } from 'three/tsl';
-import { GAUGE } from './lifts.js';
+import { GAUGE, sightOf } from './lifts.js';
 import { Shape, painted } from './painted.js';
 import { clothes, figure } from './people.js';
 
@@ -13,6 +13,7 @@ const POST = [0.16, 0.1, 0.065];
 const BLUE = [0.015, 0.1, 0.42]; // of the mountain's trail signs
 const WHITE = [0.8, 0.81, 0.82];
 const SKIS = [[0.45, 0.06, 0.04], [0.04, 0.2, 0.42], [0.5, 0.36, 0.05], [0.7, 0.7, 0.68], [0.04, 0.05, 0.06], [0.06, 0.3, 0.2]];
+const LOOK_AGAIN = 10; // metres to move before working out who is in sight anew
 const LINE = { rows: 5, start: 11.5, apart: 1.9, beside: 0.78 }; // metres: a lift line, from the end of the station back
 
 /** A repeatable stream of numbers from 0 to 1. */
@@ -215,22 +216,26 @@ export class Life {
       return { list, fill, g, mesh };
     });
     for (const mesh of group.children) mesh.frustumCulled = false;
-    this.show(() => true);
     return group;
   }
 
   /** Only those for whom fits(x, z) stay, so a traced path never runs through someone. */
   show(fits) {
+    for (const p of this.people) p.gone = !fits(p.x, p.z);
+    this.looked = null;
+  }
+
+  /** eye: only people near enough to it to be seen on a picture `tall` pixels high are drawn. */
+  step(dt, eye, tall) {
+    this.now.value += dt;
+    const { looked } = this;
+    if (looked && Math.hypot(eye.x - looked.x, eye.z - looked.z) < LOOK_AGAIN && Math.abs(tall / looked.tall - 1) < 0.1) return;
+    this.looked = { x: eye.x, z: eye.z, tall };
     for (const { list, fill, g, mesh } of this.sets) {
-      const shown = list.filter((p) => fits(p.x, p.z));
+      const shown = list.filter((p) => !p.gone && Math.hypot(p.x - eye.x, p.z - eye.z) < sightOf(tall, p.own) + LOOK_AGAIN);
       for (const put of fill) put(shown);
       g.instanceCount = shown.length;
       mesh.visible = shown.length > 0;
-      for (const p of list) p.gone = !fits(p.x, p.z);
     }
-  }
-
-  step(dt) {
-    this.now.value += dt;
   }
 }

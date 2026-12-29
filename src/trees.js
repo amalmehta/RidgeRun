@@ -111,23 +111,63 @@ function shape({ tiers: rings, points, trunk }, kind) {
   return g;
 }
 
-export class Trees {
-  /** lodges: what else casts a shadow. reach: how far each level of detail is used, against the usual. */
-  constructor(forest, lodges, reach = 1) {
-    this.forest = forest;
-    this.reach = reach;
-    this.lodges = lodges;
+/** The shadows of the trees and buildings, as a map over the near ground. Empty, so full sun, until Trees.update() draws it. */
+export class Shade {
+  constructor(near) {
+    this.near = near;
+    this.width = Math.ceil((near.width - 1) / SHADE_CELL);
+    this.height = Math.ceil((near.height - 1) / SHADE_CELL);
     // The sun as the shadow map needs it: the level direction toward it, and how far it climbs per metre.
     this.sunward = uniform(new THREE.Vector2());
     this.climb = uniform(1);
-    this.setSun(forest.sun);
+    this.drawn = uniform(0);
     // For every half metre of snow: how deep in tree shadow it is, and how high above it the shade reaches.
     // A branch below that height is shaded too, so one map serves the snow and the trees.
-    this.shadeTarget = new THREE.RenderTarget(forest.shadeWidth, forest.shadeHeight, {
+    this.target = new THREE.RenderTarget(this.width, this.height, {
       format: THREE.RGFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4,
     });
-    this.shade = this.shadeTarget.texture;
+    this.map = this.target.texture;
+  }
+
+  setSun({ altitude, azimuth }) {
+    this.sunward.value.set(Math.sin(azimuth), -Math.cos(azimuth));
+    this.climb.value = Math.tan(altitude);
+  }
+
+  shadeUv(xz) {
+    return xz.sub(vec2(this.near.x, this.near.z)).div(vec2(this.width, this.height).mul(SHADE_CELL));
+  }
+
+  /** 1 over the lidar area, fading to 0 at its edge: the shade map covers nothing beyond. */
+  known(uv) {
+    const inset = min(uv, uv.oneMinus());
+    return smoothstep(0, 0.012, min(inset.x, inset.y));
+  }
+
+  /** Metres above the snow that shade reaches; 0 beyond the lidar area. */
+  shadeHeight(uv) {
+    return texture(this.map, uv).level(0).g.mul(SHADE_TOP).mul(this.known(uv));
+  }
+
+  /** For the snow: x is how much sun gets past the trees, y how much of the sky does. */
+  onSnow(xz) {
+    const uv = this.shadeUv(xz);
+    const crowd = texture(this.map, uv).level(4).r;
+    // Fades out at the map's edge, where its smaller copies would smear shadows across the land beyond.
+    const known = this.known(uv).mul(this.drawn);
+    return vec2(smoothstep(0, 1, texture(this.map, uv).r).mul(0.94), crowd.mul(0.5)).mul(known).oneMinus();
+  }
+}
+
+export class Trees {
+  /** shade: the map to draw their shadows in. lodges: what else casts one. reach: how far each level of detail is used, against the usual. */
+  constructor(forest, shade, lodges, reach = 1) {
+    this.forest = forest;
+    this.shade = shade;
+    this.reach = reach;
+    this.lodges = lodges;
+    this.grown = uniform(1); // how tall the trees stand, of their full height
     // The lidar's trees first, then the planted belt.
     const { belt } = forest;
     this.count = forest.count + belt.count;
@@ -142,8 +182,14 @@ export class Trees {
     this.kind = join(Uint8Array, 'kind');
     this.own = Float32Array.from({ length: this.count }, (_, i) => (i * 0.61803) % 1);
     this.numbers = new Float32Array(ROW * 2 * Math.ceil(this.count / ROW) * 4);
-    for (let i = 0; i < this.count; i++) this.numbers.set([this.x[i], 0, this.z[i], 0, 0, this.own[i], this.kind[i], 0], i * 8);
-    join(Float32Array, 'y').forEach((y, i) => (this.numbers[i * 8 + 1] = y));
+    const tall = join(Float32Array, 'y');
+    for (let i = 0, k = 0; i < this.count; i++, k += 8) {
+      this.numbers[k] = this.x[i];
+      this.numbers[k + 1] = tall[i];
+      this.numbers[k + 2] = this.z[i];
+      this.numbers[k + 5] = this.own[i];
+      this.numbers[k + 6] = this.kind[i];
+    }
     this.list = new THREE.DataTexture(this.numbers, ROW * 2, this.numbers.length / (ROW * 8), THREE.RGBAFormat, THREE.FloatType);
     this.blocks = [...forest.blocks, ...forest.beltBlocks.map((b) => ({ ...b, start: b.start + forest.count, end: b.end + forest.count }))];
     this.box = new THREE.Box3();
@@ -151,10 +197,11 @@ export class Trees {
     this.frustum = new THREE.Frustum();
   }
 
-  /** Call update() afterwards to redraw the shadows. */
-  setSun({ altitude, azimuth }) {
-    this.sunward.value.set(Math.sin(azimuth), -Math.cos(azimuth));
-    this.climb.value = Math.tan(altitude);
+  /** Draw detail closer in, or further out, from the next choice of trees on. */
+  setReach(reach) {
+    this.reach = reach;
+    this.levels?.forEach((level, k) => (level.until = DETAIL[k].until * reach));
+    this.chosen = this.next = null;
   }
 
   /** For the shaders: tree number `i` as [x, y, z, height] and [radius, a number of its own, kind]. */
@@ -175,16 +222,17 @@ export class Trees {
     this.list.needsUpdate = true;
     const colour = renderer.getClearColor(new THREE.Color());
     renderer.setClearColor(0x000000, 0);
-    renderer.setRenderTarget(this.shadeTarget);
+    renderer.setRenderTarget(this.shade.target);
     renderer.render(shadeScene, new THREE.OrthographicCamera());
     renderer.setRenderTarget(null);
     renderer.setClearColor(colour, 1);
+    this.shade.drawn.value = 1;
   }
 
   /** One rectangle per tree, laid along its shadow; where shadows overlap, the higher shade is kept. */
   buildShade(groundHeight) {
     const { forest } = this;
-    const { climb, sunward } = this;
+    const { climb, sunward } = this.shade;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -199,7 +247,7 @@ export class Trees {
     const long = min(place.w.mul(1.8).div(climb), 220); // longer than on the flat, for ground that falls away
     const spot = vec2(positionGeometry.x.mul(wide), mix(wide.negate(), long, positionGeometry.y));
     const xz = place.xz.add(vec2(sunward.y.negate(), sunward.x).mul(spot.x)).sub(sunward.mul(spot.y));
-    const uv = this.shadeUv(xz);
+    const uv = this.shade.shadeUv(xz);
     const pack = (at) => vec4(at.x.mul(2).sub(1), at.y.mul(2).oneMinus(), 0, 1);
     m.vertexNode = pack(uv);
     const vSpot = varying(spot, 'vSpot');
@@ -221,33 +269,8 @@ export class Trees {
     this.shadeScene = new THREE.Scene().add(mesh);
     if (this.lodges.length) {
       const stored = (above) => vec4(min(above, 1), min(above.div(SHADE_TOP), 1), 0, 1);
-      this.shadeScene.add(shadeLodges(this.lodges, { shadeUv: (at) => this.shadeUv(at), groundHeight, level: sunward, climb, pack, stored, material: keepHighest() }));
+      this.shadeScene.add(shadeLodges(this.lodges, { shadeUv: (at) => this.shade.shadeUv(at), groundHeight, level: sunward, climb, pack, stored, material: keepHighest() }));
     }
-  }
-
-  shadeUv(xz) {
-    const { near, shadeWidth, shadeHeight } = this.forest;
-    return xz.sub(vec2(near.x, near.z)).div(vec2(shadeWidth, shadeHeight).mul(SHADE_CELL));
-  }
-
-  /** 1 over the lidar area, fading to 0 at its edge: the shade map covers nothing beyond. */
-  known(uv) {
-    const inset = min(uv, uv.oneMinus());
-    return smoothstep(0, 0.012, min(inset.x, inset.y));
-  }
-
-  /** Metres above the snow that shade reaches; 0 beyond the lidar area. */
-  shadeHeight(uv) {
-    return texture(this.shade, uv).level(0).g.mul(SHADE_TOP).mul(this.known(uv));
-  }
-
-  /** For the snow: x is how much sun gets past the trees, y how much of the sky does. */
-  onSnow(xz) {
-    const uv = this.shadeUv(xz);
-    const crowd = texture(this.shade, uv).level(4).r;
-    // Fades out at the map's edge, where its smaller copies would smear shadows across the land beyond.
-    const known = this.known(uv);
-    return vec2(smoothstep(0, 1, texture(this.shade, uv).r).mul(0.94), crowd.mul(0.5)).mul(known).oneMinus();
   }
 
   /** light: the scene's shared shading pieces. Returns what to add to the scene. */
@@ -295,7 +318,7 @@ export class Trees {
       // Branches part round someone skiing through them, or there would be nothing else to see. The trunk stays.
       const parted = min(build.x, max(place.xz.sub(cameraPosition.xz).length().sub(0.5), 0.3));
       const reach = select(part.z.greaterThan(0.5), build.x, parted);
-      const p = turned(positionGeometry).mul(vec3(reach, place.w, reach)).add(place.xyz).toVar();
+      const p = turned(positionGeometry).mul(vec3(reach, place.w.mul(this.grown), reach)).add(place.xyz).toVar();
       const away = p.xz.sub(cameraPosition.xz);
       p.y.subAssign(dot(away, away).mul(curve));
       return p;
@@ -338,9 +361,9 @@ export class Trees {
       const colour = mix(mix(green, vec3(...snow), white), mix(vec3(...BARK), vec3(...GREY), bare), max(branch.z, bare));
 
       // Shaded if the forest's shadow at this spot reaches higher than this branch.
-      const uv = this.shadeUv(point.xz);
-      const mapped = this.known(uv);
-      const reach = this.shadeHeight(uv);
+      const uv = this.shade.shadeUv(point.xz);
+      const mapped = this.shade.known(uv);
+      const reach = this.shade.shadeHeight(uv);
       const sun = smoothstep(0.6, 2.6, reach.sub(above)).mul(0.93).oneMinus()
         .mul(mix(up.mul(0.6).add(0.4), float(1), mapped)); // beyond it, neighbours shade the lower branches
       const towards = max(dot(n, toSun).mul(0.8).add(0.2), 0).mul(under.mul(0.75).oneMinus());
@@ -367,6 +390,7 @@ export class Trees {
     const begin = () => {
       const { wide } = this;
       wide.copy(camera, false);
+      wide.zoom = 1; // a zoomed view changes too quickly to choose for
       wide.fov += WIDER;
       wide.updateProjectionMatrix();
       wide.updateMatrixWorld();

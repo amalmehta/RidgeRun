@@ -15,10 +15,11 @@ import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
 import { Gates } from './gates.js';
 import { Life } from './life.js';
 import { Marks } from './marks.js';
-import { hollowMoguls, shadeMoguls } from './moguls.js';
+import { shadeMoguls } from './moguls.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
-import { Trees } from './trees.js';
+import { Shade, Trees } from './trees.js';
+import { You } from './you.js';
 import { BRIGHTER, Snowfall, THICK, overcast } from './weather.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
@@ -29,6 +30,7 @@ const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps it
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
 const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
+const SPROUTS = 1.1; // seconds the trees take to rise when they first appear
 const SETTLES = 150; // seconds of falling snow until everything is covered; far quicker than real snow
 const DETAILED = 800; // metres; beyond this the snow surface is left plain
 const WIND = [Math.sin(0.785), -Math.cos(0.785)]; // the usual storm wind blows from the south-west
@@ -46,38 +48,27 @@ export function viewHeight(aspect) {
   return Math.min(TALLEST, Math.max(FIELD_OF_VIEW, (Math.atan(half(NARROWEST) / aspect) * 360) / Math.PI));
 }
 
-function heightTexture(tier) {
-  const t = new THREE.DataTexture(tier.heights, tier.width, tier.height, THREE.RedFormat, THREE.FloatType);
+function heightTexture({ width, height, heights = null }) {
+  const t = new THREE.DataTexture(heights, width, height, THREE.RedFormat, THREE.FloatType);
   t.minFilter = t.magFilter = THREE.NearestFilter;
-  t.needsUpdate = true;
+  t.needsUpdate = Boolean(heights);
   return t;
 }
 
-/** Slope in x and z for every cell. Slopes average correctly in smaller copies; normals would not. */
-function slopeTexture(tier) {
-  const { width: w, height: h, heights, cell } = tier;
-  const half = THREE.DataUtils.toHalfFloat;
-  const data = new Uint16Array(w * h * 2);
-  for (let j = 0, k = 0; j < h; j++) {
-    const up = j ? w : 0;
-    const down = j < h - 1 ? w : 0;
-    for (let i = 0; i < w; i++, k++) {
-      const left = i ? 1 : 0;
-      const right = i < w - 1 ? 1 : 0;
-      data[k * 2] = half((heights[k + right] - heights[k - left]) / ((left + right) * cell));
-      data[k * 2 + 1] = half((heights[k + down] - heights[k - up]) / (((up + down) / w) * cell));
-    }
-  }
-  return filtered(new THREE.DataTexture(data, w, h, THREE.RGFormat, THREE.HalfFloatType));
-}
 
+/** Smooths a texture and gives it smaller copies. One without its data yet stays blank until fill(). */
 function filtered(t) {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true;
   t.anisotropy = 4;
-  t.needsUpdate = true;
+  t.needsUpdate = Boolean(t.image.data);
   return t;
+}
+
+function fill(t, data) {
+  t.image.data = data;
+  t.needsUpdate = true;
 }
 
 /** Invented: a repeating patch of tiny bumps for the snow surface, stored as slopes. */
@@ -120,34 +111,19 @@ function grainTexture() {
 }
 
 export class RidgeScene {
-  /** trails: from trails.json. lifts: from lifts.json. small: a phone or tablet, which gets less detail far off. */
-  constructor(canvas, terrain, sky, forest, trails, lifts, town, small = false) {
+  /** small: a phone or tablet, which gets less detail far off. */
+  constructor(canvas, small = false) {
     this.canvas = canvas;
-    this.terrain = terrain;
-    this.sky = sky;
-    this.runs = trails.runs;
-    this.town = town;
-    const heightAt = (x, z) => terrain.heightAt(x, z);
-    this.near = findLodges(town.buildings, terrain.near, heightAt);
-    this.lifts = new Lifts(lifts, heightAt);
-    const { stations, lodges } = findStations(this.lifts.lifts, this.near);
-    Object.assign(this, { stations, lodges });
-    const shades = [...stations, ...liftShades(this.lifts.lifts)];
-    this.trees = new Trees(forest, [...this.lodges, ...shades], small ? 0.6 : 1);
-    const built = [...this.lodges, ...shades];
-    this.life = new Life(this.lodges, this.lifts.lifts, heightAt, forest);
-    this.marks = new Marks(CROWD, heightAt);
-    const open = openGround(forest, [...built, ...this.life.solids]);
-    this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, open);
-    this.gates = new Gates(heightAt);
-    this.snowfall = new Snowfall(small ? 4000 : 9000);
+    this.small = small;
     this.snowing = false;
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
     this.pixelRatio = 1;
+    this.level = 0;
   }
 
+  /** Get the graphics card ready. Nothing needs to have been downloaded yet. */
   async start() {
     const older = new URLSearchParams(location.search).has('webgl'); // ?webgl tries the fallback on purpose
     const adapter = older ? null : await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
@@ -167,19 +143,78 @@ export class RidgeScene {
     };
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.setClearColor(0xbfd3e6);
-    this.build();
+  }
+
+  /** The bare land, the lake and the sky. terrain may still lack its fine tier. cover: the tree-cover map. */
+  async land(terrain, sky, cover) {
+    Object.assign(this, { terrain, sky });
+    this.build(cover);
     this.resize();
-    this.snowfall.mesh.visible = true; // so that the first snowfall is ready too
     await this.renderer.compileAsync(this.scene, this.camera);
+  }
+
+  /** Put the fine ground in, once terrain has it. */
+  refine() {
+    const { near } = this.terrain;
+    const { heights, slopes } = this.fine;
+    fill(heights, near.heights);
+    fill(slopes, near.slopes);
+    this.day.lights[0].image.data = near.light;
+    this.fine.shown.value = 1;
+    this.midday.planes[0] = near.sunny;
+    this.tree.ranges.clear();
+    this.setTime(this.light);
+  }
+
+  /** Everything that stands on the land. trails: from trails.json. lifts: from lifts.json. breathe: lets the page catch up between parts. */
+  async grow({ forest, trails, lifts, town }, breathe) {
+    const { terrain, small, shared, scene } = this;
+    const heightAt = (x, z) => terrain.heightAt(x, z);
+    this.town = town;
+    const near = findLodges(town.buildings, terrain.near, heightAt);
+    this.lifts = new Lifts(lifts, heightAt);
+    const { stations, lodges } = findStations(this.lifts.lifts, near);
+    Object.assign(this, { stations, lodges });
+    const shades = [...stations, ...liftShades(this.lifts.lifts)];
+    const built = [...lodges, ...shades];
+    this.trees = new Trees(forest, this.shade, built, small ? 0.6 : 1);
+    this.setLevel(this.level);
+    this.pistes = layPistes(trails.runs, terrain.near);
+    await breathe();
+    this.life = new Life(lodges, this.lifts.lifts, heightAt, forest);
+    this.marks = new Marks(CROWD, heightAt);
+    this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, openGround(forest, [...built, ...this.life.solids]));
+    this.gates = new Gates(heightAt);
+    [this.you, this.ghost] = [new You(heightAt), new You(heightAt, true)];
+    await breathe();
+    const roads = drawRoads(town);
+    const { roadMap } = this;
+    Object.assign(roadMap.image, { width: roads.width, height: roads.height });
+    fill(roadMap, roads.picture);
+    this.roadPlace.value.set(...roads.origin, ...roads.size);
+    const add = new THREE.Group();
+    add.add(this.trees.build(shared));
+    await breathe();
+    add.add(buildTown(town, near, heightAt, shared));
+    if (lodges.length) add.add(buildLodges(lodges, shared));
+    await breathe();
+    add.add(this.lifts.build(shared, stations), this.skiers.build(shared), this.marks.build(shared), this.life.build(shared), this.gates.build(shared), this.you.build(shared), this.ghost.build(shared));
+    await breathe();
+    scene.add(add);
+    this.snowfall.mesh.visible = true; // so that the first snowfall is ready too
+    await this.renderer.compileAsync(scene, this.camera);
     this.snowfall.mesh.visible = this.snowing;
     this.gates.show([]);
+    this.planted.value = 1;
+    this.trees.grown.value = 0;
+    this.grown = true;
   }
 
   get backend() {
     return this.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   }
 
-  build() {
+  build(coverSteps) {
     const { meta, tiers } = this.terrain;
     this.scene = new THREE.Scene();
 
@@ -187,7 +222,8 @@ export class RidgeScene {
     const skyTexture = new THREE.DataTexture(new Uint16Array(SKY_WIDTH * SKY_HEIGHT * 4), SKY_WIDTH, SKY_HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
     skyTexture.minFilter = skyTexture.magFilter = THREE.LinearFilter;
     const toSun = uniform(new THREE.Vector3());
-    const flatSun = this.trees.sunward;
+    const shade = (this.shade = new Shade(tiers[0]));
+    const flatSun = shade.sunward;
     const sunlight = uniform(new THREE.Vector3());
     const daylight = uniform(new THREE.Vector3()); // all the light on level ground
     const glare = uniform(0); // round a low sun; a midday one is out of view
@@ -226,14 +262,15 @@ export class RidgeScene {
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
-    const lights = tiers.map((t) => filtered(new THREE.DataTexture(t.light, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
+    const lights = tiers.map((t) => filtered(new THREE.DataTexture(t.light ?? null, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
     this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness, settled };
     const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
       cell: t.cell,
       heights: heightTexture(t),
-      slopes: slopeTexture(t),
+      slopes: filtered(new THREE.DataTexture(t.slopes ?? null, t.width, t.height, THREE.RGFormat, THREE.HalfFloatType)),
+      shown: uniform(t.heights ? 1 : 0),
       light: lights[k],
       lightSize: vec2(t.lightWidth, t.lightHeight),
       lightCell: t.lightCell,
@@ -241,8 +278,9 @@ export class RidgeScene {
     }));
     const cover = (tier, xz, feather) => {
       const inset = min(xz.sub(tier.origin), tier.end.sub(xz));
-      return smoothstep(0, feather, min(inset.x, inset.y));
+      return smoothstep(0, feather, min(inset.x, inset.y)).mul(tier.shown);
     };
+    this.fine = info[0];
     /** Reads only the tiers that show at this point. `read(tier, out)` fills the variable `out`. */
     const blendTiers = (xz, start, read) => {
       const [near, mid, far] = info;
@@ -315,15 +353,12 @@ export class RidgeScene {
     snow.positionNode = groundPoint();
     const point = varying(snow.positionNode, 'vGround');
     const grainMap = grainTexture();
-    const { steps } = this.trees.forest.cover;
-    const coverMap = filtered(new THREE.DataTexture(steps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
-    this.pistes = layPistes(this.runs, tiers[0]);
-    hollowMoguls(tiers[0]);
-    const pisteMap = new THREE.DataTexture(this.pistes.data, this.pistes.width, this.pistes.height, THREE.RGBAFormat, THREE.FloatType);
-    pisteMap.needsUpdate = true;
-    this.pisteMap = pisteMap;
-    const roads = drawRoads(this.town);
-    const roadMap = filtered(new THREE.DataTexture(roads.picture, roads.width, roads.height, THREE.RedFormat, THREE.UnsignedByteType));
+    const coverMap = filtered(new THREE.DataTexture(coverSteps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
+    // Blank until grow() and pathChanged() fill them in.
+    const pisteMap = (this.pisteMap = new THREE.DataTexture(null, 1, 1, THREE.RGBAFormat, THREE.FloatType));
+    const roadMap = (this.roadMap = filtered(new THREE.DataTexture(null, 1, 1, THREE.RedFormat, THREE.UnsignedByteType)));
+    const roadPlace = (this.roadPlace = uniform(new THREE.Vector4(0, 0, 1, 1))); // its corner, and its size, in metres
+    const planted = (this.planted = uniform(0)); // 1 once single trees stand near the run
     /** Soft light from the sky and the snow around, on a surface facing `n`. */
     const around = (n) => {
       const [x, y, z] = [n.x, n.y, n.z];
@@ -351,7 +386,7 @@ export class RidgeScene {
         ));
       });
       const slope = both.xy.toVar();
-      const light = both.zw.mul(this.trees.onSnow(xz)).toVar();
+      const light = both.zw.mul(shade.onSnow(xz)).toVar();
       const ray = point.sub(cameraPosition);
       const distance = ray.length().toVar();
 
@@ -452,9 +487,9 @@ export class RidgeScene {
         const far = info[2];
         const percent = read(coverMap, uvOf(far), far.size.mul(far.cell)).r.mul(255 * COVER_STEP).mul(patchy.add(1).max(0.1)).toVar();
         const branches = min(percent.div(5), 1).mul(percent.mul(0.0095).add(0.15)).min(0.95).toVar();
-        const road = read(roadMap, xz.sub(vec2(...roads.origin)).div(vec2(...roads.size)), vec2(...roads.size)).r.toVar();
+        const road = read(roadMap, xz.sub(roadPlace.xy).div(roadPlace.zw), roadPlace.zw).r.toVar();
         lit.mulAssign(mix(vec3(1), vec3(...ROAD), road.mul(0.85)));
-        const single = smoothstep(BELT, BELT - BELT_FADE, past);
+        const single = smoothstep(BELT, BELT - BELT_FADE, past).mul(planted);
         // Among planted trees, the snow between them lies partly in their shade.
         lit.mulAssign(branches.mul(0.75).mul(smoothstep(0, 60, past)).oneMinus());
         const level = max(dot(n, ray.div(distance).negate()), 0.04).toVar();
@@ -473,16 +508,13 @@ export class RidgeScene {
     this.ground.frustumCulled = false;
     this.scene.add(this.ground);
 
-    // ---- Trees ----
     const lightAt = (xz) => {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
-    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, trees: this.trees, snow: SNOW, curve: EARTH_CURVE, clearness, settled };
-    this.scene.add(this.trees.build(shared));
-    this.scene.add(buildTown(this.town, this.near, (x, z) => this.terrain.heightAt(x, z), shared));
-    if (this.lodges.length) this.scene.add(buildLodges(this.lodges, shared));
-    this.scene.add(this.lifts.build(shared, this.stations), this.skiers.build(shared), this.marks.build(shared), this.life.build(shared), this.gates.build(shared), this.snowfall.build(shared));
+    this.shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, shade, snow: SNOW, curve: EARTH_CURVE, clearness, settled };
+    this.snowfall = new Snowfall(this.small ? 4000 : 9000);
+    this.scene.add(this.snowfall.build(this.shared));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
@@ -512,7 +544,7 @@ export class RidgeScene {
     this.frustum = new THREE.Frustum();
     this.box = new THREE.Box3();
     this.matrix = new THREE.Matrix4();
-    this.midday = { sun: meta.sun, sky: this.sky, planes: tiers.map((t) => t.light.filter((_, i) => i % 2 === 0)) };
+    this.midday = { sun: meta.sun, sky: this.sky, planes: tiers.map((t) => t.sunny) };
     this.setTime(this.midday);
   }
 
@@ -523,14 +555,17 @@ export class RidgeScene {
    */
   setTime(light) {
     const { sun } = light;
-    const planes = (light.shaded ??= light.planes.map((plane, k) => (k ? plane : shadeMoguls(this.terrain.near, plane, sun))));
+    const { near } = this.terrain;
+    if (near.heights) light.shaded ??= shadeMoguls(near, light.planes[0], sun);
     this.light = light;
     this.day.lights.forEach((map, k) => {
-      planes[k].forEach((v, i) => (map.image.data[i * 2] = v));
+      if (!k && !near.heights) return;
+      const [plane, { data }] = [k ? light.planes[k] : light.shaded, map.image];
+      for (let i = 0; i < plane.length; i++) data[i * 2] = plane[i];
       map.needsUpdate = true;
     });
-    this.trees.setSun(sun);
-    if (this.brightest) this.trees.update(this.renderer);
+    this.shade.setSun(sun);
+    if (this.ridden) this.trees.update(this.renderer);
     this.shine();
   }
 
@@ -570,8 +605,8 @@ export class RidgeScene {
   pathChanged(path, gates = [], run = null) {
     this.ridden = { path, run };
     this.trees.update(this.renderer);
-    this.pisteMap.image.data = clearPistes(this.pistes, this.trees.forest, this.town.buildings);
-    this.pisteMap.needsUpdate = true;
+    Object.assign(this.pisteMap.image, { width: this.pistes.width, height: this.pistes.height });
+    fill(this.pisteMap, clearPistes(this.pistes, this.trees.forest, this.town.buildings));
     this.setGates(gates, true);
     this.marks.lift(CROWD);
   }
@@ -600,6 +635,13 @@ export class RidgeScene {
     return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks], waiting: people.filter((p) => p.skis) };
   }
 
+  /** Leave out far-off detail, for a device that is still too slow with few pixels. level: 0 for none, up to 2. */
+  setLevel(level) {
+    this.level = level;
+    this.trees?.setReach((this.small ? 0.6 : 1) * [1, 0.75, 0.55][level]);
+    this.snowfall?.thin([1, 0.6, 0.35][level]);
+  }
+
   resize() {
     const width = this.canvas.clientWidth || innerWidth;
     const height = this.canvas.clientHeight || innerHeight;
@@ -623,20 +665,33 @@ export class RidgeScene {
   }
 
   /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. dt: seconds since the last picture.
-   * rider, optional: how one's own skis are moving, for marks.js. */
-  render(pose, dt = 0, rider = null) {
+   * zoom, in pose, optional: how many times nearer things look.
+   * rider, optional: how one's own skis are moving, for marks.js and you.js. ghost, optional: the same for the ghost. */
+  render(pose, dt = 0, rider = null, ghost = null) {
     const { camera, frustum, box } = this;
     this.clock = (this.clock ?? 0) + dt;
-    this.lifts.move(this.clock, pose, this.canvas.height);
-    this.skiers.step(dt, pose, rider);
-    this.marks.step(dt, pose, this.skiers.people, rider);
-    this.life.step(dt);
-    this.gates.step(dt, this.brushed);
-    this.brushed = -1;
+    if (this.grown) {
+      const tall = this.canvas.height * (pose.zoom ?? 1); // zooming in is as good as a bigger picture
+      this.lifts.move(this.clock, pose, tall);
+      this.skiers.step(dt, pose, rider, tall);
+      this.marks.step(dt, pose, this.skiers.people, rider);
+      this.you.show(rider?.outside ? rider : null, dt);
+      this.ghost.show(ghost, dt);
+      this.life.step(dt, pose, tall);
+      this.gates.step(dt, this.brushed);
+      this.brushed = -1;
+      const { grown } = this.trees;
+      if (grown.value < 1) grown.value = Math.min(1, grown.value + (dt || 1) / SPROUTS);
+    }
     if (this.snowing) this.day.settled.value = Math.min(1, this.day.settled.value + dt / SETTLES);
     this.snowfall.step(dt, pose);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.rotation.set(pose.pitch, -pose.yaw, -pose.roll);
+    const zoom = pose.zoom ?? 1;
+    if (zoom !== camera.zoom) {
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+    }
     camera.updateMatrixWorld();
     this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(this.matrix, camera.coordinateSystem, camera.reversedDepth);
@@ -648,7 +703,7 @@ export class RidgeScene {
     });
     this.count = count;
     this.nearestFirst(count, pose);
-    this.trees.follow(camera);
+    if (this.grown) this.trees.follow(camera);
     this.ground.geometry.instanceCount = count;
     this.squares.needsUpdate = true;
     this.renderer.render(this.scene, camera);

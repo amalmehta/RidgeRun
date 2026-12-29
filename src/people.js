@@ -98,6 +98,21 @@ export const clothes = (name, own) => {
 };
 
 /**
+ * A figure standing in the scene, ready for painted(). at: x, y, z, heading. stance: slope ahead, lean, own number,
+ * height. style: as for posed().
+ */
+export const standing = (name, at, stance, style) => {
+  const turned = (v) => {
+    const roll = vec3(v.x.mul(stance.y.cos()).add(v.y.mul(stance.y.sin())), v.y.mul(stance.y.cos()).sub(v.x.mul(stance.y.sin())), v.z);
+    const tip = vec3(roll.x, roll.y.mul(stance.x.cos()).sub(roll.z.mul(stance.x.sin())), roll.y.mul(stance.x.sin()).add(roll.z.mul(stance.x.cos())));
+    return vec3(tip.x.mul(at.w.cos()).sub(tip.z.mul(at.w.sin())), tip.y, tip.x.mul(at.w.sin()).add(tip.z.mul(at.w.cos())));
+  };
+  const shape = posed(style);
+  const lifted = vec3(0, stance.y.abs().mul(0.15).add(0.045), 0); // leaning over, the outer ski would sink in
+  return { place: turned(shape.place.mul(stance.w)).add(at.xyz).add(lifted), facing: turned(shape.facing), colour: clothes(name, stance.z), settles: 0.25 };
+};
+
+/**
  * Bends a figure to how its owner is skiing. style: how low they crouch, how wide a wedge the skis make, how far the
  * shoulders stay facing down the hill as the skis turn, and how far the arms swing. Returns the place and facing.
  */

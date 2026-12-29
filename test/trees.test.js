@@ -16,7 +16,7 @@ function plant(n) {
   const block = ([x, z]) => Math.floor(z / 64) * 100 + Math.floor(x / 64);
   spots.sort((a, b) => block(a) - block(b));
   const pick = (f) => Float32Array.from(spots, f);
-  const trees = new Trees(new Forest({ count: n, x: pick((s) => s[0]), z: pick((s) => s[1]), y: new Float32Array(n), tall: pick(() => 12), wide: pick(() => 2) }, terrain));
+  const trees = new Trees(new Forest({ count: n, x: pick((s) => s[0]), z: pick((s) => s[1]), y: new Float32Array(n), tall: pick(() => 12), wide: pick(() => 2) }, terrain), null, []);
   const set = () => ({ ids: new THREE.InstancedBufferAttribute(new Float32Array(n), 1), mesh: { geometry: {} }, room: n, used: 0 });
   trees.levels = [90, 320, 900, Infinity].map((until, k) => ({ until, sets: k < 3 ? [set(), set(), set(), set()] : [set()] }));
   return trees;

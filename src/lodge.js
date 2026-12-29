@@ -106,7 +106,7 @@ export function shapeLodges(lodges) {
 }
 
 /** light: the scene's shared shading pieces, with the trees' shadow map. */
-export function buildLodges(lodges, { toSun, sunlight, around, throughAir, lightAt, skyColour, groundHeight, trees, snow, curve, settled }) {
+export function buildLodges(lodges, { toSun, sunlight, around, throughAir, lightAt, skyColour, groundHeight, shade, snow, curve, settled }) {
   const g = new THREE.BufferGeometry();
   for (const [name, list] of Object.entries(shapeLodges(lodges))) g.setAttribute(name, new THREE.Float32BufferAttribute(list, name === 'position' || name === 'normal' ? 3 : 4));
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
@@ -153,8 +153,8 @@ export function buildLodges(lodges, { toSun, sunlight, around, throughAir, light
     const tucked = select(kind.lessThan(0.5), smoothstep(-0.3, 1.8, eave.sub(up)).mul(0.45).add(0.55), float(1));
     // The shade map has one height per spot, so a wall reads the snow just in front of it, not its own roof.
     const spot = place.xz.add(n.xz.mul(select(kind.lessThan(0.5), float(0.8), float(0)))).toVar();
-    const uv = trees.shadeUv(spot);
-    const reach = trees.shadeHeight(uv).toVar();
+    const uv = shade.shadeUv(spot);
+    const reach = shade.shadeHeight(uv).toVar();
     const sun = smoothstep(0.35, 1.3, reach.sub(place.y.sub(groundHeight(spot)))).mul(0.94).oneMinus();
     const lit = colour.mul(sunlight.mul(max(dot(n, toSun), 0)).mul(flatLight.x).mul(sun)
       .add(max(around(n), 0).mul(flatLight.y).mul(tucked))).div(Math.PI).toVar();

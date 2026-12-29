@@ -11,7 +11,7 @@ flowchart TD
   map30[Forest Service tree-cover map] --> tint[tools/build_cover.py] --> data
   streets[OpenStreetMap buildings and roads, lidar roof heights] --> pack[tools/build_town.py] --> data
   sun[Sun at three times of day] --> bake[tools/bake_sky.js] --> data
-  data --> terrain[terrain-data.js: heights]
+  data --> load[load.js, unpack.js: far ground first] --> terrain[terrain-data.js: heights]
   data --> cover[cover.js: forest beyond the lidar] --> forest
   cover --> scene
   data --> forest[forest.js: trees, shade, sight lines]
@@ -38,6 +38,8 @@ flowchart TD
   map[map.js: clicked points] --> path
   path --> main[main.js: ride and controls] --> scene
   main --> sound[sound.js: wind and skis]
+  main --> ghost[ghost.js: best runs] --> you[you.js: you and your ghost] --> scene
+  main --> watch[watch.js: outside camera, replay] --> scene
 ```
 
 ## Parts
@@ -53,18 +55,24 @@ flowchart TD
 | `tools/build_lifts.py` | Packs the lifts' towers; measures their heights from lidar |
 | `tools/bake_sky.js` | Works out the sky's colour for each time of day |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
-| `src/terrain-data.js` | Unpacks the files; answers "how high is the ground here?" |
+| `src/load.js` | Downloads the ground in two halves, the far view first |
+| `src/unpack.js`, `src/unpack-worker.js` | Unpack elevation off the main thread, or on it where workers are blocked |
+| `src/town-data.js` | Unpacks the town |
+| `src/terrain-data.js` | Answers "how high is the ground here?" |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
 | `src/cover.js` | Plants trees beyond the lidar to match the cover map |
 | `src/trees.js` | Draws four kinds of tree at falling levels of detail, and their shadow map |
 | `src/piste.js` | How far along and to the side of a groomed run each spot is |
-| `src/town.js` | Unpacks the town; draws its buildings and its road picture |
+| `src/town.js` | Draws the town's buildings and its road picture |
 | `src/lodge.js` | Shapes and draws the buildings by the run, and their shadows |
 | `src/lifts.js` | Where each chair is; draws towers, ropes, chairs, riders and stations |
 | `src/skiers.js` | Picks routes for other people and moves them down |
 | `src/people.js` | The shapes, clothes and poses of skiers, snowboarders and guests |
 | `src/runs.js` | Which mapped runs can be ridden, and how much of each |
 | `src/gates.js` | Sets a slalom course down a path; times it; draws it |
+| `src/ghost.js` | Writes down a timed run, keeps the best, and says who is ahead |
+| `src/watch.js` | The camera behind you; films a run and picks where to replay it from |
+| `src/you.js` | You from outside, and the see-through ghost |
 | `src/free.js` | Skiing it yourself: slope, grip, air, collisions and falls |
 | `src/marks.js` | Fresh tracks, snow spray and one's own skis |
 | `src/moguls.js` | Adds bumps to the heights of steep black runs; their shadows |
@@ -76,7 +84,7 @@ flowchart TD
 | `src/path.js` | Clicked points to a smooth camera move: ski turns, pace and the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
 | `src/scene.js` | Everything drawn on the graphics card |
-| `src/sharpness.js` | Lowers or restores the pixel count to stay smooth |
+| `src/sharpness.js` | Lowers or restores the pixel count, then far-off detail, to stay smooth |
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
@@ -131,6 +139,24 @@ Each named run is trimmed to its longest stretch at least 65 m inside the detail
 
 Best times are kept by run and number of gates, so a changed course starts afresh. The course is invented, and other skiers whose routes cross it are replaced, out of sight.
 
+## Racing your ghost
+
+1. During a race, where you are is written down five times a second, to the decimetre. A finish faster than the ghost's replaces it. A first finish is always kept. Goes over 20 minutes are not.
+2. Next time, the ghost starts when you do and skis the same line. Its heading, speed and lean are worked out from the places.
+3. At each gate, your clock with penalties is compared with the ghost's there.
+
+A six-minute run takes about 10 kB. Up to 30 courses are kept, the oldest dropped first. A ghost is ignored if the course's gates have changed or its ends don't match. A best time from before ghosts existed has none, so the first ghost there may be slower than it.
+
+## Seeing yourself
+
+The camera behind you follows on a loose spring, stays above snow and branches, and swings round when you drag.
+
+While you steer, ten moments a second are kept, for the last ten minutes. The replay leaves out standing about, then cuts the run into shots. For each, it tries places beside the run and takes one where snow and trees leave the skier in view. The side changes after four shots at most. Where there is no such place, that part is filmed from behind. Nothing of a replay is saved.
+
+## Riding a chairlift
+
+A lift is offered when its bottom station is within 330 m of the end of a run, or within 40 m of you while you steer. You sit in one of the chairs already on the rope, at its real place and speed. At the top the view rises 45 m to show the lake, and lists the runs that start within 400 m of the station.
+
 ## Tracks, spray and your own skis
 
 Every 1.3 m of skiing lays one piece of track: 3,000 for you, about 3.9 km, and 150 for each other skier. The oldest is replaced. A piece is a strip on the snow, shaded as two grooves, deeper the harder the skis were on edge. Up to 1,800 puffs of snow fly off the outside of turns, for just under a second each. Your skis are drawn 2.9 m ahead of the camera, further than real ones, or they would never be in view.
@@ -174,6 +200,14 @@ There are 44, all invented. About a quarter are learning (slow, wide turns, skis
 
 It works with each time of day, and nothing extra is downloaded.
 
+## Starting up
+
+1. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake.
+2. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
+3. The ride starts when the path and its trees are ready.
+
+If the graphics chip is taken away during any of this, the page says so and offers to load again.
+
 ## Phones
 
 - On a small touch screen, detail drops to simpler trees at 60% of the usual distance, and fewer pixels are drawn.
@@ -213,6 +247,8 @@ Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each 
 1. Every tree's numbers stay on the graphics card in one texture. A frame sends only a list of which trees to draw, 0.3 to 0.4 MB at a time instead of 2.2 MB.
 2. That list is made for a view 10° wider than the screen, so it stays good until the camera has moved 4 m or turned about 3°.
 3. The next list is started halfway there and built over several frames. If the view swings fast, the rest is finished at once, so no tree goes missing.
+4. When frames come too slowly, fewer pixels are drawn. If that isn't enough, distant trees thin out sooner and less snow falls, in two steps. A step that doesn't help is taken back.
+5. People too far off to be about two pixels wide are not drawn.
 
 ## Groomed snow
 
@@ -241,7 +277,7 @@ Town: OpenStreetMap, December 2026, with USGS lidar heights at Stateline.
 
 Tree cover: USDA Forest Service, 2021, in steps of 5% on the far tier's grid.
 
-A traced path, the chosen run, best times and the settings live in `localStorage`. Nothing else is kept.
+A traced path, the chosen run, best times, ghosts and the settings live in `localStorage`. Nothing else is kept.
 
 ## Decisions
 
@@ -293,13 +329,17 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
 - Drawing time per frame at 1536 × 864 and 1.25 pixel density on a Radeon Pro 5300M: typically 9 to 10 ms, with the slowest 3% at 12 to 18 ms. The version before was 7 ms, with the slowest 3% at 19 to 43 ms. Both were timed in turns, one frame at a time, with the window hidden and the Mac very busy; 60 fps allows 16.7 ms.
-- Loading, from files on the same Mac: about 5 s, against 3 to 4 s before.
+- Starting, from files on the same Mac: a first picture after 1.2 s, and the ride after 6.3 and 7.1 s. The version before showed nothing until the ride began, after 7.2 and 8.9 s. A real download adds its own time to both.
+- Not drawing people too far off to see: a frame with few pixels (640 × 400) takes 3.0 ms on average, against 3.6 for the version before. With the least far-off detail it takes 2.5. At 1920 × 1200 the two versions took about the same, 11 to 13 ms, before that change.
+- A scripted skier's race of 5:55 took 10.4 kB to keep. Choosing the shots for its replay took 0.17 s.
+- In WebGL 2 the ghost, falls, replay and lift look the same as in WebGPU.
+- The controls don't overlap at 320 × 640, 375 × 812, 667 × 375, 768 × 1024, 812 × 375, 950 × 700 or 1280 × 800, while riding, steering, at the bottom, in a replay, on a lift and at its top.
 
 **Known limits.** Frame rate on screen has not been measured, and nothing has been tried on a real phone or in Safari on a Mac. The mapped line may be a few metres off the real run.
 
 ## Privacy and security
 
-There are no accounts, no personal data, no analytics and no third-party requests. The page's security policy allows only its own files. Saved paths are checked before use, since anything can be put in `localStorage`. The feedback link opens GitHub, where a person chooses what to send.
+There are no accounts, no personal data, no analytics and no third-party requests. The page's security policy allows only its own files. Saved paths and ghosts are checked before use, since anything can be put in `localStorage`. The feedback link opens GitHub, where a person chooses what to send.
 
 ## Later steps, and what they would change
 

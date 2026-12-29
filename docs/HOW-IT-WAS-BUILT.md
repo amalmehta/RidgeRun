@@ -65,6 +65,9 @@ flowchart TD
 | Timed gates | `src/gates.js` | The course, its clock and its poles |
 | Steering | `src/free.js` | Slope, grip, air, collisions and falls |
 | Skis | `src/marks.js` | Fresh tracks, spray and your own skis |
+| Loading | `src/load.js`, `src/unpack.js` | Far ground first, unpacked off the main thread |
+| Ghost | `src/ghost.js` | Your best run, kept and raced again |
+| Outside view | `src/watch.js`, `src/you.js` | The camera behind you, replays, and how you look |
 | Moguls | `src/moguls.js` | Bumps added to the height grid |
 | Decks and queues | `src/life.js` | Decks, signs, racks and people standing about |
 | Weather | `src/weather.js` | Grey sky and falling flakes |

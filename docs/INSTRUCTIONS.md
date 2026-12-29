@@ -20,6 +20,7 @@ Open the address it prints in Chrome, Edge or Safari.
 | Look around | Drag, or the arrow keys |
 | Jump along the run | Click or drag the slope profile at the bottom |
 | Go back to the top | R, or **Back to the top** at the bottom of a run |
+| See yourself from behind, or go back to your own eyes | V, or **See yourself** |
 | Open the map | M |
 | Open settings | ⌘, |
 
@@ -41,7 +42,14 @@ Turning across the slope slows you down too. Drag with a mouse to look around. Y
 2. Ski through the start. The clock runs until the finish.
 3. Pass between the two flags of each gate. A miss adds 3 seconds.
 
-Your best time for each run stays in your browser. Moving along the slope profile starts the race again.
+Your best time for each run stays in your browser. So does the line you took: next time, a see-through skier rides it beside you, and each gate shows how far ahead or behind you are. Moving along the slope profile starts the race again.
+
+### At the bottom of a run
+
+- **Watch your run** replays the last run you skied yourself, filmed from beside the slope. Click the slope profile to jump through it. Esc stops it.
+- **Ride … up** appears where a mapped lift starts nearby. Drag to look around on the way. **Skip to the top** ends the ride early. At the top, pick a run that starts there.
+
+While skiing you can also take a lift from within 40 m of its bottom station.
 
 ### Phones and tablets
 
@@ -73,6 +81,6 @@ The path is kept in your browser. It stays in the list as **A path of your own**
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
+| `npm test` | Tests loading, ghosts, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

@@ -69,7 +69,8 @@ export function setCourse(line, step, heightAt, open) {
 /** One go at a course. The clock runs from the starting line to the finish. */
 export class Race {
   constructor(gates) {
-    Object.assign(this, { gates, next: 0, time: 0, missed: 0, state: 'ready', brushed: -1 });
+    // splits: the clock at each gate, penalties and all.
+    Object.assign(this, { gates, next: 0, time: 0, missed: 0, state: 'ready', brushed: -1, splits: [] });
   }
 
   /** With the penalties. */
@@ -98,6 +99,8 @@ export class Race {
       if (!counts || (k > 0 && this.state === 'ready')) continue;
       if (k > 0 && k < last && Math.abs(Math.abs(across) - g.half) < 0.45) this.brushed = k * 2 + (across > 0 ? 1 : 0);
       this.missed += k - this.next + (inside || k === 0 ? 0 : 1);
+      const then = k ? this.total - dt * (1 - f) : 0;
+      while (this.splits.length <= k) this.splits.push(then);
       says = k === 0 ? 'started' : k > this.next || !inside ? 'missed' : 'passed';
       this.next = k + 1;
       if (k === 0) {

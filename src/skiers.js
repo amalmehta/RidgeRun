@@ -2,9 +2,10 @@
 // fast. They keep clear of the ride's own path, the trees, the lodges and the lift towers.
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, cameraPosition, clamp, float, max, positionGeometry, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { sightOf } from './lifts.js';
 import { painted } from './painted.js';
 import { Ride, blur, curveThrough, resample, wrap } from './path.js';
-import { boarder, clothes, figure, posed } from './people.js';
+import { boarder, figure, standing } from './people.js';
 
 export const CROWD = 44; // how many skiers there are
 const ON_THE_RUN = 16; // of them, how many ski alongside the rider
@@ -178,21 +179,14 @@ export class Skiers {
   }
 
   build(light) {
-    const { toSun, around, throughAir, lightAt, groundHeight, trees, snow, curve, clearness } = light;
+    const { toSun, around, throughAir, lightAt, groundHeight, shade, snow, curve, clearness } = light;
     const group = new THREE.Group();
     const [g, planks] = [figure().geometry(), boarder().geometry()];
     this.place = new THREE.InstancedBufferAttribute(new Float32Array((CROWD + 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
     const at = attribute('place', 'vec4'); // x, y, z, heading
-    const stance = attribute('stance', 'vec4'); // slope ahead, lean, own number, height
-    const turned = (v) => {
-      const roll = vec3(v.x.mul(stance.y.cos()).add(v.y.mul(stance.y.sin())), v.y.mul(stance.y.cos()).sub(v.x.mul(stance.y.sin())), v.z);
-      const tip = vec3(roll.x, roll.y.mul(stance.x.cos()).sub(roll.z.mul(stance.x.sin())), roll.y.mul(stance.x.sin()).add(roll.z.mul(stance.x.cos())));
-      return vec3(tip.x.mul(at.w.cos()).sub(tip.z.mul(at.w.sin())), tip.y, tip.x.mul(at.w.sin()).add(tip.z.mul(at.w.cos())));
-    };
-    const shape = posed(attribute('style', 'vec4'));
     [this.figures, this.boarders] = [[g, 'Skier'], [planks, 'Boarder']].map(([body, name]) => {
       for (const label of ['place', 'stance', 'style']) body.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 4), 4).setUsage(THREE.DynamicDrawUsage));
-      return new THREE.Mesh(body, painted(name, { place: turned(shape.place.mul(stance.w)).add(at.xyz).add(vec3(0, stance.y.abs().mul(0.15).add(0.045), 0)), facing: turned(shape.facing), colour: clothes(name, stance.z), settles: 0.25 }, light));
+      return new THREE.Mesh(body, painted(name, standing(name, at, attribute('stance', 'vec4'), attribute('style', 'vec4')), light));
     });
 
     // Each one's shadow: a soft strip laid along the snow, away from the sun.
@@ -207,8 +201,8 @@ export class Skiers {
     strip.setIndex(index);
     strip.setAttribute('place', this.place);
     const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
-    const level = trees.sunward;
-    const long = clamp(float(1.6).div(trees.climb), 0.6, 14);
+    const level = shade.sunward;
+    const long = clamp(float(1.6).div(shade.climb), 0.6, 14);
     const down = positionGeometry.z.mul(long.add(0.5)).sub(0.25);
     const xz = at.xz.add(vec2(level.y, level.x.negate()).mul(positionGeometry.x.mul(0.36))).sub(level.mul(down));
     const flat = xz.sub(cameraPosition.xz);
@@ -221,7 +215,7 @@ export class Skiers {
     const strength = varying(smoothstep(320, 220, far).mul(clearness), 'vSkierShown');
     m.colorNode = Fn(() => {
       const soft = smoothstep(1, 0.35, across.x.abs()).mul(smoothstep(-0.25, 0.1, across.y)).mul(smoothstep(reach.add(0.25), reach.mul(0.7), across.y));
-      const lit = trees.onSnow(point.xz).x.mul(share.x); // no second shadow where a tree's already falls
+      const lit = shade.onSnow(point.xz).x.mul(share.x); // no second shadow where a tree's already falls
       const ambient = vec3(...snow).mul(max(around(vec3(0, 1, 0)), 0)).mul(share.y).div(Math.PI);
       return vec4(throughAir(ambient, point), soft.mul(lit).mul(0.8).mul(strength).mul(smoothstep(0, 0.05, toSun.y)));
     })();
@@ -236,9 +230,10 @@ export class Skiers {
 
   /**
    * Move everyone on by dt seconds. eye: where the rider is, so that nobody comes or goes in plain view. rider, when
-   * on skis: {x, z, heading, speed}, for the others to stop behind.
+   * on skis: {x, z, heading, speed}, for the others to stop behind. tall: the picture's height in pixels; anyone too
+   * far off to be seen on it isn't drawn.
    */
-  step(dt, eye, rider) {
+  step(dt, eye, rider, tall = Infinity) {
     const { people, heightAt } = this;
     const all = rider ? [...people, { i: -1, x: rider.x, z: rider.z, dx: Math.sin(rider.heading), dz: -Math.cos(rider.heading), v: rider.speed }] : people;
     const away = ([x, z]) => Math.hypot(x - eye.x, z - eye.z);
@@ -269,6 +264,7 @@ export class Skiers {
         // Lower through the turn, taller between turns, and upright when standing at the bottom.
         style: [crouch * (0.35 + 0.65 * moving) + Math.abs(bank) * 0.7 * moving, wedge * (p.board ? 0 : 1), twist * off, p.board ? 0 : moving * Math.max(-1, Math.min(1, off * 2.2))],
       };
+      if (Math.hypot(x - eye.x, z - eye.z) > sightOf(tall, p.own)) return;
       const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
       for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
     });

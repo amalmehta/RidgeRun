@@ -9,7 +9,11 @@ import { Shape, painted } from './painted.js';
 export const SPEED = 5; // metres per second; usual for a fast chairlift
 export const APART = 29; // metres between chairs, near what Sky Express needs for its mapped 2,400 people an hour
 export const GAUGE = 3; // metres from the middle line to each rope
-const SEEN = 0.55; // metres away per pixel of picture height at which a rider is about two pixels wide and no longer drawn
+/**
+ * How many metres off someone is still drawn on a picture `tall` pixels high: about until they are two pixels wide.
+ * own: their number, so that a group never blinks out all at once.
+ */
+export const sightOf = (tall, own) => 0.55 * tall * (0.85 + 0.3 * own);
 const DROP = 0.6; // metres from a tower's measured top down to the rope
 const DOCK = 3.6; // metres above the snow at each end, so a seat arrives at knee height
 const AT_END = 12; // metres from a lift's end within which a mapped building is its station
@@ -17,6 +21,7 @@ const SAG = 0.00035; // metres of sag per square metre of span, up to
 const MOST_SAG = 0.03; // of the span: a longer one is pulled tighter
 const HANGS = 3.6; // metres from the rope down to a rider's skis
 const CLEAR = 3; // metres kept between those skis and the snow, wherever the towers are tall enough
+const WALK = 400; // metres from the top of a lift within which a run counts as starting there
 const STEEL = [0.2, 0.21, 0.22];
 const PAINT = [0.1, 0.13, 0.12];
 const PALE = [0.5, 0.52, 0.53];
@@ -102,6 +107,35 @@ export function chairAt(lift, gone, out = {}) {
   return out;
 }
 
+/** How far a chair swings, in radians. p: from chairAt(). Set rocking by each tower's wheels, then settling; the wind keeps it from ever hanging still. */
+const swingOf = (p, start, seconds) => (0.016 + 0.05 * Math.exp(-p.past / 14)) * Math.sin(seconds * 1.85 + start * 1.7);
+
+/** Where the hips of someone `side` metres from the middle of a chair are. */
+const seated = (p, swing, side, out) => {
+  const [sin, cos] = [Math.sin(p.yaw), Math.cos(p.yaw)];
+  const back = -0.02 - 2.87 * Math.sin(swing);
+  out[0] = p.x + side * cos - back * sin;
+  out[1] = p.y - 2.87 * Math.cos(swing);
+  out[2] = p.z + side * sin + back * cos;
+  out[3] = p.yaw;
+  return out;
+};
+
+/** Lifts to ride from (x, z): their bottoms within `reach` metres, the ones that lead back to `start` first. */
+export function liftsFrom(lifts, [x, z], reach, start) {
+  const from = ({ posts: [p] }) => Math.hypot(p.x - x, p.z - z);
+  const leads = ({ posts }) => (Math.hypot(posts.at(-1).x - start[0], posts.at(-1).z - start[1]) < WALK ? 0 : 1);
+  return lifts.filter((l) => from(l) < reach).sort((a, b) => leads(a) - leads(b) || from(a) - from(b)).slice(0, 2);
+}
+
+/** Runs to ski from the top of a lift, nearest first. Where none starts close by, the two nearest. */
+export function runsFrom(lift, runs) {
+  const top = lift.posts.at(-1);
+  const by = runs.map((run) => ({ run, away: Math.hypot(run.line[0][0] - top.x, run.line[0][1] - top.z) })).sort((a, b) => a.away - b.away);
+  const near = by.filter((r) => r.away < WALK).slice(0, 6);
+  return (near.length ? near : by.slice(0, 2)).map((r) => r.run);
+}
+
 const chair = (seats) => {
   const s = new Shape();
   const wide = seats * 0.52;
@@ -113,19 +147,23 @@ const chair = (seats) => {
   return s;
 };
 
-/** A seated skier, hips at the origin, facing -z. The jacket's colour comes from the rider's own number. */
-const rider = () => {
+/**
+ * A seated skier, hips at the origin, facing -z. The jacket's colour comes from the rider's own number. whole: false
+ * for only what one sees of oneself.
+ */
+const rider = (whole = true) => {
   const [jacket, trousers, dark] = [[1, 1, 1, 1], [0.05, 0.055, 0.07], [0.03, 0.03, 0.035]];
   const s = new Shape();
-  s.bar([0, 0.05, 0.05], [0, 0.52, 0.08], 0.17, jacket, 7, 0.19).ball([0, 0.55, 0.07], 0.18, jacket, [1.1, 0.5, 0.8]);
-  s.ball([0, 0.76, 0.03], 0.135, dark);
+  if (whole) s.bar([0, 0.05, 0.05], [0, 0.52, 0.08], 0.17, jacket, 7, 0.19).ball([0, 0.55, 0.07], 0.18, jacket, [1.1, 0.5, 0.8]).ball([0, 0.77, 0.04], 0.132, dark, [0.96, 0.98, 1.08])
+    .ball([0, 0.71, 0.02], 0.1, [0.38, 0.23, 0.16], [0.92, 1.15, 1]).ball([0, 0.745, -0.034], 0.094, [0.28, 0.13, 0.03], [0.98, 0.45, 0.8]); // a face, and goggles
   for (const x of [-0.1, 0.1]) {
     s.bar([x, 0.06, 0], [x, 0.03, -0.42], 0.085, trousers, 6, 0.075).bar([x, 0.03, -0.42], [x, -0.38, -0.46], 0.07, trousers, 6, 0.06);
     s.box([x, -0.47, -0.5], [0.1, 0.12, 0.28], dark).box([x, -0.54, -0.55], [0.08, 0.02, 1.6], [0.35, 0.09, 0.06]);
-    s.bar([x * 2.1, 0.48, 0.05], [x * 2.3, 0.2, -0.22], 0.055, jacket, 5);
+    if (whole) s.bar([x * 2.1, 0.48, 0.05], [x * 2.3, 0.2, -0.22], 0.055, jacket, 5).ball([x * 2.3, 0.19, -0.24], 0.052, dark);
   }
   return s;
 };
+const BLUE_JACKET = 0.152; // the rider's own
 export const JACKETS = [[0.42, 0.05, 0.04], [0.03, 0.14, 0.38], [0.5, 0.3, 0.03], [0.04, 0.22, 0.2], [0.05, 0.05, 0.06], [0.45, 0.42, 0.38], [0.25, 0.05, 0.22]];
 
 /** The jacket colour for an owner's number from 0 to 1. */
@@ -144,12 +182,29 @@ export class Lifts {
     this.chairs = this.lifts.flatMap((lift) => {
       const loop = 2 * (lift.length + Math.PI * GAUGE);
       const count = Math.round(loop / APART);
-      return Array.from({ length: count }, (_, i) => ({ lift, start: (i * loop) / count }));
+      return Array.from({ length: count }, (_, i) => ({ lift, loop, start: (i * loop) / count }));
     });
     // Invented: about six seats in ten are taken on the way up. Nobody rides down.
     let seed = 5;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (const c of this.chairs) c.riders = Array.from({ length: c.lift.seats }, (_, k) => ({ side: (k - (c.lift.seats - 1) / 2) * 0.52, own: random(), here: random() < 0.6 })).filter((r) => r.here);
+  }
+
+  /** Take a seat on the chair that has just come round the bottom of a lift. seconds: as for move(). */
+  board(lift, seconds) {
+    const gone = (c) => (c.start + seconds * SPEED) % c.loop;
+    const chair = this.chairs.filter((c) => c.lift === lift).reduce((a, b) => (gone(b) < gone(a) ? b : a));
+    // The outside seat, with nothing between it and the view.
+    this.aboard = { chair, side: ((lift.seats - 1) / 2) * 0.52, seat: [0, 0, 0, 0], outside: false }; // outside: seen from elsewhere
+    return this.aboard;
+  }
+
+  /** Where the rider on board is: metres up the lift, and the hips' place and heading in `seat`. */
+  ridden(seconds) {
+    const { chair, side, seat } = this.aboard;
+    const p = chairAt(chair.lift, chair.start + seconds * SPEED);
+    seated(p, swingOf(p, chair.start, seconds), side, seat);
+    return { seat, gone: (chair.start + seconds * SPEED) % chair.loop };
   }
 
   /** stations: from findStations(). */
@@ -221,7 +276,9 @@ export class Lifts {
       const chairs = this.chairs.filter((c) => c.lift.seats === seats);
       return { chairs, ...moving(chair(seats), chairs.length, `Chair${seats}`, false) };
     });
-    this.riders = moving(rider(), this.chairs.reduce((n, c) => n + c.riders.length, 0), 'Rider', true);
+    this.riders = moving(rider(), this.chairs.reduce((n, c) => n + c.riders.length, 1), 'Rider', true);
+    this.legs = moving(rider(false), 1, 'Legs', true);
+    this.legs.own.array[0] = BLUE_JACKET;
     this.move(0);
     return group;
   }
@@ -284,27 +341,37 @@ export class Lifts {
   /** Put every chair where it is `seconds` after the start. eye, optional: riders too far from it to see on a picture `tall` pixels high are left out. */
   move(seconds, eye, tall = 1000) {
     const p = {};
+    const spot = [0, 0, 0, 0];
     let r = 0;
-    const { riders } = this;
+    const { riders, aboard } = this;
     for (const { chairs, place, own: swings } of this.sets) {
       chairs.forEach((c, i) => {
         chairAt(c.lift, c.start + seconds * SPEED, p);
         place.array.set([p.x, p.y, p.z, p.yaw], i * 4);
-        // Set rocking by each tower's wheels, then settling; the wind keeps it from ever hanging still.
-        const swing = (0.016 + 0.05 * Math.exp(-p.past / 14)) * Math.sin(seconds * 1.85 + c.start * 1.7);
+        const swing = swingOf(p, c.start, seconds);
         swings.array[i] = swing;
         if (!p.up) return;
         const away = eye ? Math.sqrt((p.x - eye.x) ** 2 + (p.z - eye.z) ** 2) : 0;
-        const [sin, cos] = [Math.sin(p.yaw), Math.cos(p.yaw)];
+        const mine = aboard?.chair === c ? aboard : null;
+        if (mine) {
+          seated(p, swing, mine.side, spot);
+          this.legs.place.array.set(spot);
+          this.legs.place.needsUpdate = true;
+          if (mine.outside) {
+            riders.place.array.set(spot, r * 4);
+            riders.own.array[r++] = BLUE_JACKET;
+          }
+        }
         for (const { side, own } of c.riders) {
-          if (away > SEEN * tall * (0.85 + 0.3 * own)) continue; // one at a time, so a full chair never blinks out
-          const back = -0.02 - 2.87 * Math.sin(swing);
-          riders.place.array.set([p.x + side * cos - back * sin, p.y - 2.87 * Math.cos(swing), p.z + side * sin + back * cos, p.yaw], r * 4);
+          if (mine && Math.abs(side - mine.side) < 0.1) continue; // that seat is taken
+          if (away > sightOf(tall, own)) continue;
+          riders.place.array.set(seated(p, swing, side, spot), r * 4);
           riders.own.array[r++] = own;
         }
       });
       place.needsUpdate = swings.needsUpdate = true;
     }
+    this.legs.mesh.visible = Boolean(aboard && !aboard.outside);
     riders.mesh.geometry.instanceCount = r;
     riders.place.needsUpdate = riders.own.needsUpdate = true;
   }

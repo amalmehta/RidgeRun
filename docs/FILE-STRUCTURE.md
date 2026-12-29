@@ -4,17 +4,24 @@
 index.html            the page
 src/
   main.js             starts the app; ride, controls, settings
+  load.js             downloads the data, far ground first
+  unpack.js           unpacks elevation and trees
+  unpack-worker.js    does that off the main thread
   scene.js            ground, lake, sky and haze on the graphics card
   forest.js           where trees stand; shade and sight lines
   cover.js            the forest beyond the lidar, from the tree-cover map
   piste.js            where the runs are groomed
-  town.js             South Lake Tahoe's buildings and roads
+  town-data.js        unpacks South Lake Tahoe's buildings and roads
+  town.js             draws them
   lodge.js            the buildings beside the run, as timber lodges
   lifts.js            chairlifts: towers, ropes, moving chairs, stations
   skiers.js           other people skiing, clear of the ride
   people.js           what skiers, snowboarders and guests look like
   runs.js             which mapped runs can be ridden
   gates.js            the timed slalom course and its clock
+  ghost.js            your best run, kept and raced again
+  watch.js            the camera behind you, and filming a replay
+  you.js              yourself from outside, and the ghost
   free.js             skiing it yourself: slope, grip, air, collisions, falls
   marks.js            fresh tracks, snow spray, your own skis
   moguls.js           bumps on the steep black runs, and their shadows
@@ -22,7 +29,7 @@ src/
   painted.js          boxes and bars for lifts and people, and their paint
   weather.js          grey sky and falling snow
   trees.js            tree shapes, snow and shadows on the graphics card
-  terrain-data.js     unpacks elevation; height at any point
+  terrain-data.js     height at any point
   lod.js              which squares of ground to draw
   path.js             clicked points to camera move; ski turns, pace, turn toward the lake
   sky.js              light-scattering physics

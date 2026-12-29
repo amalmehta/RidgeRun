@@ -121,3 +121,20 @@
 3. Guests on the decks stood in a skier's crouch. They now stand straight.
 
 **What still gives it away.** Faces are blank, and guests hardly move.
+
+## 2026-12-29: ghost, outside views, chairlift ride
+
+![Racing the ghost of an earlier run](images/ghost.jpg)
+
+![A replay, filmed from beside the run](images/replay.jpg)
+
+**What it adds.** You can now see yourself: beside your best run, from behind, and from the side of the slope. The ride up faces the lake.
+
+**What changed after looking.**
+
+1. A see-through skier showed its own insides. Now only its nearest surface is drawn.
+2. On the chair, your own head blocked the view. From inside, only your legs are drawn.
+3. The replay kept over a minute of standing still. It is now left out.
+4. A fallen skier floated level above a slope. They now lie along it.
+
+**What still gives it away.** A fallen skier's shadow is still that of someone standing, and faces are blank.

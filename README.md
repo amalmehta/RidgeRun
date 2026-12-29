@@ -6,11 +6,15 @@ Glide down Ridge Run at Heavenly, Lake Tahoe, on ground rebuilt from real lidar,
 
 ![The view from Ridge Run over Lake Tahoe](docs/images/ride.jpg)
 
-You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Chairlifts turn overhead, and other people are out skiing. Press **Ski it yourself** to take over: steer, brake and pick your own line with the arrow keys, or with one finger on a phone. Settings has a steady glide instead, falling snow, morning and sunset light, and wind and ski sounds. The steep black runs beside it have moguls. **Set timed gates** puts a slalom course down the run and keeps your best time in your browser. The map (M) lists 24 runs to ride, from Maggie's to Pinnacles. Drag to look around, or click out your own path on the map. On a phone, drag and tap instead.
+You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Chairlifts turn overhead, and other people are out skiing. Press **Ski it yourself** to take over: steer, brake and pick your own line with the arrow keys, or with one finger on a phone. Settings has a steady glide instead, falling snow, morning and sunset light, and wind and ski sounds. The steep black runs beside it have moguls. **Set timed gates** puts a slalom course down the run. Your best go comes back as a see-through skier to race. **See yourself** watches from behind, and at the bottom you can replay your run from beside the slope, or ride a chairlift back up. The map (M) lists 24 runs to ride, from Maggie's to Pinnacles. Drag to look around, or click out your own path on the map. On a phone, drag and tap instead.
 
 ![Skiing it yourself, with the lake ahead](docs/images/steer.jpg)
 
-![A timed gate on Ridge Run](docs/images/gates.jpg)
+![Racing the ghost of an earlier run](docs/images/ghost.jpg)
+
+![Seen from behind, in a turn above the lake](docs/images/outside.jpg)
+
+![Riding Sky Express back up, with the lake behind](docs/images/chair.jpg)
 
 ![A skier in a tuck](docs/images/skiers.jpg)
 

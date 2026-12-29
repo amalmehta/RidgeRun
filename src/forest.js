@@ -2,7 +2,6 @@
 // Places, heights and widths come from the lidar (tools/build_trees.py). For shadows and sight lines
 // every tree is a plain cone.
 import { Cover, plantBelt } from './cover.js';
-import { gunzip } from './terrain-data.js';
 
 export const PLACE_STEP = 0.05; // metres; how finely each value is stored, as in tools/build_trees.py
 export const TALL_STEP = 0.2;
@@ -124,8 +123,6 @@ export class Forest {
     const buildings = town ? asBoxes(town.buildings) : [];
     this.built = insideBoxes(this, buildings);
     this.belt.built = insideBoxes(this.belt, town ? [...buildings, ...roadBoxes(town.roads)] : []);
-    this.shadeWidth = Math.ceil((this.near.width - 1) / SHADE_CELL);
-    this.shadeHeight = Math.ceil((this.near.height - 1) / SHADE_CELL);
     this.sightWidth = Math.ceil(this.near.width / SIGHT_CELL);
     this.sightHeight = Math.ceil(this.near.height / SIGHT_CELL);
   }
@@ -186,9 +183,7 @@ export class Forest {
   }
 }
 
-/** Both tree files, still packed: they can arrive before the terrain they are measured from. */
-export const loadGrowth = (base) => Promise.all([gunzip(`${base}trees.bin`), gunzip(`${base}cover.bin`)]);
-
+/** trees, cover: the two unzipped files. */
 export function growForest([trees, cover], terrain, lifts, town) {
   return new Forest(unpackTrees(trees, terrain.near), terrain, new Cover(cover, terrain.far), lifts, town);
 }

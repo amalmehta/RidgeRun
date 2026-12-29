@@ -66,6 +66,7 @@ export class Marks {
     this.heightAt = heightAt;
     this.crowd = crowd;
     this.tracks = crowd * OTHERS + OWN;
+    this.outside = false;
     this.clock = 1000; // so that everything unborn is long gone
     this.trails = Array.from({ length: crowd + 1 }, () => ({ next: 0 }));
     this.puff = 0;
@@ -82,7 +83,7 @@ export class Marks {
     return group;
   }
 
-  buildTracks({ toSun, sunlight, around, throughAir, lightAt, groundHeight, trees, snow, curve, clearness, settled }) {
+  buildTracks({ toSun, sunlight, around, throughAir, lightAt, groundHeight, shade, snow, curve, clearness, settled }) {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 0, 1, 1, 0, 1], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -118,7 +119,7 @@ export class Marks {
       const push = groove.mul(exp(groove.mul(groove).negate())).mul(across.sign()).mul(mix(float(0.5), float(0.95), bite.x)).mul(smoothstep(0.12, 0.03, pixel));
       const tilt = slope.add(way.mul(push));
       const n = normalize(vec3(tilt.x.negate(), 1, tilt.y.negate()));
-      const lit = vec3(...snow).mul(sunlight.mul(max(dot(n, toSun), 0)).mul(share.x).mul(trees.onSnow(point.xz).x).add(max(around(n), 0).mul(share.y))).div(Math.PI);
+      const lit = vec3(...snow).mul(sunlight.mul(max(dot(n, toSun), 0)).mul(share.x).mul(shade.onSnow(point.xz).x).add(max(around(n), 0).mul(share.y))).div(Math.PI);
       const cut = smoothstep(2.3, 1.2, abs(groove));
       const scraped = smoothstep(HALF_TRACK, HALF_TRACK * 0.6, abs(across)).mul(bite.y).mul(0.5);
       const depth = clearness.mul(0.045).add(0.045); // packed snow in the bottom is a little darker
@@ -128,7 +129,7 @@ export class Marks {
     return this.trackMesh;
   }
 
-  buildSpray({ sunlight, around, throughAir, lightAt, trees, snow }) {
+  buildSpray({ sunlight, around, throughAir, lightAt, shade, snow }) {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -153,7 +154,7 @@ export class Marks {
     const strength = varying(smoothstep(0, 0.06, age).mul(life.oneMinus().pow(2)).mul(smoothstep(0.35, 1.1, away.length())), 'vPuffStrength');
     const share = varying(lightAt(start.xz), 'vPuffLight');
     m.colorNode = Fn(() => {
-      const lit = vec3(...snow).mul(sunlight.mul(0.8).mul(share.x).mul(trees.onSnow(point.xz).x).add(max(around(vec3(0, 1, 0)), 0).mul(share.y))).div(Math.PI);
+      const lit = vec3(...snow).mul(sunlight.mul(0.8).mul(share.x).mul(shade.onSnow(point.xz).x).add(max(around(vec3(0, 1, 0)), 0).mul(share.y))).div(Math.PI);
       return vec4(throughAir(lit, point), smoothstep(1, 0.1, spot.length()).mul(strength).mul(0.6));
     })();
     this.sprayMesh = new THREE.Mesh(g, m);
@@ -237,8 +238,8 @@ export class Marks {
   }
 
   /**
-   * Move everything on. people: from Skiers. rider: {x, z, heading, speed, edge, skid, air}, with the eye's height, or
-   * null when there is nobody to show.
+   * Move everything on. people: from Skiers. rider: {x, z, heading, speed, edge, skid, air}, or null when there is nobody
+   * to show. outside: true when the rider is seen from elsewhere, by a figure with skis of its own.
    */
   step(dt, eye, people, rider) {
     this.clock += dt;
@@ -250,8 +251,14 @@ export class Marks {
         if (away > NEAR || p.v < 0.5) return this.lift(i);
         this.follow(i, { x: p.x, z: p.z, heading: p.faces, speed: p.v, edge: p.edge, skid: p.manner?.wedge > 0.1 ? 0.7 : 0, board: p.board }, dt, away < 90 ? 0.3 : 0);
       });
-    this.gear.visible = Boolean(rider);
+    this.gear.visible = Boolean(rider && !rider.outside);
+    if (Boolean(rider?.outside) !== this.outside) this.lift(this.crowd); // the tracks move to under the feet
+    this.outside = Boolean(rider?.outside);
     if (!rider) return this.lift(this.crowd);
+    if (this.outside) {
+      if (dt > 0) this.follow(this.crowd, rider, dt);
+      return;
+    }
     const { x, z, heading, edge, speed, air = 0 } = rider;
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)];
     const [sx, sz] = [x + dx * FORWARD, z + dz * FORWARD];

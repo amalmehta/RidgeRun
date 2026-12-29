@@ -76,6 +76,11 @@ export class Snowfall {
     return this.mesh;
   }
 
+  /** Draw only a share of the flakes, 0 to 1. */
+  thin(share) {
+    this.mesh.geometry.instanceCount = Math.round(this.count * share);
+  }
+
   /** eye: the camera's place, to work out how fast the flakes seem to move. */
   step(dt, eye) {
     if (!this.mesh.visible) return;

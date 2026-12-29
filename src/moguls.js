@@ -63,6 +63,21 @@ export function bump(x, z) {
 }
 const MIDDLE = 0.71; // the average of bump(), taken off so that the slope as a whole keeps its measured height
 
+/** Answers how tall the bumps are at a spot, 0 to 1, from the map raiseMoguls() left on the near tier. */
+export function bumpiness({ x: x0, z: z0, bumpy: { share, w, h } }) {
+  return (x, z) => {
+    const u = (x - x0) / CELL;
+    const v = (z - z0) / CELL;
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    if (i < 0 || j < 0 || i >= w - 1 || j >= h - 1) return 0;
+    const fx = u - i;
+    const fz = v - j;
+    const k = j * w + i;
+    return (share[k] * (1 - fx) + share[k + 1] * fx) * (1 - fz) + (share[k + w] * (1 - fx) + share[k + w + 1] * fx) * fz;
+  };
+}
+
 /**
  * Raises moguls in the near tier's heights. buildings: from the town, kept level. Returns a function giving how
  * tall the bumps are at a spot, 0 to 1.
@@ -89,17 +104,8 @@ export function raiseMoguls(near, runs, buildings) {
     for (let j = Math.max(0, Math.ceil(v - reach)); j <= Math.min(h - 1, v + reach); j++)
       for (let i = Math.max(0, Math.ceil(u - reach)); i <= Math.min(w - 1, u + reach); i++) if (Math.hypot(i - u, j - v) < reach) share[j * w + i] = 0;
   }
-  const shareAt = (x, z) => {
-    const u = (x - near.x) / CELL;
-    const v = (z - near.z) / CELL;
-    const i = Math.floor(u);
-    const j = Math.floor(v);
-    if (i < 0 || j < 0 || i >= w - 1 || j >= h - 1) return 0;
-    const fx = u - i;
-    const fz = v - j;
-    const k = j * w + i;
-    return (share[k] * (1 - fx) + share[k + 1] * fx) * (1 - fz) + (share[k + w] * (1 - fx) + share[k + w + 1] * fx) * fz;
-  };
+  near.bumpy = { share, w, h };
+  const shareAt = bumpiness(near);
   const { heights, width, height, cell } = near;
   const across = Math.round(CELL / cell);
   for (let b = 0; b < h - 1; b++)

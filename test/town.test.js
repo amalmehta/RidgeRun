@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { Forest } from '../src/forest.js';
 import { Tier } from '../src/terrain-data.js';
-import { unpackTown } from '../src/town.js';
+import { unpackTown } from '../src/town-data.js';
 
 const data = new URL('../public/data/', import.meta.url);
 const bytes = gunzipSync(readFileSync(new URL('town.bin', data)));
