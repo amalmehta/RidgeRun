@@ -152,6 +152,7 @@ export class RidgeScene {
     const flatSun = this.trees.sunward;
     const sunlight = uniform(new THREE.Vector3());
     const daylight = uniform(new THREE.Vector3()); // all the light on level ground
+    const glare = uniform(0); // round a low sun; a midday one is out of view
     const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
@@ -179,13 +180,13 @@ export class RidgeScene {
       const from = acos(clamp(dot(d, toSun), -1, 1));
       const disc = smoothstep(0.0056, 0.0044, from);
       // The glare of a real lens or eye round the sun, set by eye.
-      const glare = exp(from.mul(-55)).mul(0.13).add(exp(from.mul(-12)).mul(0.03));
-      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).add(glare))), 1);
+      const halo = exp(from.mul(-55)).mul(0.13).add(exp(from.mul(-12)).mul(0.03)).mul(glare);
+      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).add(halo))), 1);
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
     const lights = tiers.map((t) => filtered(new THREE.DataTexture(t.light, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
-    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights };
+    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare };
     const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
@@ -478,11 +479,12 @@ export class RidgeScene {
    */
   setTime({ sun, sky, planes, brighter = 1 }) {
     const { altitude, azimuth } = sun;
-    const { skyTexture, toSun, sunlight, daylight, softColours, lights } = this.day;
+    const { skyTexture, toSun, sunlight, daylight, softColours, lights, glare } = this.day;
     sky.pixels.forEach((v, i) => (skyTexture.image.data[i] = THREE.DataUtils.toHalfFloat(v)));
     skyTexture.needsUpdate = true;
     toSun.value.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
     sunlight.value.set(...sky.sun);
+    glare.value = THREE.MathUtils.clamp((0.6 - altitude) / 0.3, 0, 1);
     const soft = softLight(sky, altitude, azimuth, SNOW);
     soft.coefficients.forEach((c, i) => softColours.array[i].set(...c));
     daylight.value.set(...soft.flat.map((f, k) => f + sky.sun[k] * Math.sin(altitude)));

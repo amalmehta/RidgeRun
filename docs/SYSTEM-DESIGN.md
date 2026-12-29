@@ -10,7 +10,7 @@ flowchart TD
   points[USGS lidar points] --> find[tools/build_trees.py] --> data
   map30[Forest Service tree-cover map] --> tint[tools/build_cover.py] --> data
   streets[OpenStreetMap buildings and roads, lidar roof heights] --> pack[tools/build_town.py] --> data
-  sun[Sun position] --> bake[tools/bake_sky.js] --> data
+  sun[Sun at three times of day] --> bake[tools/bake_sky.js] --> data
   data --> terrain[terrain-data.js: heights]
   data --> cover[cover.js: forest beyond the lidar] --> forest
   cover --> scene
@@ -19,10 +19,12 @@ flowchart TD
   forest --> path
   forest --> piste[piste.js: groomed snow] --> scene
   data --> town[town.js: buildings, roads] --> scene
+  town --> lodge[lodge.js: lodges by the run] --> scene
   terrain --> scene[scene.js: ground, lake, sky]
   terrain --> path[path.js: camera move]
   map[map.js: clicked points] --> path
   path --> main[main.js: ride and controls] --> scene
+  main --> sound[sound.js: wind and skis]
 ```
 
 ## Parts
@@ -35,7 +37,7 @@ flowchart TD
 | `tools/build_trees.py` | Finds each tree's place, height and crown width |
 | `tools/build_cover.py` | Puts the tree-cover map on the far tier's grid |
 | `tools/build_town.py` | Packs the town's buildings and roads; measures the hotel towers from lidar |
-| `tools/bake_sky.js` | Works out the sky's colour for the fixed sun |
+| `tools/bake_sky.js` | Works out the sky's colour for each time of day |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
 | `src/terrain-data.js` | Unpacks the files; answers "how high is the ground here?" |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
@@ -43,8 +45,10 @@ flowchart TD
 | `src/trees.js` | Draws four kinds of tree at falling levels of detail, and their shadow map |
 | `src/piste.js` | How far along and to the side of a groomed run each spot is |
 | `src/town.js` | Unpacks the town; draws its buildings and its road picture |
+| `src/lodge.js` | Shapes and draws the buildings by the run, and their shadows |
+| `src/sound.js` | Makes wind and ski sounds from filtered noise |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
-| `src/path.js` | Clicked points to a smooth camera move, with the turn toward the lake |
+| `src/path.js` | Clicked points to a smooth camera move: ski turns, pace and the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
 | `src/scene.js` | Everything drawn on the graphics card |
 | `src/sharpness.js` | Lowers or restores the pixel count to stay smooth |
@@ -70,6 +74,28 @@ Step 3 uses the full 1 m detail even where the triangles are coarse, which is wh
 4. Wherever a bump would bring the snow too close, the camera is lifted.
 
 The turn toward the lake is worked out along the whole path when it loads. From a point every 20 m, 90 sight lines are marched across the terrain and trees to see where water is visible. The camera turns up to 35° that way, and not at all if the lake is behind.
+
+## Skiing it
+
+1. The path is woven up to 1.3 m to each side, one left and one right every 58 to 84 m. The steps above then run on the woven line, so eye height and clearance hold in the turns too.
+2. Turns shrink wherever the curve already strays from the clicked points, so the camera stays within 2.9 m of them.
+3. Speed follows the square root of the slope over 30 m, held between 0.68 and 1.35 times the chosen speed, and scaled so the whole ride takes as long as a steady one.
+
+The turns and the speeds are invented: nobody's skiing was measured. Trees are cleared for both the woven and the straight line, so switching between them changes only the camera. A computer set to reduce motion starts with the steady glide.
+
+## Time of day
+
+There are three suns, all on 10 February: 8:30 (15° high), 12:15 (37°) and 16:50 (7°). Each needs its own shadow map of the land and its own sky, worked out ahead of time. Midday's come with the page. The others are 0.37 MB each, fetched when picked. The trees' and lodges' shadows are redrawn in the browser.
+
+The camera's colour correction stays at its midday setting, so morning and evening light look warm. Exposure makes up part of the lost light, set by eye.
+
+## Lodges
+
+The 18 buildings in or within 300 m of the lidar area are drawn as timber lodges. Where each stands, its size and its direction are mapped. The roof, windows, door, chimney, colours and 7 m height are invented. Each lodge's shadow goes into the same map as the trees' shadows, so it falls across snow, trees and other lodges.
+
+## Sound
+
+Two streams of noise are filtered as they play. Wind gets louder and higher with speed. The skis hiss with speed, and more in a turn. There are no recordings to download.
 
 ## Finding and drawing the trees
 
@@ -137,7 +163,8 @@ A traced path and the settings live in `localStorage`. Nothing else is kept.
 | CDLOD (Strugar, 2009) | One big mesh | 5 million lidar points is too many triangles; this draws detail only near the camera |
 | Slopes in a texture | Normals per vertex | Full detail at any distance, and slopes average correctly when shrunk |
 | Real trees from lidar points | Trees scattered by rule | The forest edges and gaps are Ridge Run's own |
-| Shadows baked ahead of time | Live shadow maps | The sun never moves, and baked shadows reach 15 km without artefacts |
+| Shadows baked ahead of time | Live shadow maps | Three fixed suns are enough, and baked shadows reach 15 km without artefacts |
+| Sound made from noise | Recordings | Nothing to download or license, and it follows the speed smoothly |
 | Sky from scattering physics | A gradient or photo | The haze and the blue in shadows come from the same calculation, so they agree |
 | Lake floor sloping down under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
 | Elevation profile as the scrubber | A plain progress bar | It shows the shape of the run and where you are on it |
@@ -150,20 +177,22 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 
 ## Measured, worked out, invented
 
-- **Measured:** heights, shoreline, lake level, sun position.
+- **Measured:** heights, shoreline, lake level. The sun's position at each time is calculated.
 - **Approximate:** sky and haze, snow and water reflectance, air refraction (a 15% larger Earth). Exposure is set by eye.
 - **Measured in 2022:** each tree's place, height and crown width.
 - **Approximate:** the amount of forest beyond the lidar area, from the cover map. Which spot each tree stands on is invented.
 - **Mapped:** building outlines, roads and the runs' lines.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** ski turns, changes of speed and sounds; the lodges' looks; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
 - `npm test`: path, level of detail (including cracks between squares), sky, unpacking, sharpness, and the real ride.
-- On the real run: eye 1.33 to 2.08 m above the snow, at most 2.86 m from the mapped line, 156 s from top to bottom.
+- On the real run, skied: eye 1.30 to 2.09 m above the snow, at most 2.89 m from the mapped line, 48 to 83 km/h, 155 s from top to bottom. A steady glide takes 156 s.
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
-- Download: about 12.1 MB.
+- Download: about 12.1 MB, and 0.37 MB for each other time of day picked.
+- Turns, lodges and new light: no slowdown that stands out from the noise. In turns with the version before, a typical frame took 10 to 14 ms against 10 to 17 ms, on a very busy Mac.
+- Sound at 60 km/h peaks at about a quarter of full scale, and is silent standing still.
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
 - Drawing time per frame at 1536 × 864 and 1.25 pixel density on a Radeon Pro 5300M: typically 9 to 10 ms, with the slowest 3% at 12 to 18 ms. The version before was 7 ms, with the slowest 3% at 19 to 43 ms. Both were timed in turns, one frame at a time, with the window hidden and the Mac very busy; 60 fps allows 16.7 ms.
@@ -178,6 +207,6 @@ There are no accounts, no personal data, no analytics and no third-party request
 ## Later steps, and what they would change
 
 - **Moguls:** change `groundHeight`, in both `terrain-data.js` and `scene.js`.
-- **Carving physics:** replaces `Ride` in `path.js`. The physics can use `heightAt` directly.
-- **Other times of day:** needs shadows and sky rebaked, or live shadows.
+- **Carving physics:** replaces `Ride`, `weave` and `paceOf` in `path.js`. The physics can use `heightAt` directly.
+- **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. A sun that moves freely would need live shadows.
 - **More runs:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

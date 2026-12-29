@@ -57,6 +57,11 @@ export function play(context, out) {
 export class Sound {
   on = false;
 
+  /** False too while a browser is still holding the sound back for a click it accepts. */
+  get playing() {
+    return this.on && this.context.state === 'running';
+  }
+
   /** Browsers only allow sound after a click or key press, so call this from one. */
   turn(on) {
     this.on = on;

@@ -6,13 +6,15 @@ Glide down Ridge Run at Heavenly, Lake Tahoe, on ground rebuilt from real lidar,
 
 ![The view from Ridge Run over Lake Tahoe](docs/images/ride.jpg)
 
-The camera follows the run and turns gently toward the lake whenever the lake is in sight. Drag to look around, or press M to click out your own path on the map.
+You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Settings has a steady glide instead, morning and sunset light, and wind and ski sounds. Drag to look around, or press M to click out your own path on the map.
+
+![The same place at 16:50, with long shadows across the groomed snow](docs/images/sunset.jpg)
 
 ![The trail map, with Ridge Run in blue](docs/images/map.jpg)
 
-**Real:** the ground (USGS lidar, one height per metre near the run), the peaks, the shoreline, the midday February sun, and where each of the 133,000 trees nearest the run stands, how tall it is and how wide.
+**Real:** the ground (USGS lidar, one height per metre near the run), the peaks, the shoreline, the February sun at each time of day, and where each of the 133,000 trees nearest the run stands, how tall it is and how wide.
 **Approximate:** sky colour, haze and shadows, and the forest beyond 500 m from the run, which follows a map of tree cover rather than single trees.
-**Invented:** the snow's surface (groomer lines, ski tracks, drifts, grain and sparkle), and the kind and shape of each tree and the snow on it. Buildings are plain boxes: their outlines are mapped, and the hotels at Stateline have measured heights, but most other heights are guesses. There are no moguls yet.
+**Invented:** the snow's surface (groomer lines, ski tracks, drifts, grain and sparkle), the kind and shape of each tree and the snow on it, the ride's turns and changes of speed, the sounds, and the look of the lodges by the run. The town's buildings are plain boxes: their outlines are mapped, and the hotels at Stateline have measured heights, but most other heights are guesses. There are no moguls yet.
 
 Shipped heights differ from USGS's own point service by 0.05 m (RMS) at 24 points along the run.
 

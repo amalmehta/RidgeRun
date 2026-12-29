@@ -9,11 +9,13 @@ src/
   cover.js            the forest beyond the lidar, from the tree-cover map
   piste.js            where the runs are groomed
   town.js             South Lake Tahoe's buildings and roads
+  lodge.js            the buildings beside the run, as timber lodges
   trees.js            tree shapes, snow and shadows on the graphics card
   terrain-data.js     unpacks elevation; height at any point
   lod.js              which squares of ground to draw
-  path.js             clicked points to camera move; turn toward the lake
+  path.js             clicked points to camera move; ski turns, pace, turn toward the lake
   sky.js              light-scattering physics
+  sound.js            wind and ski sounds, made as they play
   sharpness.js        pixels drawn, to stay smooth
   map.js              trail map and tracing
   style.css
@@ -23,7 +25,7 @@ tools/
   build_town.py       buildings and roads to public/data
   build_cover.py      tree-cover map to public/data
   lidar_points.py     reads the lidar points
-  bake_sky.js         sky colours to public/data
+  bake_sky.js         sky colours for each time of day to public/data
   check_terrain.py    accuracy check against a separate service
   cog.py              partial reads of large elevation files
 public/

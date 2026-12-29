@@ -13,12 +13,12 @@ import { loadTown } from './town.js';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !matchMedia('(prefers-reduced-motion: reduce)').matches, lean: true, grain: true, sound: false, time: 'midday', quality: 'auto' };
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, time: 'midday', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
 const HARD_TURN = 5 * RAD; // lean at which the skis are loudest
-const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const metres = (v) => `${Math.round(v).toLocaleString('en-US')} m`;
@@ -30,6 +30,7 @@ function readStore(tier) {
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
     for (const k of ['ski', 'lean', 'grain', 'sound']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset'].includes(saved.time)) settings.time = saved.time;
     if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
@@ -107,7 +108,8 @@ async function main() {
 
   // ---- Time of day ----
   let hour = 'midday';
-  const loadTime = async (name) => {
+  const arriving = {}; // one download per time, however often it is asked for
+  const fetchTime = async (name) => {
     if (name === 'midday') return scene.midday;
     const [suns, light] = await Promise.all([gunzip(`${base}${name}.sun.bin`), loadSky(`${base}${name}.sky.bin`, sky.balance)]);
     return { sun: terrain.meta.times[name], sky: light, planes: unpackSuns(suns, terrain.tiers), brighter: BRIGHTER[name] };
@@ -117,12 +119,13 @@ async function main() {
     $('time-says').textContent = wanted === hour ? '' : 'Loading';
     if (wanted === hour) return;
     try {
-      const light = await loadTime(wanted);
-      if (wanted !== settings.time) return; // another was picked meanwhile
+      const light = await (arriving[wanted] ??= fetchTime(wanted));
+      if (wanted !== settings.time || wanted === hour) return; // another was picked meanwhile, or this is already done
       scene.setTime(light);
       hour = wanted;
       $('time-says').textContent = '';
     } catch (error) {
+      delete arriving[wanted];
       console.error(error);
       if (wanted !== settings.time) return;
       settings.time = $('time').value = hour;
@@ -348,7 +351,7 @@ async function main() {
   const sound = new Sound();
   document.addEventListener('visibilitychange', () => sound.hush(document.hidden));
   // Sound left on from last time has to wait for the first click or key.
-  for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !sound.on && sound.turn(true));
+  for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !sound.playing && sound.turn(true));
   let chosen;
   let sharpness;
   let display;
@@ -427,9 +430,10 @@ async function main() {
 
   // ---- Every frame ----
   usePath(traced ?? trails.ridgeRun);
+  place(0);
+  addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
   await applySettings();
   showButton();
-  addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
 
   const feel = {};
   let before = performance.now();

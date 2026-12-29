@@ -78,22 +78,29 @@ export function blur(values, sigma) {
   });
 }
 
-/** Metres from a point to the nearest part of a line. */
-function awayFrom([x, z], line) {
-  let best = Infinity;
-  for (let i = 1; i < line.length; i++) {
-    const [[ax, az], [bx, bz]] = [line[i - 1], line[i]];
-    const [dx, dz] = [bx - ax, bz - az];
-    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-    best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
-  }
-  return best;
+/**
+ * Metres from each point of a curve to the line through the clicked points. Both run the same way, so only the
+ * segments near the last match are tried. Where a path doubles back this can read high, which only makes turns smaller.
+ */
+function strayed(curve, line) {
+  let near = 0;
+  return Float64Array.from(curve, ([x, z]) => {
+    let best = Infinity;
+    for (let i = Math.max(0, near - 2), end = Math.min(line.length - 1, near + 9); i < end; i++) {
+      const [[ax, az], [bx, bz]] = [line[i], line[i + 1]];
+      const [dx, dz] = [bx - ax, bz - az];
+      const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      const away = Math.hypot(ax + dx * t - x, az + dz * t - z);
+      if (away < best) [best, near] = [away, i];
+    }
+    return best;
+  });
 }
 
 /** The same line with linked turns, smaller near its ends and wherever it already strays from the clicked points. */
 export function weave(line, step, clicked) {
   const last = line.length - 1;
-  const cramped = Float64Array.from(line, (p) => Math.max(0, awayFrom(p, clicked) + SWAY - FARTHEST));
+  const cramped = strayed(line, clicked).map((away) => Math.max(0, away + SWAY - FARTHEST));
   const room = blur(spread(cramped, Math.round(24 / step)), 8 / step).map((v) => Math.max(0, SWAY - v));
   let phase = 0;
   return line.map(([x, z], i) => {
@@ -116,9 +123,14 @@ export function paceOf(height, step) {
   });
   const usual = drop.reduce((a, b) => a + b, 0) / drop.length;
   if (!(usual > 0.01)) return new Float64Array(height.length).fill(1);
-  const pace = blur(drop.map((d) => clamp(Math.sqrt(d / usual), ...PACE)), 18 / step);
-  const longer = pace.reduce((sum, p) => sum + 1 / p, 0) / pace.length;
-  return pace.map((p) => p * longer);
+  const wish = blur(drop.map((d) => clamp(Math.sqrt(d / usual), ...PACE)), 18 / step);
+  // Scale until the ride takes as long as a steady one, without passing the limits.
+  let pace = wish;
+  for (let scale = 1, k = 0; k < 12; k++) {
+    scale *= pace.reduce((sum, p) => sum + 1 / p, 0) / pace.length;
+    pace = wish.map((p) => clamp(p * scale, ...PACE));
+  }
+  return pace;
 }
 
 /** Largest value within `r` steps. */

@@ -177,7 +177,7 @@ export function shadeLodges(lodges, { shadeUv, groundHeight, level, climb, pack,
   const stands = attribute('stands', 'vec4');
   const build = attribute('build', 'vec4');
   const half = build.xy.length().mul(0.5);
-  const long = half.add(min(build.w.mul(2).div(climb), 220)); // longer than on the flat, for ground that falls away
+  const long = half.add(min(build.w.mul(3).div(climb), 220)); // longer than on the flat, for ground that falls away
   const xz = stands.xz.add(vec2(level.y, level.x.negate()).mul(positionGeometry.x.mul(half)))
     .sub(level.mul(mix(half.negate(), long, positionGeometry.y)));
   const uv = shadeUv(xz);

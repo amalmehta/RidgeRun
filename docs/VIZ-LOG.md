@@ -67,3 +67,15 @@
 4. Trees stood inside lodges. Any tree in a building is now left out.
 
 **What still gives it away.** Every groomed run is perfectly fresh, and buildings are bare boxes when seen close up.
+
+## 2026-12-28: skiing, lodges, time of day, sound
+
+**What it adds.** A body. Swinging through turns, quickening on the steep parts and hearing the wind make it a ski run rather than a flight. Low light shows the shape of the snow that midday flattens.
+
+**What changed after looking.**
+
+1. The low sun was a bare white dot. It now has a soft glare, set by eye.
+2. The morning was too dark, as most of the run is still in shade at 8:30. Its exposure is raised.
+3. Windows beside the lodge doors were cut in half. A window that would overlap the door is now left out.
+
+**What still gives it away.** The lodges have no decks, signs or people, and no chairlifts hang over the run.

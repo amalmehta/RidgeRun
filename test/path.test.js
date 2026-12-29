@@ -110,3 +110,18 @@ test('skiing is quicker on steep snow but takes as long overall', () => {
   for (const ground of [() => 5, (x) => x * 0.1]) // flat, and uphill
     assert.ok(new RidePath([[0, 0], [500, 0]], ground, null, true).pace.every((p) => p > 0.9 && p < 1.1));
 });
+
+test('skied speeds keep to their limits, and a path of many clicks is ready quickly', () => {
+  const cliff = (x) => (x < 800 ? 300 - x * 0.03 : 276 - (x - 800) * 0.6);
+  const { pace } = new RidePath([[0, 0], [1000, 0]], cliff, null, true);
+  assert.ok(Math.max(...pace) <= 1.35 && Math.min(...pace) >= 0.68);
+  assert.ok(Math.abs(pace.reduce((sum, p) => sum + 1 / p, 0) / pace.length - 1) < 0.02);
+  const many = Array.from({ length: 1999 }, (_, i) => [i * 1.3, 60 * Math.sin(i / 90)]);
+  const time = (skied) => {
+    const from = performance.now();
+    new RidePath(many, slope, null, skied);
+    return performance.now() - from;
+  };
+  time(true);
+  assert.ok(time(true) < time(false) * 4 + 100);
+});
