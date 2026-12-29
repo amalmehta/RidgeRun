@@ -79,22 +79,24 @@ export function lowestUnder(b, i, heightAt) {
   return low;
 }
 
-/** Every building in one draw. light: the scene's shared shading pieces. */
-export function buildTown({ buildings: b }, heightAt, { toSun, sunlight, around, throughAir, lightAt, snow, curve }) {
+/** Every building but the lodges, in one draw. light: the scene's shared shading pieces. */
+export function buildTown({ buildings: b }, lodges, heightAt, { toSun, sunlight, around, throughAir, lightAt, snow, curve }) {
   const g = new THREE.InstancedBufferGeometry();
   const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   for (const name of ['position', 'normal']) g.setAttribute(name, box.getAttribute(name));
   g.setIndex(box.index);
-  g.instanceCount = b.count;
-  const place = new Float32Array(b.count * 4);
-  const size = new Float32Array(b.count * 4);
-  const depth = new Float32Array(b.count);
-  for (let i = 0; i < b.count; i++) {
+  const drawn = new Set(lodges.map((l) => l.number));
+  const others = Array.from({ length: b.count }, (_, i) => i).filter((i) => !drawn.has(i));
+  g.instanceCount = others.length;
+  const place = new Float32Array(others.length * 4);
+  const size = new Float32Array(others.length * 4);
+  const depth = new Float32Array(others.length);
+  others.forEach((i, k) => {
     const ground = heightAt(b.x[i], b.z[i]);
-    place.set([b.x[i], ground, b.z[i], b.angle[i]], i * 4);
-    depth[i] = ground - lowestUnder(b, i, heightAt) + SUNK;
-    size.set([b.long[i], b.tall[i], b.wide[i], (i * 0.61803) % 1], i * 4);
-  }
+    place.set([b.x[i], ground, b.z[i], b.angle[i]], k * 4);
+    depth[k] = ground - lowestUnder(b, i, heightAt) + SUNK;
+    size.set([b.long[i], b.tall[i], b.wide[i], (i * 0.61803) % 1], k * 4);
+  });
   g.setAttribute('place', new THREE.InstancedBufferAttribute(place, 4));
   g.setAttribute('size', new THREE.InstancedBufferAttribute(size, 4));
   g.setAttribute('depth', new THREE.InstancedBufferAttribute(depth, 1));

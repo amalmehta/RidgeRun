@@ -53,6 +53,18 @@ export function unpackLight(bytes, { lightWidth: w, lightHeight: h }) {
   return out;
 }
 
+/** The sun's visibility at another time of day: one 8-bit plane per tier, stored as in unpackLight. */
+export function unpackSuns(bytes, tiers) {
+  if (bytes.length !== tiers.reduce((n, t) => n + t.lightWidth * t.lightHeight, 0)) throw new Error('Shadow file is the wrong size');
+  let from = 0;
+  return tiers.map(({ lightWidth: w, lightHeight: h }) => {
+    const plane = new Uint8Array(w * h);
+    for (let j = 0, k = 0; j < h; j++) for (let i = 0, v = 0; i < w; i++, k++) plane[k] = v = (v + bytes[from + k]) & 255;
+    from += w * h;
+    return plane;
+  });
+}
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export class Tier {

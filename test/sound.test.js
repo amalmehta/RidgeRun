@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mix } from '../src/sound.js';
+
+test('it is silent standing still, louder with speed, and the skis bite in turns', () => {
+  const still = mix(0, 1);
+  assert.deepEqual([still.wind, still.skis], [0, 0]);
+  assert.ok(mix(20, 0).wind > mix(10, 0).wind && mix(20, 0).pitch > mix(10, 0).pitch);
+  assert.ok(mix(17, 1).skis > 3 * mix(17, 0).skis);
+  const most = mix(100, 9);
+  assert.ok(most.wind + most.skis < 1, 'never loud enough to distort');
+});

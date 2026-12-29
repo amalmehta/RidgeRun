@@ -6,6 +6,12 @@ export const MIN_CLEARANCE = 1.2; // the camera is lifted wherever smoothing wou
 const RAD = Math.PI / 180;
 export const MAX_LEAN_TO_LAKE = 35 * RAD;
 export const CRUISE = 17.1; // metres per second, about 60 km/h
+// Skiing it: invented, gentle turns to either side of the path, and a speed that follows the slope.
+const SWAY = 1.3; // metres to each side, at most
+export const FARTHEST = 2.9; // metres; turns never carry the camera further than this from the points clicked
+const TURN = [58, 84]; // metres for one left and one right, shortest and longest
+const QUIET = 45; // metres at each end without turns
+const PACE = [0.68, 1.35]; // slowest and fastest, as shares of the chosen speed
 const ACCELERATION = 3; // m/s^2, easing in and out of the ride
 
 export const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
@@ -72,6 +78,49 @@ export function blur(values, sigma) {
   });
 }
 
+/** Metres from a point to the nearest part of a line. */
+function awayFrom([x, z], line) {
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const [[ax, az], [bx, bz]] = [line[i - 1], line[i]];
+    const [dx, dz] = [bx - ax, bz - az];
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+  }
+  return best;
+}
+
+/** The same line with linked turns, smaller near its ends and wherever it already strays from the clicked points. */
+export function weave(line, step, clicked) {
+  const last = line.length - 1;
+  const cramped = Float64Array.from(line, (p) => Math.max(0, awayFrom(p, clicked) + SWAY - FARTHEST));
+  const room = blur(spread(cramped, Math.round(24 / step)), 8 / step).map((v) => Math.max(0, SWAY - v));
+  let phase = 0;
+  return line.map(([x, z], i) => {
+    const s = i * step;
+    phase += (2 * Math.PI * step) / (TURN[0] + (TURN[1] - TURN[0]) * (0.5 + 0.5 * Math.sin(s / 97)));
+    const [a, b] = [line[Math.max(0, i - 1)], line[Math.min(last, i + 1)]];
+    const long = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    const side = Math.sin(phase) * room[i] * clamp(Math.min(s, (last - i) * step) / QUIET, 0, 1);
+    return [x - ((b[1] - a[1]) / long) * side, z + ((b[0] - a[0]) / long) * side];
+  });
+}
+
+/** Speed at each metre as a share of the chosen one: quicker on steep snow, with the whole ride taking as long. */
+export function paceOf(height, step) {
+  const last = height.length - 1;
+  const reach = Math.max(1, Math.round(15 / step));
+  const drop = Float64Array.from(height, (_, i) => {
+    const [a, b] = [Math.max(0, i - reach), Math.min(last, i + reach)];
+    return Math.max(0, height[a] - height[b]) / ((b - a) * step || 1);
+  });
+  const usual = drop.reduce((a, b) => a + b, 0) / drop.length;
+  if (!(usual > 0.01)) return new Float64Array(height.length).fill(1);
+  const pace = blur(drop.map((d) => clamp(Math.sqrt(d / usual), ...PACE)), 18 / step);
+  const longer = pace.reduce((sum, p) => sum + 1 / p, 0) / pace.length;
+  return pace.map((p) => p * longer);
+}
+
 /** Largest value within `r` steps. */
 const spread = (values, r) =>
   Float64Array.from(values, (_, i) => {
@@ -84,9 +133,12 @@ export class RidePath {
   /**
    * points: [[x, z], ...] clicked on the map. heightAt(x, z): the snow.
    * lakeAt(x, y, z), optional: {bearing, share} of the lake as seen from there, or null.
+   * skied: turn to either side of the path, and vary the speed with the slope.
    */
-  constructor(points, heightAt, lakeAt) {
-    const { points: line, length, step } = resample(curveThrough(points), 1);
+  constructor(points, heightAt, lakeAt, skied = false) {
+    let { points: line, length, step } = resample(curveThrough(points), 1);
+    this.traced = line;
+    if (skied && length > 2 * QUIET) ({ points: line, length, step } = resample(weave(line, step, points), 1));
     this.length = length;
     this.step = step;
     this.line = line;
@@ -118,10 +170,12 @@ export class RidePath {
     this.roll = blur(
       this.heading.map((h, i) => {
         const turn = (this.heading[Math.min(n - 1, i + 1)] - this.heading[Math.max(0, i - 1)]) / (2 * step);
-        return clamp((turn * CRUISE * CRUISE * 0.25) / 9.81, -4 * RAD, 4 * RAD);
+        const most = (skied ? 5 : 4) * RAD;
+        return clamp((turn * CRUISE * CRUISE * 0.25) / 9.81, -most, most);
       }),
       8 / step,
     );
+    this.pace = skied ? paceOf(soft, step) : new Float64Array(n).fill(1);
     this.lakeYaw = this.gaze(lakeAt);
   }
 
@@ -164,6 +218,7 @@ export class RidePath {
     out.pitch = mix(this.pitch);
     out.roll = mix(this.roll);
     out.lakeYaw = mix(this.lakeYaw);
+    out.pace = mix(this.pace);
     return out;
   }
 }

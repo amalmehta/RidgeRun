@@ -6,6 +6,7 @@ import {
   uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
+import { buildLodges, findLodges } from './lodge.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
 import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
@@ -17,7 +18,8 @@ const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue lig
 const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
 const ROAD = [0.13, 0.13, 0.135]; // approximate: ploughed, wet, partly snowed over
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
-const EXPOSURE = 4.9; // set by eye so sunlit snow is bright but keeps its shape
+const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps its shape
+const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
 const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
 const DETAILED = 800; // metres; beyond this the snow surface is left plain
@@ -108,7 +110,8 @@ export class RidgeScene {
     this.sky = sky;
     this.runs = runs;
     this.town = town;
-    this.trees = new Trees(forest);
+    this.lodges = findLodges(town.buildings, terrain.near, (x, z) => terrain.heightAt(x, z));
+    this.trees = new Trees(forest, this.lodges);
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
@@ -128,7 +131,6 @@ export class RidgeScene {
     });
     await this.renderer.init();
     this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.toneMappingExposure = EXPOSURE;
     this.renderer.setClearColor(0xbfd3e6);
     this.build();
     this.resize();
@@ -143,17 +145,14 @@ export class RidgeScene {
     const { meta, tiers } = this.terrain;
     this.scene = new THREE.Scene();
 
-    const { altitude, azimuth } = meta.sun;
-    const { sky } = this;
-    const soft = softLight(sky, altitude, azimuth, SNOW);
-    const halves = Uint16Array.from(sky.pixels, (v) => THREE.DataUtils.toHalfFloat(v));
-    const skyTexture = new THREE.DataTexture(halves, SKY_WIDTH, SKY_HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
+    // Everything that changes with the time of day; setTime() fills it in.
+    const skyTexture = new THREE.DataTexture(new Uint16Array(SKY_WIDTH * SKY_HEIGHT * 4), SKY_WIDTH, SKY_HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
     skyTexture.minFilter = skyTexture.magFilter = THREE.LinearFilter;
-    skyTexture.needsUpdate = true;
-
-    const flatSun = vec2(Math.sin(azimuth), -Math.cos(azimuth));
-    const toSun = vec3(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
-    const sunlight = vec3(...sky.sun);
+    const toSun = uniform(new THREE.Vector3());
+    const flatSun = this.trees.sunward;
+    const sunlight = uniform(new THREE.Vector3());
+    const daylight = uniform(new THREE.Vector3()); // all the light on level ground
+    const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
       const level = normalize(direction.xz.add(vec2(1e-6, 0)));
@@ -177,18 +176,23 @@ export class RidgeScene {
 
     this.scene.backgroundNode = Fn(() => {
       const d = normalize(positionWorldDirection);
-      const disc = smoothstep(Math.cos(0.0056), Math.cos(0.0044), dot(d, toSun));
-      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc).mul(60)), 1);
+      const from = acos(clamp(dot(d, toSun), -1, 1));
+      const disc = smoothstep(0.0056, 0.0044, from);
+      // The glare of a real lens or eye round the sun, set by eye.
+      const glare = exp(from.mul(-55)).mul(0.13).add(exp(from.mul(-12)).mul(0.03));
+      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).add(glare))), 1);
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
-    const info = tiers.map((t) => ({
+    const lights = tiers.map((t) => filtered(new THREE.DataTexture(t.light, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
+    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights };
+    const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
       cell: t.cell,
       heights: heightTexture(t),
       slopes: slopeTexture(t),
-      light: filtered(new THREE.DataTexture(t.light, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)),
+      light: lights[k],
       lightSize: vec2(t.lightWidth, t.lightHeight),
       lightCell: t.lightCell,
       end: vec2(t.maxX, t.maxZ),
@@ -277,7 +281,6 @@ export class RidgeScene {
     this.pisteMap = pisteMap;
     const roads = drawRoads(this.town);
     const roadMap = filtered(new THREE.DataTexture(roads.picture, roads.width, roads.height, THREE.RedFormat, THREE.UnsignedByteType));
-    const softColours = uniformArray(soft.coefficients.map((c) => new THREE.Vector3(...c)), 'vec3');
     /** Soft light from the sky and the snow around, on a surface facing `n`. */
     const around = (n) => {
       const [x, y, z] = [n.x, n.y, n.z];
@@ -431,9 +434,10 @@ export class RidgeScene {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
-    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, snow: SNOW, curve: EARTH_CURVE };
+    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, trees: this.trees, snow: SNOW, curve: EARTH_CURVE };
     this.scene.add(this.trees.build(shared));
-    this.scene.add(buildTown(this.town, (x, z) => this.terrain.heightAt(x, z), shared));
+    this.scene.add(buildTown(this.town, this.lodges, (x, z) => this.terrain.heightAt(x, z), shared));
+    if (this.lodges.length) this.scene.add(buildLodges(this.lodges, shared));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
@@ -453,7 +457,7 @@ export class RidgeScene {
       const facing = max(abs(ray.y), 0.12);
       const mirror = pow(facing.oneMinus(), 5).mul(0.98).add(0.02);
       const overhead = skyColour(ray, facing.asin().add(0.25));
-      const body = vec3(...DEEP_WATER).mul(sunlight.mul(Math.sin(altitude)).add(vec3(...soft.flat)));
+      const body = vec3(...DEEP_WATER).mul(daylight);
       return throughAir(mix(body, overhead, mirror), surface);
     })();
     this.lake = new THREE.Mesh(plane, water);
@@ -463,6 +467,33 @@ export class RidgeScene {
     this.frustum = new THREE.Frustum();
     this.box = new THREE.Box3();
     this.matrix = new THREE.Matrix4();
+    this.midday = { sun: meta.sun, sky: this.sky, planes: tiers.map((t) => t.light.filter((_, i) => i % 2 === 0)) };
+    this.setTime(this.midday);
+  }
+
+  /**
+   * Light the scene for a time of day. sun: its height and bearing. sky: from loadSky(). planes: how much of the
+   * sun each spot sees, per tier. brighter: extra exposure, for a run mostly in
+   * shade. The trees' shadows are redrawn too, except the first time, before there is a path.
+   */
+  setTime({ sun, sky, planes, brighter = 1 }) {
+    const { altitude, azimuth } = sun;
+    const { skyTexture, toSun, sunlight, daylight, softColours, lights } = this.day;
+    sky.pixels.forEach((v, i) => (skyTexture.image.data[i] = THREE.DataUtils.toHalfFloat(v)));
+    skyTexture.needsUpdate = true;
+    toSun.value.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
+    sunlight.value.set(...sky.sun);
+    const soft = softLight(sky, altitude, azimuth, SNOW);
+    soft.coefficients.forEach((c, i) => softColours.array[i].set(...c));
+    daylight.value.set(...soft.flat.map((f, k) => f + sky.sun[k] * Math.sin(altitude)));
+    lights.forEach((map, k) => {
+      planes[k].forEach((v, i) => (map.image.data[i * 2] = v));
+      map.needsUpdate = true;
+    });
+    this.trees.setSun(sun);
+    if (this.brightest) this.trees.update(this.renderer);
+    this.brightest ??= daylight.value.y; // midday comes first
+    this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * brighter;
   }
 
   /** Call after forest.clear(): the shadows, trees and groomed snow all depend on which trees are left out. */

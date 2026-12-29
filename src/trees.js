@@ -4,9 +4,10 @@
 import * as THREE from 'three/webgpu';
 import {
   Discard, Fn, abs, attribute, cameraPosition, dot, float, floor, fract, frontFacing, instanceIndex, int, ivec2, max, min, mix, mx_noise_float, normalize,
-  positionGeometry, select, sin, smoothstep, texture, textureLoad, varying, vec2, vec3, vec4,
+  positionGeometry, select, sin, smoothstep, texture, textureLoad, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { BLOCK, DEAD, DEAD_SHADE, SHADE_CELL, SHADE_TOP } from './forest.js';
+import { shadeLodges } from './lodge.js';
 
 const NEEDLES = [0.026, 0.046, 0.024]; // approximate share of light a dark conifer reflects
 const PINE = [0.029, 0.047, 0.024]; // a little yellower
@@ -111,8 +112,13 @@ function shape({ tiers: rings, points, trunk }, kind) {
 }
 
 export class Trees {
-  constructor(forest) {
+  constructor(forest, lodges) {
     this.forest = forest;
+    this.lodges = lodges;
+    // The sun as the shadow map needs it: the level direction toward it, and how far it climbs per metre.
+    this.sunward = uniform(new THREE.Vector2());
+    this.climb = uniform(1);
+    this.setSun(forest.sun);
     // For every half metre of snow: how deep in tree shadow it is, and how high above it the shade reaches.
     // A branch below that height is shaded too, so one map serves the snow and the trees.
     this.shadeTarget = new THREE.RenderTarget(forest.shadeWidth, forest.shadeHeight, {
@@ -143,6 +149,12 @@ export class Trees {
     this.frustum = new THREE.Frustum();
   }
 
+  /** Call update() afterwards to redraw the shadows. */
+  setSun({ altitude, azimuth }) {
+    this.sunward.value.set(Math.sin(azimuth), -Math.cos(azimuth));
+    this.climb.value = Math.tan(altitude);
+  }
+
   /** For the shaders: tree number `i` as [x, y, z, height] and [radius, a number of its own, kind]. */
   read(i) {
     const at = ivec2(i.mod(ROW).mul(2), i.div(ROW));
@@ -170,31 +182,31 @@ export class Trees {
   /** One rectangle per tree, laid along its shadow; where shadows overlap, the higher shade is kept. */
   buildShade(groundHeight) {
     const { forest } = this;
-    const { altitude, azimuth } = forest.sun;
-    const climb = Math.tan(altitude);
-    const away = [-Math.sin(azimuth), Math.cos(azimuth)];
+    const { climb, sunward } = this;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
     g.instanceCount = forest.count;
     const [place, build] = this.read(int(instanceIndex));
     const wide = build.x.mul(select(build.z.equal(DEAD), DEAD_SHADE, 1)); // bare branches shade little
-    const m = new THREE.MeshBasicNodeMaterial({
+    const keepHighest = () => new THREE.MeshBasicNodeMaterial({
       side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending,
       blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
     });
-    const long = min(place.w.mul(1.8 / climb), 110); // longer than on the flat, for ground that falls away
+    const m = keepHighest();
+    const long = min(place.w.mul(1.8).div(climb), 220); // longer than on the flat, for ground that falls away
     const spot = vec2(positionGeometry.x.mul(wide), mix(wide.negate(), long, positionGeometry.y));
-    const xz = place.xz.add(vec2(away[1], -away[0]).mul(spot.x)).add(vec2(...away).mul(spot.y));
+    const xz = place.xz.add(vec2(sunward.y.negate(), sunward.x).mul(spot.x)).sub(sunward.mul(spot.y));
     const uv = this.shadeUv(xz);
-    m.vertexNode = vec4(uv.x.mul(2).sub(1), uv.y.mul(2).oneMinus(), 0, 1);
+    const pack = (at) => vec4(at.x.mul(2).sub(1), at.y.mul(2).oneMinus(), 0, 1);
+    m.vertexNode = pack(uv);
     const vSpot = varying(spot, 'vSpot');
     const vXz = varying(xz, 'vXz');
     const vTree = varying(vec3(place.w, max(wide, 0.01), place.y), 'vCaster');
     m.fragmentNode = Fn(() => {
       // shadeTop() in forest.js.
       const steep = vTree.x.div(vTree.y);
-      const lean = min(float(climb).div(steep), 0.99);
+      const lean = min(climb.div(steep), 0.99);
       const level = lean.mul(lean).oneMinus().sqrt();
       const side = abs(vSpot.x);
       const top = select(vSpot.y.mul(level).greaterThanEqual(lean.mul(side)),
@@ -205,6 +217,10 @@ export class Trees {
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
     this.shadeScene = new THREE.Scene().add(mesh);
+    if (this.lodges.length) {
+      const stored = (above) => vec4(min(above, 1), min(above.div(SHADE_TOP), 1), 0, 1);
+      this.shadeScene.add(shadeLodges(this.lodges, { shadeUv: (at) => this.shadeUv(at), groundHeight, level: sunward, climb, pack, stored, material: keepHighest() }));
+    }
   }
 
   shadeUv(xz) {
@@ -216,6 +232,11 @@ export class Trees {
   known(uv) {
     const inset = min(uv, uv.oneMinus());
     return smoothstep(0, 0.012, min(inset.x, inset.y));
+  }
+
+  /** Metres above the snow that shade reaches; 0 beyond the lidar area. */
+  shadeHeight(uv) {
+    return texture(this.shade, uv).level(0).g.mul(SHADE_TOP).mul(this.known(uv));
   }
 
   /** For the snow: x is how much sun gets past the trees, y how much of the sky does. */
@@ -313,7 +334,7 @@ export class Trees {
       // Shaded if the forest's shadow at this spot reaches higher than this branch.
       const uv = this.shadeUv(point.xz);
       const mapped = this.known(uv);
-      const reach = texture(this.shade, uv).level(0).g.mul(SHADE_TOP).mul(mapped);
+      const reach = this.shadeHeight(uv);
       const sun = smoothstep(0.6, 2.6, reach.sub(above)).mul(0.93).oneMinus()
         .mul(mix(up.mul(0.6).add(0.4), float(1), mapped)); // beyond it, neighbours shade the lower branches
       const towards = max(dot(n, toSun).mul(0.8).add(0.2), 0).mul(under.mul(0.75).oneMinus());

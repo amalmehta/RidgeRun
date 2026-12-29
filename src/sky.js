@@ -1,5 +1,5 @@
-// Works out the colour of a clear mountain sky from the physics of light scattering, once, ahead of time
-// (tools/bake_sky.js), since the sun never moves.
+// Works out the colour of a clear mountain sky from the physics of light scattering, ahead of time
+// (tools/bake_sky.js), once for each time of day on offer.
 // Single scattering is marched directly; light that bounces more than once uses Sebastien Hillaire's
 // 2020 approximation. Coefficients are the standard Earth values from Bruneton and Neyret (2008).
 // Colours are linear RGB; the sun above the atmosphere is 1.
@@ -138,20 +138,20 @@ export function bakeSky(altitude, sunAltitude) {
 /** File layout: sun red, green, blue, then red, green, blue for every table entry, as 32-bit floats. */
 export const packSky = ({ pixels, sun }) => Float32Array.from([...sun, ...pixels.filter((_, i) => i % 4 !== 3)]);
 
-export async function loadSky(url) {
+/** balance: the camera's colour correction from another sky, or none to correct for this one. */
+export async function loadSky(url, balance) {
   const response = await fetch(url);
   if (!response.ok) throw new Error('Could not load the sky');
   const v = new Float32Array(await response.arrayBuffer());
   const pixels = new Float32Array(SKY_WIDTH * SKY_HEIGHT * 4).fill(1);
   if (v.length !== 3 + SKY_WIDTH * SKY_HEIGHT * 3) throw new Error('Could not load the sky: wrong size');
   for (let i = 3; i < v.length; i++) pixels[Math.floor((i - 3) / 3) * 4 + (i % 3)] = v[i];
-  return whiteBalance({ pixels, sun: [...v.subarray(0, 3)] });
+  return whiteBalance({ pixels, sun: [...v.subarray(0, 3)] }, balance);
 }
 
 /** What a camera does in daylight: scale the colours so a white thing in direct sun looks white. */
-function whiteBalance({ pixels, sun }) {
-  const gain = sun.map((c) => sun[1] / c);
-  return { pixels: pixels.map((v, i) => (i % 4 < 3 ? v * gain[i % 4] : v)), sun: sun.map((c, i) => c * gain[i]) };
+function whiteBalance({ pixels, sun }, gain = sun.map((c) => sun[1] / c)) {
+  return { balance: gain, pixels: pixels.map((v, i) => (i % 4 < 3 ? v * gain[i % 4] : v)), sun: sun.map((c, i) => c * gain[i]) };
 }
 
 /** Sky colour from the baked table; `away` is the angle from the sun's bearing. */

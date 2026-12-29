@@ -37,6 +37,10 @@ RIDGE_RUN_WAY = 313466690
 CRS = 26911  # NAD83 / UTM zone 11N, the lidar's own grid, in metres
 ORIGIN = (247640.0, 4311760.0)  # UTM easting, northing of the scene's (0, 0)
 SUN_TIME = datetime(2027, 2, 10, 20, 15, tzinfo=timezone.utc)  # 12:15 PST: a choice
+OTHER_TIMES = {  # the same day; the browser fetches these only when someone picks them
+    "morning": datetime(2027, 2, 10, 16, 30, tzinfo=timezone.utc),  # 8:30 PST
+    "sunset": datetime(2027, 2, 11, 0, 50, tzinfo=timezone.utc),  # 16:50 PST
+}
 LAKE_BED_SLOPE, LAKE_BED_DROP = 0.05, 12.0  # invented: a lake floor that deepens gently from the shore, then stays flat
 
 # name, cell size in metres, box in UTM (xmin, ymin, xmax, ymax), step the heights are stored in
@@ -158,9 +162,8 @@ def horizon(z, cell, azimuth, reach):
     return best
 
 
-def bake_light(zs, sun):
-    """Per tier: how much of the sun's disc is visible, and how open the sky is above the snow."""
-    altitude, azimuth = sun
+def bake_light(zs, suns):
+    """Per tier: how much of the sun's disc is visible for each sun, and how open the sky is above the snow."""
     near2 = zs[0][::2, ::2]
     work = [(near2, 2.0, 300), (zs[1], 8.0, 3000), (zs[2][::2, ::2], 80.0, 15000)]
     axes = []
@@ -178,8 +181,8 @@ def bake_light(zs, sun):
     directions = 16
 
     def one(d):
-        is_sun = d == directions
-        angle = azimuth if is_sun else 2 * math.pi * d / directions
+        is_sun = d >= directions
+        altitude, angle = suns[d - directions] if is_sun else (None, 2 * math.pi * d / directions)
         coarser, out = None, {}
         for level in (2, 1, 0):
             z, cell, reach = work[level]
@@ -200,14 +203,15 @@ def bake_light(zs, sun):
 
     skies = [np.zeros(w[0].shape, "f4") for w in work]
     with ThreadPoolExecutor(4) as pool:
-        for d, out in enumerate(pool.map(one, range(directions + 1))):
-            print(f"  direction {d + 1} of {directions + 1}")
-            if d == directions:
-                baked = out
+        baked = []
+        for d, out in enumerate(pool.map(one, range(directions + len(suns)))):
+            print(f"  direction {d + 1} of {directions + len(suns)}")
+            if d >= directions:
+                baked.append(out)
             else:
                 for level in range(3):
                     skies[level] += out[level]
-    return [(baked[level], skies[level]) for level in range(3)]
+    return [[b[level] for level in range(3)] for b in baked], skies
 
 
 def pack(ints):
@@ -225,9 +229,9 @@ def pack(ints):
     return first, gzip.compress(b.reshape(-1, 2).T.tobytes(), 7, mtime=0)
 
 
-def pack_light(sun, sky):
+def pack_light(*shares):
     planes = []
-    for v in (sun, sky):
+    for v in shares:
         q = np.round(np.clip(v, 0, 1) * 255).astype("i2")
         planes.append(np.diff(q, axis=1, prepend=0).astype("u1").tobytes())
     return gzip.compress(b"".join(planes), 7, mtime=0)
@@ -279,25 +283,29 @@ def main():
         zs[tier] -= np.minimum(from_shore * LAKE_BED_SLOPE, LAKE_BED_DROP).astype("f4")
 
     lon, lat = to_lonlat.transform(*ORIGIN)
-    altitude, azimuth = sun_position(SUN_TIME, lon, lat)
     # Grid north is not quite true north this far from the zone's centre line.
     convergence = math.radians(Proj(CRS).get_factors(lon, lat).meridian_convergence)
-    grid_azimuth = azimuth - convergence
-    print(f"  sun {math.degrees(altitude):.1f} deg high, azimuth {math.degrees(azimuth):.1f}")
+    suns = []
+    for when in (SUN_TIME, *OTHER_TIMES.values()):
+        altitude, azimuth = sun_position(when, lon, lat)
+        suns.append((altitude, azimuth - convergence))
+        print(f"  {when:%H:%M} UTC: sun {math.degrees(altitude):.1f} deg high, azimuth {math.degrees(azimuth):.1f}")
 
     print("Light")
-    light = bake_light(zs, (altitude, grid_azimuth))
+    (midday, *others), skies = bake_light(zs, suns)
 
     print("Writing")
     meta = {
         "origin": {"crs": f"EPSG:{CRS}", "easting": ORIGIN[0], "northing": ORIGIN[1], "lon": lon, "lat": lat},
-        "sun": {"time": SUN_TIME.isoformat(), "altitude": altitude, "azimuth": grid_azimuth},
+        "sun": {"time": SUN_TIME.isoformat(), "altitude": suns[0][0], "azimuth": suns[0][1]},
+        "times": {name: {"time": when.isoformat(), "altitude": sun[0], "azimuth": sun[1]}
+                  for (name, when), sun in zip(OTHER_TIMES.items(), suns[1:])},
         "lake": {"level": lake_level, "minX": bounds[0] - ORIGIN[0], "maxX": bounds[2] - ORIGIN[0],
                  "minZ": ORIGIN[1] - bounds[3], "maxZ": ORIGIN[1] - bounds[1], "areaKm2": round(area, 1)},
         "tiers": [],
     }
     total = 0
-    for (name, cell, box, step), z, (sun, sky) in zip(TIERS, zs, light):
+    for (name, cell, box, step), z, (sun, sky) in zip(TIERS, zs, zip(midday, skies)):
         base = math.floor(float(z.min()))
         first, blob = pack(np.round((z - base) / step))
         shade = pack_light(sun, sky)
@@ -312,6 +320,11 @@ def main():
         })
         print(f"  {name}: {z.shape[1]} x {z.shape[0]}, {z.min():.0f} to {z.max():.0f} m, "
               f"{len(blob) / 1e6:.2f} + {len(shade) / 1e6:.2f} MB, {100 * (sun < 0.5).mean():.1f}% in shadow")
+    for name, tiers in zip(OTHER_TIMES, others):
+        planes = b"".join(gzip.decompress(pack_light(sun)) for sun in tiers)
+        blob = gzip.compress(planes, 7, mtime=0)  # one stream: browsers can't unpack several joined together
+        (OUT / f"{name}.sun.bin").write_bytes(blob)
+        print(f"  {name}: {len(blob) / 1e6:.2f} MB, {100 * (tiers[0] < 0.5).mean():.1f}% of the near tier in shadow")
     (OUT / "terrain.json").write_text(json.dumps(meta, indent=1))
     (OUT / "trails.json").write_text(json.dumps(trails(), separators=(",", ":")))
     print(f"  total {total / 1e6:.1f} MB")

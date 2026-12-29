@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CRUISE, MIN_CLEARANCE, Ride, RidePath, curveThrough, resample, wrap } from '../src/path.js';
+import { CRUISE, FARTHEST, MIN_CLEARANCE, Ride, RidePath, curveThrough, resample, wrap } from '../src/path.js';
 
 const slope = (x, z) => 100 - 0.17 * x + 1.5 * Math.sin(x / 9) + Math.cos(z / 7);
 const bends = Array.from({ length: 30 }, (_, i) => [i * 40, 60 * Math.sin(i / 2)]);
@@ -75,4 +75,38 @@ test('Ridge Run at cruise takes about two and a half minutes and stops at the en
   assert.ok(t > 145 && t < 165, `took ${t}`);
   assert.equal(ride.v, 0);
   assert.ok(ride.step(1, CRUISE) === 2561);
+});
+
+/** Metres from a point to the nearest part of a line. */
+const awayFrom = ([x, z], line) => Math.min(...line.slice(1).map(([bx, bz], i) => {
+  const [ax, az] = line[i];
+  const t = Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / ((bx - ax) ** 2 + (bz - az) ** 2)));
+  return Math.hypot(ax + (bx - ax) * t - x, az + (bz - az) * t - z);
+}));
+
+test('skied turns swing to both sides, stay near the clicked points, and keep the ends', () => {
+  const clicks = [[0, 0], [400, 0], [800, 60]];
+  const path = new RidePath(clicks, slope, null, true);
+  // Where the smooth curve already strays that far from the clicks, there are no turns.
+  assert.ok(path.line.every((p) => awayFrom(p, clicks) < FARTHEST + 0.05 || awayFrom(p, path.traced) < 0.05));
+  const sides = path.line.slice(60, 300).map(([, z], i) => z - path.traced[i + 60][1]);
+  assert.ok(Math.max(...sides) > 0.8 && Math.min(...sides) < -0.8, 'swings both ways');
+  assert.ok(Math.hypot(path.line.at(-1)[0] - 800, path.line.at(-1)[1] - 60) < 1e-6);
+  assert.ok(path.roll.some((r) => r > 0.03) && path.roll.some((r) => r < -0.03), 'leans both ways');
+  assert.deepEqual(new RidePath(clicks, slope).line, path.traced, 'a steady glide keeps to the path');
+});
+
+test('skiing is quicker on steep snow but takes as long overall', () => {
+  const hill = (x) => (x < 500 ? 300 - x * 0.1 : 250 - (x - 500) * 0.3);
+  const time = (path) => {
+    const ride = new Ride(path.length);
+    let t = 0;
+    for (; !ride.done && t < 400; t += 1 / 60) ride.step(1 / 60, CRUISE * path.at(ride.s).pace);
+    return t;
+  };
+  const skied = new RidePath([[0, 0], [1000, 0]], hill, null, true);
+  assert.ok(skied.at(750).pace > skied.at(250).pace * 1.5);
+  assert.ok(Math.abs(time(skied) / time(new RidePath([[0, 0], [1000, 0]], hill)) - 1) < 0.05);
+  for (const ground of [() => 5, (x) => x * 0.1]) // flat, and uphill
+    assert.ok(new RidePath([[0, 0], [500, 0]], ground, null, true).pace.every((p) => p > 0.9 && p < 1.1));
 });

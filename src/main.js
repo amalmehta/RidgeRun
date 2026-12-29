@@ -6,15 +6,18 @@ import { CRUISE, Ride, RidePath, lakeFinder, resample } from './path.js';
 import { RidgeScene } from './scene.js';
 import { Sharpness } from './sharpness.js';
 import { loadSky } from './sky.js';
-import { loadTerrain } from './terrain-data.js';
+import { Sound } from './sound.js';
+import { gunzip, loadTerrain, unpackSuns } from './terrain-data.js';
 import { loadTown } from './town.js';
 
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, lean: true, grain: true, quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !matchMedia('(prefers-reduced-motion: reduce)').matches, lean: true, grain: true, sound: false, time: 'midday', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
+const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
+const HARD_TURN = 5 * RAD; // lean at which the skis are loudest
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -26,7 +29,8 @@ function readStore(tier) {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['lean', 'grain']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'lean', 'grain', 'sound']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    if (['morning', 'midday', 'sunset'].includes(saved.time)) settings.time = saved.time;
     if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
       saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
@@ -75,15 +79,56 @@ async function main() {
   const look = { yaw: 0, pitch: 0, toYaw: 0, toPitch: 0, held: false, released: -1e9 };
   const pose = {};
 
+  let clicked;
+  let skied;
   const usePath = (points) => {
-    forest.clear(new RidePath(points, height).line);
+    clicked = points;
+    // Clear of trees for both ways down, so switching between them changes only the camera.
+    const both = [false, true].map((way) => new RidePath(points, height, null, way).line);
+    forest.clear(both.flat());
     forest.mapSight();
     scene.pathChanged();
-    path = new RidePath(points, height, lakeAt);
+    chooseWay();
     ride = new Ride(path.length);
-    drawProfile();
-    trailMap.setPath(points, path.line);
+    trailMap.setPath(points, path.traced);
   };
+  /** Skied, with turns and changes of speed, or a steady glide. */
+  function chooseWay() {
+    skied = settings.ski;
+    const share = path && ride ? ride.s / path.length : 0;
+    path = new RidePath(clicked, height, lakeAt, skied);
+    if (ride) {
+      const { v } = ride;
+      ride = new Ride(path.length);
+      Object.assign(ride, { s: share * path.length, v });
+    }
+    drawProfile();
+  }
+
+  // ---- Time of day ----
+  let hour = 'midday';
+  const loadTime = async (name) => {
+    if (name === 'midday') return scene.midday;
+    const [suns, light] = await Promise.all([gunzip(`${base}${name}.sun.bin`), loadSky(`${base}${name}.sky.bin`, sky.balance)]);
+    return { sun: terrain.meta.times[name], sky: light, planes: unpackSuns(suns, terrain.tiers), brighter: BRIGHTER[name] };
+  };
+  async function chooseTime() {
+    const wanted = settings.time;
+    $('time-says').textContent = wanted === hour ? '' : 'Loading';
+    if (wanted === hour) return;
+    try {
+      const light = await loadTime(wanted);
+      if (wanted !== settings.time) return; // another was picked meanwhile
+      scene.setTime(light);
+      hour = wanted;
+      $('time-says').textContent = '';
+    } catch (error) {
+      console.error(error);
+      if (wanted !== settings.time) return;
+      settings.time = $('time').value = hour;
+      $('time-says').textContent = "Couldn't load. Try again.";
+    }
+  }
 
   const place = (dt) => {
     const p = path.at(ride.s, pose);
@@ -229,7 +274,7 @@ async function main() {
     $('map-says').textContent = !long ? 'Keep going: a ride needs at least 100 m.'
       : drop < 0 ? `${facts} It ends higher than it starts.`
       : tracing ? `${facts} Drag any point to move it.` : facts;
-    return draft.line;
+    return draft.traced;
   };
   const trailMap = new TrailMap($('map-canvas'), terrain, trails, describe);
   const mapOpen = () => !$('map').hidden;
@@ -237,7 +282,7 @@ async function main() {
     closeSettings();
     $('map').hidden = false;
     $('ui').inert = view.inert = true;
-    trailMap.setPath(traced ?? trails.ridgeRun, path.line);
+    trailMap.setPath(traced ?? trails.ridgeRun, path.traced);
     trailMap.rider = [pose.x, pose.z];
     describe(trailMap.points);
     $('ride-path').focus({ preventScroll: true });
@@ -290,10 +335,20 @@ async function main() {
     $('speed-value').textContent = `${settings.speed} km/h`;
     $('lean').checked = settings.lean;
     $('grain').checked = settings.grain;
+    $('ski').checked = settings.ski;
+    $('sound').checked = settings.sound;
+    $('time').value = settings.time;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
     if (settings.quality !== chosen) choosePixels();
+    if (settings.ski !== skied) chooseWay();
+    if (settings.sound !== sound.on && (settings.sound ? navigator.userActivation?.hasBeenActive : true)) sound.turn(settings.sound);
+    return chooseTime();
   };
+  const sound = new Sound();
+  document.addEventListener('visibilitychange', () => sound.hush(document.hidden));
+  // Sound left on from last time has to wait for the first click or key.
+  for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !sound.on && sound.turn(true));
   let chosen;
   let sharpness;
   let display;
@@ -305,7 +360,7 @@ async function main() {
     scene.resize();
   }
   $('settings').addEventListener('input', () => {
-    settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, quality: $('quality').value };
+    settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, quality: $('quality').value };
     applySettings();
     save();
   });
@@ -372,23 +427,25 @@ async function main() {
 
   // ---- Every frame ----
   usePath(traced ?? trails.ridgeRun);
-  applySettings();
+  await applySettings();
   showButton();
   addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
 
+  const feel = {};
   let before = performance.now();
   const frame = (now) => {
     const ms = now - before;
     before = now;
-    if (mapOpen()) return;
+    if (mapOpen()) return sound.follow(0, 0);
     const dt = Math.min(0.1, ms / 1000);
     if (playing && !scrubbing) {
       const was = ride.done;
-      ride.step(dt, settings.speed / 3.6);
+      ride.step(dt, (settings.speed / 3.6) * pose.pace);
       if (ride.done !== was) wake();
     }
     showButton();
     scene.render(place(dt));
+    sound.follow(playing && !scrubbing ? ride.v : 0, Math.abs(path.at(ride.s, feel).roll) / HARD_TURN);
     showPlace();
     const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
     if (ratio !== scene.pixelRatio) {
@@ -405,7 +462,7 @@ async function main() {
   setTimeout(() => ($('opening').hidden = true), 800);
   wake();
   if (import.meta.env.DEV || new URLSearchParams(location.search).has('check'))
-    window.ridgeRun = { scene, forest, terrain, look, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { scene, forest, terrain, look, sound, get settings() { return settings; }, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
 }
 
