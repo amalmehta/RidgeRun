@@ -16,3 +16,9 @@ test('skis make no sound in the air, and a tower hums only nearby', () => {
   assert.equal(mix(15, 1).lift, 0);
   assert.ok(mix(0, 0, false, 1).lift > 0);
 });
+
+test('skis scrape when they slide sideways on the snow', () => {
+  assert.equal(mix(10, 0, false, 0, true, 0).scrape, 0);
+  assert.ok(mix(10, 0, false, 0, true, 3).scrape > 0.05);
+  assert.equal(mix(10, 0, false, 0, false, 3).scrape, 0);
+});

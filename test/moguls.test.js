@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { APART, TALL, bump, raiseMoguls } from '../src/moguls.js';
+import { APART, TALL, bump, hollowMoguls, raiseMoguls, shadeMoguls } from '../src/moguls.js';
 import { RidePath } from '../src/path.js';
 import { Tier } from '../src/terrain-data.js';
 
@@ -72,4 +72,33 @@ test('a ride over moguls is slower and bumpier, and still clears the snow', () =
   assert.ok(shake(bumpy) > 2 * shake(smooth));
   assert.ok(bumpy.pace[middle] < 0.7 * smooth.pace[middle]);
   bumpy.eye.forEach((y, i) => assert.ok(y > bumpy.ground[i] + 0.9));
+});
+
+test('a low sun leaves shadows between the moguls and nowhere else; a high one leaves none', () => {
+  const tier = near();
+  Object.assign(tier, { lightWidth: 301, lightHeight: 301, lightCell: 2 });
+  const share = raiseMoguls(tier, [black], []);
+  const plane = new Uint8Array(301 * 301).fill(255);
+  const shaded = shadeMoguls(tier, plane, { altitude: 0.2, azimuth: Math.PI / 2 });
+  let [bumps, dark] = [0, 0];
+  for (let k = 0; k < shaded.length; k++) {
+    if (share(-300 + (k % 301) * 2, -300 + Math.floor(k / 301) * 2) < 0.04) assert.equal(shaded[k], 255);
+    else if (share(-300 + (k % 301) * 2, -300 + Math.floor(k / 301) * 2) > 0.8) {
+      bumps++;
+      if (shaded[k] < 150) dark++;
+    }
+  }
+  assert.ok(bumps > 100 && dark > bumps * 0.1 && dark < bumps * 0.95, `${dark} of ${bumps}`);
+  assert.equal(shadeMoguls(tier, plane, { altitude: 0.7, azimuth: Math.PI }), plane);
+});
+
+test('ruts see less of the sky than the snow around them', () => {
+  const tier = near();
+  Object.assign(tier, { lightWidth: 301, lightHeight: 301, lightCell: 2, light: new Uint8Array(301 * 301 * 2).fill(240) });
+  raiseMoguls(tier, [black], []);
+  hollowMoguls(tier);
+  const sky = tier.light.filter((_, i) => i % 2);
+  assert.ok(Math.min(...sky) < 225 && Math.min(...sky) >= 168);
+  assert.equal(Math.max(...sky), 240);
+  assert.ok(tier.light.every((v, i) => i % 2 || v === 240), "the sun's part is left alone");
 });

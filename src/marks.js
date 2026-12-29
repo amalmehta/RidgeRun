@@ -82,16 +82,16 @@ export class Marks {
     return group;
   }
 
-  buildTracks({ toSun, sunlight, around, throughAir, lightAt, groundHeight, trees, snow, curve, clearness }) {
+  buildTracks({ toSun, sunlight, around, throughAir, lightAt, groundHeight, trees, snow, curve, clearness, settled }) {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 0, 1, 1, 0, 1], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
     g.instanceCount = this.tracks;
     this.from = new Column(this.tracks, 3); // x, z, heading
     this.to = new Column(this.tracks, 3);
-    this.how = new Column(this.tracks, 3); // when it was laid, how hard the edges bit, how much they skidded
+    this.how = new Column(this.tracks, 4); // when it was laid, how hard the edges bit, how much they skidded, half the space between the skis
     for (const [name, column] of [['laidFrom', this.from], ['laidTo', this.to], ['laidHow', this.how]]) g.setAttribute(name, column.attribute);
-    const [from, to, how] = [attribute('laidFrom', 'vec3'), attribute('laidTo', 'vec3'), attribute('laidHow', 'vec3')];
+    const [from, to, how] = [attribute('laidFrom', 'vec3'), attribute('laidTo', 'vec3'), attribute('laidHow', 'vec4')];
     const end = mix(from, to, positionGeometry.z);
     const side = vec2(end.z.cos(), end.z.sin());
     const exists = how.x.greaterThan(0).select(float(1), float(0));
@@ -105,13 +105,16 @@ export class Marks {
     const way = varying(side, 'vTrackSide');
     const shown = varying(smoothstep(110, 60, far).mul(exists), 'vTrackShown');
     const bite = varying(how.yz, 'vTrackBite');
+    const apart = varying(how.w, 'vTrackApart');
+    // Falling snow fills them in, the older the sooner.
+    const filled = varying(clamp(this.now.sub(how.x).div(150), 0, 1).mul(settled.mul(3).min(1)).oneMinus(), 'vTrackFilled');
     const share = varying(lightAt(end.xy), 'vTrackLight');
     const h = (x, z) => groundHeight(end.xy.add(vec2(x, z)));
     const slope = varying(vec2(h(0.8, 0).sub(h(-0.8, 0)), h(0, 0.8).sub(h(0, -0.8))).div(1.6), 'vTrackSlope');
     m.colorNode = Fn(() => {
       // The same two grooves as the old tracks in scene.js, cut deeper where the skis were on edge.
       const pixel = abs(dFdx(across)).add(abs(dFdy(across)));
-      const groove = abs(across).sub(HALF_STANCE).div(mix(float(0.05), float(0.085), bite.x)).toVar();
+      const groove = abs(across).sub(apart).div(mix(float(0.05), float(0.085), bite.x)).toVar();
       const push = groove.mul(exp(groove.mul(groove).negate())).mul(across.sign()).mul(mix(float(0.5), float(0.95), bite.x)).mul(smoothstep(0.12, 0.03, pixel));
       const tilt = slope.add(way.mul(push));
       const n = normalize(vec3(tilt.x.negate(), 1, tilt.y.negate()));
@@ -119,7 +122,7 @@ export class Marks {
       const cut = smoothstep(2.3, 1.2, abs(groove));
       const scraped = smoothstep(HALF_TRACK, HALF_TRACK * 0.6, abs(across)).mul(bite.y).mul(0.5);
       const depth = clearness.mul(0.045).add(0.045); // packed snow in the bottom is a little darker
-      return vec4(throughAir(lit.mul(exp(groove.mul(groove).negate()).mul(depth).oneMinus()), point), max(cut.mul(smoothstep(0.3, 0.08, pixel)), scraped).mul(shown));
+      return vec4(throughAir(lit.mul(exp(groove.mul(groove).negate()).mul(depth).oneMinus()), point), max(cut.mul(smoothstep(0.3, 0.08, pixel)), scraped).mul(shown).mul(filled));
     })();
     this.trackMesh = new THREE.Mesh(g, m);
     return this.trackMesh;
@@ -170,7 +173,7 @@ export class Marks {
     const roll = (v, a) => vec3(v.x.mul(a.cos()).add(v.y.mul(a.sin())), v.y.mul(a.cos()).sub(v.x.mul(a.sin())), v.z);
     const mesh = (shape, name, place, facing) => {
       const paint = varying(attribute('paint', 'vec4'), `v${name}Paint`).rgb;
-      const it = new THREE.Mesh(shape.geometry(THREE.BufferGeometry), painted(name, { place, facing, colour: paint }, light));
+      const it = new THREE.Mesh(shape.geometry(THREE.BufferGeometry), painted(name, { place, facing, colour: paint, settles: 0 }, light));
       it.frustumCulled = false;
       group.add(it);
     };
@@ -195,7 +198,7 @@ export class Marks {
   }
 
   /** Lay track behind a skier, and throw snow. who: their number; the rider is the last. */
-  follow(who, { x, z, heading, speed, edge, skid = 0, air = 0 }, dt, thick = 1) {
+  follow(who, { x, z, heading, speed, edge, skid = 0, air = 0, board = false }, dt, thick = 1) {
     const trail = this.trails[who];
     const own = who === this.crowd;
     // In the air, or turning on the spot, where the tips would sweep out an arc.
@@ -212,7 +215,7 @@ export class Marks {
       const turned = last[2] + wrap(heading - last[2]); // never the long way round
       this.from.put(at, last);
       this.to.put(at, [x, z, turned]);
-      this.how.put(at, [this.clock, Math.min(1, Math.abs(edge)), Math.min(1, skid / 3)]);
+      this.how.put(at, [this.clock, Math.min(1, Math.abs(edge)), Math.min(1, skid / 3), board ? 0.02 : HALF_STANCE]);
       trail.last = [x, z, turned];
     }
     // Snow flies off the outside of the turn, more the harder the edges bite, and a lot when they skid.
@@ -245,7 +248,7 @@ export class Marks {
       people.forEach((p, i) => {
         const away = Math.hypot(p.x - eye.x, p.z - eye.z);
         if (away > NEAR || p.v < 0.5) return this.lift(i);
-        this.follow(i, { x: p.x, z: p.z, heading: p.faces, speed: p.v, edge: p.edge }, dt, away < 90 ? 0.3 : 0);
+        this.follow(i, { x: p.x, z: p.z, heading: p.faces, speed: p.v, edge: p.edge, skid: p.manner?.wedge > 0.1 ? 0.7 : 0, board: p.board }, dt, away < 90 ? 0.3 : 0);
       });
     this.gear.visible = Boolean(rider);
     if (!rider) return this.lift(this.crowd);

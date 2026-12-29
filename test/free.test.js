@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FreeSki, MARGIN, solids } from '../src/free.js';
+import { FEEL, FreeSki, MARGIN, solids } from '../src/free.js';
 
 const nothing = () => [];
 const wide = () => 1e6;
@@ -89,4 +89,67 @@ test('the result does not depend on how fast the screen draws', () => {
   };
   const [a, b] = [end(30), end(120)];
   assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 0.6, `${Math.hypot(a.x - b.x, a.z - b.z)}`);
+});
+
+const post = solids({ count: 0 }, [{ x: 0, z: 6, room: 0.6 }], []);
+test('running hard into something knocks a skier over, who gets up again and can ski away', () => {
+  const s = new FreeSki(down(0.1), post, wide);
+  s.start(0, 0, south, 12);
+  let [fell, low, downFor] = [false, Infinity, 0];
+  for (let t = 0; t < 6; t += 1 / 60) {
+    s.step(1 / 60, {});
+    if (s.fallen) [fell, downFor] = [true, downFor + 1 / 60];
+    low = Math.min(low, s.pose({}).y - s.y);
+  }
+  assert.ok(fell);
+  assert.ok(downFor > 2 && downFor < 3.5, `${downFor}`);
+  assert.ok(low < 1.1 && low > 0.3, `${low}`);
+  assert.equal(s.fallen, 0);
+  assert.equal(s.lying, 0);
+});
+
+test('a relaxed skier stops without falling, and a gentle bump knocks nobody over', () => {
+  for (const [feel, speed] of [['relaxed', 14], ['balanced', 4]]) {
+    const s = new FreeSki(down(0.0), post, wide);
+    s.start(0, 0, south, speed);
+    s.feel = FEEL[feel];
+    let hit = 0;
+    for (let t = 0; t < 2; t += 1 / 60) {
+      s.step(1 / 60, {});
+      hit = Math.max(hit, s.hit);
+      assert.equal(s.fallen, 0);
+    }
+    assert.ok(hit > 1);
+  }
+});
+
+test('lively steering turns tighter than balanced, and relaxed wider', () => {
+  const [relaxed, balanced, lively] = ['relaxed', 'balanced', 'lively'].map((feel) => {
+    const s = on(0.15, south, 12);
+    s.feel = FEEL[feel];
+    ride(s, 0.6, { steer: 1 });
+    return Math.abs(Math.atan2(Math.sin(s.heading - south), Math.cos(s.heading - south)));
+  });
+  assert.ok(relaxed < balanced * 0.9 && lively > balanced * 1.1, `${relaxed} ${balanced} ${lively}`);
+});
+
+test('dropping off an edge lands with a thump', () => {
+  const s = new FreeSki((x, z) => (z > 10 ? 0 : 3), nothing, wide);
+  s.start(0, 0, south, 10);
+  let thump = 0;
+  for (let t = 0; t < 3; t += 1 / 60) {
+    s.step(1 / 60, {});
+    thump = Math.max(thump, s.thump);
+  }
+  assert.ok(thump > 4, `${thump}`);
+});
+
+test('the edge of the detailed snow stops a skier without a fall or a knock', () => {
+  const s = new FreeSki(down(0.1), nothing, (x, z) => 80 - z);
+  s.start(0, 0, south, 15);
+  for (let t = 0; t < 6; t += 1 / 60) {
+    s.step(1 / 60, {});
+    assert.deepEqual([s.hit, s.fallen], [0, 0]);
+  }
+  assert.ok(s.atEdge && s.speed < 1);
 });

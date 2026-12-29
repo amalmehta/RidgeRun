@@ -107,3 +107,17 @@
 3. Decks stood on air. They gained posts, side beams and stairs that reach the snow.
 
 **What still gives it away.** Guests are plain figures with no faces or hands to speak of, moguls cast no shadows, and snow never settles.
+
+## 2026-12-28: gates, falls, people, settling snow
+
+![A timed gate on Ridge Run](images/gates.jpg)
+
+**What it adds.** A course to follow gives the slope a scale and the eye somewhere to go. People now differ at a glance: a learner's wedge, a tuck, a snowboarder's stance.
+
+**What changed after looking.**
+
+1. The first collars looked like a duck's bill, and the goggles like a box. Both now wrap round the head.
+2. The skis on the low side of a turn sank into the snow. Figures now rise as they lean.
+3. Guests on the decks stood in a skier's crouch. They now stand straight.
+
+**What still gives it away.** Faces are blank, and guests hardly move.

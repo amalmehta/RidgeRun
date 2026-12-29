@@ -90,10 +90,14 @@ export function raiseMoguls(near, runs, buildings) {
       for (let i = Math.max(0, Math.ceil(u - reach)); i <= Math.min(w - 1, u + reach); i++) if (Math.hypot(i - u, j - v) < reach) share[j * w + i] = 0;
   }
   const shareAt = (x, z) => {
-    const [u, v] = [(x - near.x) / CELL, (z - near.z) / CELL];
-    const [i, j] = [Math.floor(u), Math.floor(v)];
+    const u = (x - near.x) / CELL;
+    const v = (z - near.z) / CELL;
+    const i = Math.floor(u);
+    const j = Math.floor(v);
     if (i < 0 || j < 0 || i >= w - 1 || j >= h - 1) return 0;
-    const [fx, fz, k] = [u - i, v - j, j * w + i];
+    const fx = u - i;
+    const fz = v - j;
+    const k = j * w + i;
     return (share[k] * (1 - fx) + share[k + 1] * fx) * (1 - fz) + (share[k + w] * (1 - fx) + share[k + w + 1] * fx) * fz;
   };
   const { heights, width, height, cell } = near;
@@ -108,5 +112,65 @@ export function raiseMoguls(near, runs, buildings) {
           heights[j * width + i] += shareAt(x, z) * TALL * (bump(x, z) - MIDDLE);
         }
     }
+  near.bumpyAt = shareAt;
   return shareAt;
+}
+
+/** Calls visit(k, c) for each entry k of the light map among moguls; c is the height under its middle, as a place in near.heights. */
+function overMoguls(near, visit) {
+  const { bumpyAt, lightWidth: w, lightHeight: h, lightCell, cell, width, height } = near;
+  if (near.moguls) return near.moguls.forEach(([k, c]) => visit(k, c));
+  if (!bumpyAt) return;
+  near.moguls = [];
+  const each = lightCell / cell;
+  const margin = REACH + 2;
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) {
+      const [u, v] = [Math.round(i * each), Math.round(j * each)];
+      if (u < margin || v < margin || u >= width - margin || v >= height - margin) continue;
+      if (bumpyAt(near.x + u * cell, near.z + v * cell) > 0.05) near.moguls.push([j * w + i, v * width + u]);
+    }
+  near.moguls.forEach(([k, c]) => visit(k, c));
+}
+
+const REACH = 14; // heights toward the sun within which one bump may shade another
+
+/**
+ * The sun's visibility (a plane of near's light map, 0 to 255) with the moguls' own shadows, which the baked map can't
+ * know. At midday the sun is too high for them to cast any.
+ */
+export function shadeMoguls(near, plane, { altitude, azimuth }) {
+  const climb = Math.tan(altitude) * near.cell;
+  if (climb > 0.7) return plane;
+  const out = plane.slice();
+  const { heights, width } = near;
+  const steps = Array.from({ length: REACH }, (_, d) => Math.round(Math.sin(azimuth) * (d + 1)) - Math.round(Math.cos(azimuth) * (d + 1)) * width);
+  overMoguls(near, (k, c) => {
+    if (!plane[k]) return;
+    // Four spots, as one entry covers several square metres and a shadow only part of them.
+    let lit = 0;
+    for (const from of [c, c - 1, c - width, c - width - 1]) {
+      let over = 0;
+      for (let d = 0; d < REACH; d++) {
+        const up = heights[from + steps[d]] - heights[from] - (d + 1) * climb;
+        if (up > over) over = up;
+      }
+      lit += 1 - Math.min(1, over / 0.12);
+    }
+    out[k] = Math.round((plane[k] * lit) / 4);
+  });
+  return out;
+}
+
+/** Darkens the ruts between moguls in near's map of how much sky each spot sees. Call once. */
+export function hollowMoguls(near) {
+  if (!near.light) return;
+  const { heights, width } = near;
+  const ring = [2, -2, 2 * width, -2 * width, 1 + width, 1 - width, -1 + width, -1 - width];
+  overMoguls(near, (k, c) => {
+    let around = 0;
+    for (const r of ring) around += heights[c + r];
+    const deep = around / ring.length - heights[c];
+    near.light[k * 2 + 1] = Math.round(near.light[k * 2 + 1] * (1 - Math.min(0.3, Math.max(0, deep * 0.9))));
+  });
 }

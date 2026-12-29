@@ -1,10 +1,12 @@
 // Starts the app and connects the scene, the ride, the map and the controls.
 import './style.css';
 import { growForest, loadGrowth } from './forest.js';
-import { FreeSki, solids } from './free.js';
+import { FEEL, FreeSki, solids } from './free.js';
+import { PENALTY, Race, clock, setCourse } from './gates.js';
 import { TrailMap } from './map.js';
 import { raiseMoguls } from './moguls.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample, wrap } from './path.js';
+import { listRuns } from './runs.js';
 import { RidgeScene } from './scene.js';
 import { Sharpness } from './sharpness.js';
 import { loadSky } from './sky.js';
@@ -18,34 +20,40 @@ const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
 const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, time: 'midday', weather: 'clear', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, steering: calmMotion ? 'relaxed' : 'balanced', gates: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
 const PUSH_OFF = 3; // metres per second to start with, so that the first turn answers at once
 const STICK = 80; // pixels a finger slides for the hardest turn
+const AT_THE_BOTTOM = 12; // metres from the end of a run at which it counts as finished
 const HARD_TURN = 5 * RAD; // lean at which the skis are loudest
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 const metres = (v) => `${Math.round(v).toLocaleString('en-US')} m`;
 const km = (v) => `${(v / 1000).toFixed(2)} km`;
 
-function readStore(tier) {
+function readStore(tier, runs) {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['ski', 'lean', 'grain', 'sound']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'lean', 'grain', 'sound', 'gates']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset'].includes(saved.time)) settings.time = saved.time;
     if (['clear', 'snow'].includes(saved.weather)) settings.weather = saved.weather;
     if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
+    if (Object.hasOwn(FEEL, saved.steering)) settings.steering = saved.steering;
+    const run = runs.find((r) => r.name === saved.run) ?? runs[0];
+    // Best times, by run and the number of gates it had, so that a changed course starts afresh.
+    const best = {};
+    if (saved.best && typeof saved.best === 'object') for (const [k, v] of Object.entries(saved.best).slice(-100)) if (Number.isFinite(v) && v > 5 && v < 36000) best[k] = v;
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
       saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
       resample(saved.path, 1).length >= SHORTEST;
-    return { settings, path: good ? saved.path : null };
+    return { settings, mine: good ? saved.path : null, own: good && saved.own !== false, run, best };
   } catch {
-    return { settings: { ...DEFAULTS }, path: null };
+    return { settings: { ...DEFAULTS }, mine: null, own: false, run: runs[0], best: {} };
   }
 }
 
@@ -72,11 +80,14 @@ async function main() {
   loaded = true;
   const height = (x, z) => terrain.heightAt(x, z);
   const lakeAt = lakeFinder(terrain, forest);
-  let { settings, path: traced } = readStore(terrain.near);
+  const runs = listRuns(trails, terrain.near, height);
+  // mine: the last path traced, kept while mapped runs are ridden. traced: the same when it is being ridden, or null.
+  let { settings, mine, own: onMine, run, best } = readStore(terrain.near, runs);
+  let traced = onMine ? mine : null;
   const save = () => {
-    $('forget').textContent = 'Delete my path and settings';
+    $('forget').textContent = 'Delete my path, times and settings';
     try {
-      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: traced }));
+      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced), run: run.name, best }));
     } catch {
       // Private windows can refuse storage; the ride still works, it just isn't remembered.
     }
@@ -119,8 +130,9 @@ async function main() {
     const both = [false, true].map((way) => new RidePath(points, height, null, way, bumpyAt).line);
     forest.clear(both.flat());
     forest.mapSight();
-    scene.pathChanged(both.flat());
     stopSteering();
+    planCourse();
+    scene.pathChanged(both.flat(), course, traced || run.colour === 'black' ? null : run.line);
     handBack = 0;
     chooseWay();
     ride = new Ride(path.length);
@@ -137,6 +149,67 @@ async function main() {
       Object.assign(ride, { s: share * path.length, v });
     }
     drawProfile();
+  }
+
+  // ---- Timed gates ----
+  let race = null; // the go in progress, only while steering with gates up
+  let course = [];
+  let courseLong = 0; // metres of path it runs down
+  let touching; // finds anything solid near a spot, made on first use
+  const solid = () => {
+    const { posts, boxes } = scene.obstacles;
+    return (touching ??= solids(forest, posts, boxes));
+  };
+  /** Work out gates for the path, or none when they aren't wanted. They run straight down it, whichever way the guided ride goes. */
+  function planCourse() {
+    race = null;
+    course = [];
+    if (settings.gates) {
+      const line = new RidePath(clicked, height);
+      courseLong = line.length;
+      course = setCourse(line.line, line.step, height, (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length);
+    }
+    $('gates').textContent = !settings.gates ? 'Set timed gates' : course.length ? 'Take the gates down' : 'No room for gates here';
+    showRace();
+  }
+  /** What a best time is kept under. A traced path is known by its length and ends, so another one doesn't share its time. */
+  const courseName = () => `${traced ? `own ${Math.round(courseLong)} ${traced[0]} ${traced.at(-1)}` : run.name}, ${course.length - 2} gates`;
+  let flash = ''; // the last thing the course said, and for how much longer it stays up
+  let flashing = 0;
+  function showRace() {
+    $('race').hidden = !race;
+    if (!race) return;
+    const first = race.state === 'ready';
+    const record = best[courseName()];
+    const time = first ? (ride.s > course[0].s + 12 ? 'Go back to the top to race' : 'Go through the start') : clock(race.state === 'finished' ? race.total : race.time);
+    if ($('clock').textContent !== time) $('clock').textContent = time;
+    const between = course.length - 2;
+    const passed = Math.max(0, Math.min(between, race.next - 1));
+    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, record && `best ${clock(record)}`].filter(Boolean).join(' · ');
+    if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
+  }
+  function judge(dt, x, z) {
+    if (!race) return;
+    const says = race.step(dt, x, z, free.x, free.z);
+    if (race.brushed >= 0) {
+      scene.brushed = race.brushed;
+      sound.knock(0.12, true);
+    }
+    if (says) sound.chime(says);
+    if (says === 'missed') [flash, flashing] = [`Missed a gate: ${PENALTY} seconds added`, 2.5];
+    if (says === 'finished') {
+      const name = courseName();
+      const [before, total] = [best[name], race.total];
+      const first = before === undefined;
+      if (first || total < before) {
+        best = { ...best, [name]: total };
+        save();
+      }
+      const missed = race.missed ? `, with ${race.missed} missed` : '';
+      flash = `Finished in ${clock(total)}${missed}. ${first ? 'That is your first time here.' : total < before ? `Your best yet, by ${(before - total).toFixed(1)} s.` : `Your best is ${clock(before)}.`}`;
+      flashing = 12;
+    }
+    showRace();
   }
 
   // ---- Skiing it yourself ----
@@ -163,25 +236,31 @@ async function main() {
   };
   const HOW = TOUCH ? 'Hold and slide sideways to steer. Pull down to brake, push up to go.' : '← → to steer, ↓ to brake, ↑ to push off or tuck';
   const STUCK = TOUCH ? 'Slide sideways to turn downhill, then push up to go.' : 'Turn downhill with ← →, then ↑ to push off.';
+  const FELL = TOUCH ? 'Up you get. Slide sideways to turn, then push up to go.' : 'Up you get. ← → to turn, then ↑ to push off.';
   const EDGE = 'This is as far as the detailed snow goes. Turn back, or return to the guided ride.';
   /** Put the skier on the path, s metres down it. */
   const standOn = (s, speed = 0) => {
     const at = path.at(s, {});
     free.start(at.x, at.z, at.heading, speed);
+    if (course.length) race = new Race(course);
+    flashing = 0;
+    showRace();
   };
   function startSteering() {
     if (!free) {
-      const { posts, boxes, waiting } = scene.obstacles;
-      const touching = solids(forest, posts, boxes);
-      free = new FreeSki(height, touching, (x, z) => terrain.near.inset(x, z));
+      const { waiting } = scene.obstacles;
+      free = new FreeSki(height, solid(), (x, z) => terrain.near.inset(x, z));
       free.waiting = waiting;
     }
     steering = true;
     handBack = 0;
+    free.feel = FEEL[settings.steering];
     if (!calmMotion) look.yaw += pose.lakeYaw * lean; // eases round from the lake to straight ahead
-    standOn(ride.done ? 0 : ride.s, Math.max(PUSH_OFF, ride.done ? 0 : ride.v));
-    if (ride.done) ride = new Ride(path.length);
-    free.eye = Math.max(free.eye, pose.y - 0.5);
+    // A course is raced from its start.
+    const top = ride.done || course.length;
+    if (top) ride = new Ride(path.length);
+    standOn(ride.s, Math.max(PUSH_OFF, top ? 0 : ride.v));
+    if (!top) free.eye = Math.max(free.eye, pose.y - 0.5);
     playing = true;
     look.toYaw = look.toPitch = 0;
     letGo();
@@ -195,6 +274,8 @@ async function main() {
   function stopSteering() {
     if (!steering) return;
     steering = false;
+    race = null;
+    showRace();
     letGo();
     Object.assign(from, pose);
     $('steer').textContent = 'Ski it yourself';
@@ -234,16 +315,22 @@ async function main() {
     const wanted = controls();
     if (playing && !scrubbing && dt > 0) {
       const { people } = scene.skiers;
+      const [x, z, up] = [free.x, free.z, !free.fallen];
       free.step(dt, wanted, [...people, ...free.waiting.filter((p) => !p.gone)]);
       ride.s = alongPath();
       ride.v = free.speed;
+      if (free.hit > 1.5) sound.knock(Math.min(1, free.hit / 9));
+      else if (free.thump > 2.2) sound.knock(Math.min(0.8, (free.thump - 1.6) / 9));
+      if (up && free.fallen) sound.slide();
+      judge(dt, x, z);
+      if (flashing > 0) flashing -= dt;
     }
     const fast = `${Math.round(free.speed * 3.6)} km/h`;
     if ($('speed-now').textContent !== fast) $('speed-now').textContent = fast;
     begun ||= held.size > 0 || stick.finger !== null;
     if (begun) hint -= dt;
-    stuck = playing && free.speed < 0.4 && !wanted.brake ? stuck + dt : 0;
-    coach(stuck > 1.5 ? STUCK : free.atEdge ? EDGE : hint > 0 ? HOW : '');
+    stuck = playing && free.speed < 0.4 && !wanted.brake && !free.fallen && path.length - ride.s > AT_THE_BOTTOM ? stuck + dt : 0;
+    coach(free.fallen ? FELL : flashing > 0 ? flash : stuck > 1.5 ? STUCK : free.atEdge ? EDGE : hint > 0 ? HOW : '');
   }
 
   // ---- Time of day ----
@@ -376,8 +463,33 @@ async function main() {
     scrubTo(ride.s + move);
   });
 
+  /** Back to the top of the same run, guided or steering, whichever it was. */
+  function toTheTop() {
+    ride = new Ride(path.length);
+    handBack = 0;
+    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    playing = true;
+    if (steering) {
+      letGo();
+      standOn(0, PUSH_OFF);
+    }
+    showButton();
+    view.focus({ preventScroll: true });
+  }
+  $('top').addEventListener('click', toTheTop);
+  $('gates').addEventListener('click', () => {
+    settings.gates = !settings.gates;
+    applySettings();
+    save();
+    if (course.length && steering) toTheTop();
+    view.focus({ preventScroll: true });
+  });
+
   const ICONS = { Pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z', Play: 'M8 5l11 7-11 7z', 'Ride again': 'M12 5V1.5L6.5 6 12 10.500V7.200a5 5 0 1 1-5 5H4.800A7.200 7.200 0 1 0 12 5z' };
   function showButton() {
+    const atEnd = steering ? path.length - ride.s < AT_THE_BOTTOM || race?.state === 'finished' : ride.done;
+    if ($('top').hidden === (steering || atEnd)) $('top').hidden = !$('top').hidden;
+    $('top').classList.toggle('main', atEnd);
     const label = ride.done && !steering ? 'Ride again' : playing ? 'Pause' : 'Play';
     if ($('play').title === label) return;
     $('play').title = label;
@@ -465,13 +577,39 @@ async function main() {
   };
 
   // ---- Map ----
+  for (const [colour, label] of [['green', 'Easier (green)'], ['blue', 'More difficult (blue)'], ['black', 'Most difficult (black)']]) {
+    const group = document.createElement('optgroup');
+    group.label = label;
+    for (const r of runs) if (r.colour === colour) group.append(new Option(`${r.name}, ${km(r.length)}`, r.name));
+    if (group.children.length) $('run').append(group);
+  }
+  $('run').append(new Option('A path of your own', 'own'));
+  const showRun = () => {
+    $('run').value = traced ? 'own' : run.name;
+    $('run').querySelector('[value=own]').hidden = $('run').querySelector('[value=own]').disabled = !mine;
+    $('where').textContent = traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
+  };
+  /** Ride a mapped run, from the list or the map, or 'own' for the path last traced. */
+  const chooseRun = (name) => {
+    const picked = name === 'own' ? null : runs.find((r) => r.name === name);
+    if (!picked && !(name === 'own' && mine)) return;
+    if (picked) run = picked;
+    traced = picked ? null : mine;
+    save();
+    usePath(traced ?? run.line);
+    showRun();
+    trailMap.rider = clicked[0];
+    trailMap.frame(clicked);
+    describe(trailMap.points);
+  };
   const describe = (points) => {
     const tracing = trailMap.tracing;
     $('map').classList.toggle('tracing', tracing);
     $('undo').hidden = !tracing;
     $('undo').disabled = !points.length;
     $('trace').hidden = tracing;
-    $('use-mapped').hidden = !tracing && !traced;
+    $('run').hidden = tracing;
+    $('use-mapped').hidden = !tracing;
     const enough = points.length > 1;
     const draft = enough ? new RidePath(points, height) : null;
     const long = draft && draft.length >= SHORTEST;
@@ -487,7 +625,7 @@ async function main() {
       : tracing ? `${facts} Drag any point to move it.` : facts;
     return draft.traced;
   };
-  const trailMap = new TrailMap($('map-canvas'), terrain, trails, describe);
+  const trailMap = new TrailMap($('map-canvas'), terrain, trails, describe, runs, chooseRun);
   const mapOpen = () => !$('map').hidden;
   const openMap = () => {
     closeSettings();
@@ -495,7 +633,8 @@ async function main() {
     $('gauge').hidden = true;
     $('map').hidden = false;
     $('ui').inert = view.inert = true;
-    trailMap.setPath(traced ?? trails.ridgeRun, path.traced);
+    trailMap.setPath(traced ?? run.line, path.traced);
+    showRun();
     trailMap.rider = [pose.x, pose.z];
     describe(trailMap.points);
     $('ride-path').focus({ preventScroll: true });
@@ -512,19 +651,19 @@ async function main() {
   $('trace').addEventListener('click', () => trailMap.startTracing());
   $('undo').addEventListener('click', () => trailMap.undo());
   $('use-mapped').addEventListener('click', () => {
-    traced = null;
-    save();
-    usePath(trails.ridgeRun);
-    trailMap.rider = trails.ridgeRun[0];
-    trailMap.frame(trails.ridgeRun);
+    // Give up tracing and go back to what was being ridden.
+    trailMap.setPath(traced ?? run.line, path.traced);
+    trailMap.frame(trailMap.points);
     describe(trailMap.points);
   });
+  $('run').addEventListener('change', () => chooseRun($('run').value));
   const ridePath = () => {
     if ($('ride-path').disabled) return;
     if (trailMap.tracing) {
-      traced = trailMap.points.map((p) => p.map((v) => Math.round(v * 10) / 10));
+      traced = mine = trailMap.points.map((p) => p.map((v) => Math.round(v * 10) / 10));
       save();
       usePath(traced);
+      showRun();
     } else {
       stopSteering();
       handBack = 0;
@@ -549,6 +688,7 @@ async function main() {
   $('open-settings').addEventListener('click', toggleSettings);
   // Phones have very fine screens and small graphics chips, so there each step draws fewer of the pixels.
   const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
+  let gated = settings.gates; // whether the course on the snow was planned with gates wanted
   const applySettings = () => {
     $('speed').value = settings.speed;
     $('speed-value').textContent = `${settings.speed} km/h`;
@@ -557,6 +697,13 @@ async function main() {
     $('ski').checked = settings.ski;
     $('sound').checked = settings.sound;
     $('time').value = settings.time;
+    $('steering').value = settings.steering;
+    if (free) free.feel = FEEL[settings.steering];
+    if (settings.gates !== gated) {
+      gated = settings.gates;
+      planCourse();
+      scene.setGates(course);
+    }
     $('weather').value = settings.weather;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
@@ -583,7 +730,7 @@ async function main() {
     scene.resize();
   }
   $('settings').addEventListener('input', () => {
-    settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
+    settings = { ...settings, steering: $('steering').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
     save();
   });
@@ -594,9 +741,13 @@ async function main() {
       // Storage is blocked, so nothing was saved.
     }
     settings = { ...DEFAULTS };
-    if (traced) {
-      traced = null;
-      usePath(trails.ridgeRun);
+    best = {};
+    mine = null;
+    showRun();
+    if (traced || run !== runs[0]) {
+      [run, traced] = [runs[0], null];
+      usePath(run.line);
+      showRun();
     }
     applySettings();
     $('forget').textContent = 'Deleted';
@@ -616,10 +767,10 @@ async function main() {
       if (mapOpen()) closeMap();
       return toggleSettings();
     }
+    if (e.key === 'Escape' && mapOpen()) return closeMap();
     if (e.target.matches('input, select')) return;
     if (mapOpen()) {
-      if (e.key === 'Escape') closeMap();
-      else if (e.key === 'Backspace' || (command && e.key === 'z')) {
+      if (e.key === 'Backspace' || (command && e.key === 'z')) {
         e.preventDefault();
         trailMap.undo();
       } else if (e.key === 'Enter' && e.target.tagName !== 'BUTTON') ridePath();
@@ -634,6 +785,7 @@ async function main() {
       return; // steering leaves the other controls faded
     }
     if (e.key.toLowerCase() === 'm') openMap();
+    else if (e.key.toLowerCase() === 'r') toTheTop();
     else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
       e.preventDefault();
       togglePlay();
@@ -657,7 +809,8 @@ async function main() {
   for (const kind of ['pointermove', 'pointerdown', 'focusin']) addEventListener(kind, wake);
 
   // ---- Every frame ----
-  usePath(traced ?? trails.ridgeRun);
+  usePath(traced ?? run.line);
+  showRun();
   place(0);
   addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
   await applySettings();
@@ -680,7 +833,7 @@ async function main() {
     const seen = place(dt);
     scene.render(seen, calmMotion && !playing ? 0 : dt, own()); // with reduced motion, a pause stops everyone else too
     const edge = steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
-    sound.follow(playing && !scrubbing ? ride.v : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(steering && free.air > 0));
+    sound.follow(playing && !scrubbing ? ride.v : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(steering && free.air > 0), steering && playing && !scrubbing ? free.skid : 0);
     showPlace();
     const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
     if (ratio !== scene.pixelRatio) {
@@ -697,7 +850,7 @@ async function main() {
   setTimeout(() => ($('opening').hidden = $('opening').classList.contains('gone')), 800);
   wake();
   if (checking)
-    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get settings() { return settings; }, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, runs, get settings() { return settings; }, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
 }
 

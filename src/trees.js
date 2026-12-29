@@ -251,14 +251,14 @@ export class Trees {
   }
 
   /** light: the scene's shared shading pieces. Returns what to add to the scene. */
-  build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow, curve }) {
+  build({ toSun, sunlight, around, throughAir, lightAt, groundHeight, snow, curve, settled }) {
     this.buildShade(groundHeight);
     const group = new THREE.Group();
     const last = DETAIL.length - 1;
     const every = KINDS.map((_, kind) => this.kind.reduce((n, k) => n + (k === kind), 0));
     // From far off all kinds look alike, so the last level draws them with one shape.
     this.levels = DETAIL.map((detail, level) => {
-      const material = this.material(detail, level === last, { toSun, sunlight, around, throughAir, lightAt, snow, curve });
+      const material = this.material(detail, level === last, { toSun, sunlight, around, throughAir, lightAt, snow, curve, settled });
       const sets = (level === last ? KINDS.slice(0, 1) : KINDS).map((kind, k) => {
         const geometry = shape(detail, kind);
         const room = level === last ? this.count : Math.min(every[k], detail.room);
@@ -275,7 +275,7 @@ export class Trees {
     return group;
   }
 
-  material(detail, mixed, { toSun, sunlight, around, throughAir, lightAt, snow, curve }) {
+  material(detail, mixed, { toSun, sunlight, around, throughAir, lightAt, snow, curve, settled }) {
     const listed = attribute('tree', 'float');
     const number = floor(listed.div(THINNED));
     const thinned = listed.sub(number.mul(THINNED));
@@ -332,6 +332,7 @@ export class Trees {
       const plain = smoothstep(0.3, 0.6, lies.add(luck.mul(0.5)).sub(0.25)).mul(0.62);
       const far = smoothstep(140, 380, distance);
       const white = mix(mix(dusted, plain, detail.needles ? settle : 1), up.mul(0.1).add(0.05), far)
+        .add(settled.mul(mix(up.mul(0.35).add(0.35), float(0.12), far))).min(1)
         .mul(under.oneMinus()).mul(0.85);
       const green = mix(vec3(...NEEDLES), vec3(...PINE), pine).mul(own.mul(0.6).add(0.7)).mul(rough.mul(0.8).add(0.6));
       const colour = mix(mix(green, vec3(...snow), white), mix(vec3(...BARK), vec3(...GREY), bare), max(branch.z, bare));

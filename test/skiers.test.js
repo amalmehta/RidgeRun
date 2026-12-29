@@ -12,7 +12,8 @@ const step = (skiers) => ({ place: skiers.place.array, count: skiers.people.leng
 function crowd() {
   const skiers = new Skiers(runs, line, wide, (x, z) => -z * 0.2, open);
   const attribute = () => ({ array: new Float32Array(CROWD * 4), needsUpdate: false });
-  Object.assign(skiers, { place: attribute(), pose: attribute(), figures: { geometry: {} }, shadows: { geometry: {} } });
+  const body = () => ({ geometry: { attributes: { place: attribute(), stance: attribute(), style: attribute() } } });
+  Object.assign(skiers, { place: attribute(), figures: body(), boarders: body(), shadows: { geometry: {} } });
   const path = [];
   for (let i = 1; i < line.length; i++) for (let k = 0; k < 50; k++) path.push([0, 1].map((c) => line[i - 1][c] + ((line[i][c] - line[i - 1][c]) * k) / 50));
   skiers.setOut(path);
@@ -73,4 +74,19 @@ test('a path that leaves no room gets fewer skiers, not a crash', () => {
   skiers.setOut([[0, 0]]);
   assert.equal(skiers.people.length, 0);
   skiers.step(0.1, { x: 0, z: 0 });
+});
+
+test('when a course goes up, those out of its way stay and newcomers appear out of sight', () => {
+  const { skiers, path } = crowd();
+  const before = new Map(skiers.people.map((p) => [p, [p.x, p.z]]));
+  const lane = skiers.people[0].line;
+  const eye = { x: skiers.people[1].x, z: skiers.people[1].z };
+  skiers.setOut([...path, ...lane], { eye });
+  assert.ok(![...before.keys()].slice(0, 1).some((p) => skiers.people.includes(p)));
+  assert.ok(skiers.people.some((p) => before.has(p)));
+  skiers.people.forEach((p, i) => {
+    assert.equal(p.i, i);
+    if (before.has(p)) assert.deepEqual([p.x, p.z], before.get(p));
+    else assert.ok(Math.hypot(p.x - eye.x, p.z - eye.z) > 350);
+  });
 });

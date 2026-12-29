@@ -1,9 +1,10 @@
 // People standing about, and the things round them: decks, tables, ski racks and signs at the lodges, and lift lines.
 // Where the lodges and lifts are is mapped. Everything here is invented.
 import * as THREE from 'three/webgpu';
-import { attribute, mix, normalLocal, positionGeometry, uniform, varying, vec3 } from 'three/tsl';
-import { GAUGE, jacketOf } from './lifts.js';
+import { attribute, normalLocal, positionGeometry, uniform, varying, vec3 } from 'three/tsl';
+import { GAUGE } from './lifts.js';
 import { Shape, painted } from './painted.js';
+import { clothes, figure } from './people.js';
 
 const DEEP = 5; // metres a deck reaches out from the door
 const [TREAD, RISE] = [0.28, 0.2]; // metres along and down for each step
@@ -178,8 +179,7 @@ export class Life {
     this.now = uniform(0);
   }
 
-  /** figure(skis): the shape of a person, from skiers.js. */
-  build(light, figure) {
+  build(light) {
     const group = new THREE.Group();
     const things = new THREE.Mesh(
       furnish(this.decks, this.lodges, this.heightAt).geometry(THREE.BufferGeometry),
@@ -204,12 +204,12 @@ export class Life {
       const sway = this.now.mul(stance.x.mul(0.5).add(0.35)).add(stance.x.mul(40)).sin();
       const yaw = at.w.add(sway.mul(0.14));
       const turned = (v) => vec3(v.x.mul(yaw.cos()).sub(v.z.mul(yaw.sin())), v.y, v.x.mul(yaw.sin()).add(v.z.mul(yaw.cos())));
-      const paint = varying(attribute('paint', 'vec4'), `v${name}Paint`);
       const leaning = vec3(positionGeometry.y.mul(sway).mul(0.02), 0, 0);
       const mesh = new THREE.Mesh(g, painted(name, {
         place: turned(positionGeometry.add(leaning).mul(stance.y)).add(at.xyz),
         facing: turned(normalLocal),
-        colour: mix(paint.rgb, varying(jacketOf(stance.x), `v${name}Jacket`), paint.w),
+        colour: clothes(name, stance.x),
+        settles: 0.5,
       }, light));
       group.add(mesh);
       return { list, fill, g, mesh };

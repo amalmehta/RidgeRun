@@ -23,11 +23,11 @@ function filter(context, type, frequency, Q = 0.7) {
 
 /**
  * What to play: speed in metres per second, how hard the skis are turning, 0 to 1, whether it is snowing, how near a
- * lift tower is, 0 to 1, and whether the skis are on the snow.
+ * lift tower is, 0 to 1, whether the skis are on the snow, and how fast they slide sideways, in metres per second.
  */
-export function mix(speed, edge, snowing = false, lift = 0, touching = true) {
+export function mix(speed, edge, snowing = false, lift = 0, touching = true, skid = 0) {
   const v = Math.min(1, Math.max(0, speed / LOUDEST));
-  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) : 0, lift: 0.09 * Math.min(1, Math.max(0, lift)) };
+  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) : 0, lift: 0.09 * Math.min(1, Math.max(0, lift)), scrape: touching ? 0.2 * Math.min(1, Math.max(0, skid - 0.4) / 4) : 0 };
 }
 
 /** The sounds, wired up. Returns a function that sets them for a speed and turn. */
@@ -69,6 +69,10 @@ export function play(context, out) {
   wheels.start();
   noise(context, 2.9).connect(filter(context, 'bandpass', 420, 1.6)).connect(rattle).connect(lift);
   lift.connect(out);
+  // Skis scraping sideways: lower and rougher than running straight.
+  const scrape = context.createGain();
+  scrape.gain.value = 0;
+  noise(context, 3.1).connect(filter(context, 'bandpass', 720, 0.9)).connect(scrape).connect(out);
   return (...heard) => {
     const to = mix(...heard);
     const now = context.currentTime;
@@ -76,10 +80,38 @@ export function play(context, out) {
     whistle.frequency.setTargetAtTime(to.pitch, now, 0.25);
     skis.gain.setTargetAtTime(to.skis, now, 0.08);
     lift.gain.setTargetAtTime(to.lift, now, 0.2);
+    scrape.gain.setTargetAtTime(to.scrape, now, 0.05);
   };
 }
 
+/** A short burst of noise that dies away: `loud` 0 to 1, over `seconds`, below `pitch`. */
+function burst(context, out, loud, seconds, pitch) {
+  const now = context.currentTime;
+  const gain = context.createGain();
+  gain.gain.setValueAtTime(loud, now);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + seconds);
+  const source = noise(context, seconds);
+  source.connect(filter(context, 'lowpass', pitch)).connect(gain).connect(out);
+  source.stop(now + seconds);
+}
+
+/** One soft note. */
+function note(context, out, pitch, loud, seconds, after = 0) {
+  const start = context.currentTime + after;
+  const [tone, gain] = [context.createOscillator(), context.createGain()];
+  tone.type = 'sine';
+  tone.frequency.value = pitch;
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(loud, start + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
+  tone.connect(gain).connect(out);
+  tone.start(start);
+  tone.stop(start + seconds);
+}
+
 export class Sound {
+  last = -1; // when the last knock was, so that a run of bumps doesn't rattle
+
   on = false;
 
   /** False too while a browser is still holding the sound back for a click it accepts. */
@@ -101,6 +133,27 @@ export class Sound {
   /** Quiet while the page is out of sight, when no frames run to steer the sound. */
   hush(hidden) {
     if (this.on) this.context[hidden ? 'suspend' : 'resume']();
+  }
+
+  /** Something hit, or a hard landing: 0 to 1. light: a pole, not a body. */
+  knock(hard, light = false) {
+    if (!this.playing || this.context.currentTime - this.last < 0.12) return;
+    this.last = this.context.currentTime;
+    const out = this.context.destination;
+    burst(this.context, out, 0.25 + 0.6 * hard, light ? 0.07 : 0.16 + 0.12 * hard, light ? 2600 : 240 + 260 * hard);
+    if (!light) note(this.context, out, 62, 0.35 * hard + 0.05, 0.22);
+  }
+
+  /** A fall: a long slide through the snow. */
+  slide() {
+    if (this.playing) burst(this.context, this.context.destination, 0.4, 1.3, 1500);
+  }
+
+  /** What the course says, as in Race.step(). */
+  chime(says) {
+    if (!this.playing) return;
+    const notes = { started: [[660, 0.09, 0.25]], passed: [[880, 0.035, 0.12]], missed: [[196, 0.1, 0.35]], finished: [[660, 0.09, 0.3], [880, 0.09, 0.5, 0.16]] }[says];
+    for (const [pitch, loud, seconds, after] of notes ?? []) note(this.context, this.context.destination, pitch, loud, seconds, after);
   }
 
   /** Takes what mix() does. */

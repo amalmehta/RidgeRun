@@ -19,6 +19,7 @@ Open the address it prints in Chrome, Edge or Safari.
 | Pause or play | Space |
 | Look around | Drag, or the arrow keys |
 | Jump along the run | Click or drag the slope profile at the bottom |
+| Go back to the top | R, or **Back to the top** at the bottom of a run |
 | Open the map | M |
 | Open settings | ⌘, |
 
@@ -32,31 +33,46 @@ Press **Ski it yourself**, above the play button. The same button gives the ride
 | Brake | ↓ or S | Pull down |
 | Push off, or tuck when fast | ↑ or W | Push up |
 
-Turning across the slope slows you down too. Drag with a mouse to look around. You can ski anywhere in the detailed snow, about 2.5 × 2.1 km; trees, towers, lodges and people are solid. Clicking the slope profile puts you back on the run.
+Turning across the slope slows you down too. Drag with a mouse to look around. You can ski anywhere in the detailed snow, about 2.5 × 2.1 km; trees, towers, lodges and people are solid. Hit one hard, or land hard, and you fall; you are up again in about three seconds. Clicking the slope profile puts you back on the run.
+
+### Timed gates
+
+1. Press **Set timed gates**, then **Ski it yourself**.
+2. Ski through the start. The clock runs until the finish.
+3. Pass between the two flags of each gate. A miss adds 3 seconds.
+
+Your best time for each run stays in your browser. Moving along the slope profile starts the race again.
+
+### Phones and tablets
 
 On a phone or tablet, use the buttons instead of keys. Drag with one finger to look around. On the map, pinch to zoom and tap to place points. The screen stays on while the ride is moving.
 
 In Settings you can also choose:
 
 - **Guided ride swings through turns:** turns and changes of speed, or a steady glide when off.
-- **Wind and ski sounds:** off until you turn them on.
+- **Steering, when you ski it yourself:** relaxed (gentle, and you never fall), balanced or lively.
+- **Wind and ski sounds:** off until you turn them on. Includes landings, falls, scraping skis and the gates.
 - **Time of day:** morning, midday or near sunset.
-- **Weather:** clear, or snowing with grey light and short views.
+- **Weather:** clear, or snowing with grey light and short views. Snow builds up on roofs, decks, stairs and branches over about two minutes.
 
 The controls fade after four seconds. Move the mouse, or tap, to bring them back.
+
+## Choosing a run
+
+Press M, then click a run on the map or pick one from the list, and press **Ride from the top**. Only the parts of runs inside the detailed snow are offered, so some start or end short of the real ones.
 
 ## Tracing your own path
 
 1. Press M, then **Trace a new path**.
 2. Click down the slope. Drag a point to move it; ⌘Z removes the last one.
-3. Press **Ride this path**.
+3. Press **Ride from the top**. **Cancel** gives up on it.
 
-The path is kept in your browser. **Use the mapped Ridge Run** goes back to the original.
+The path is kept in your browser. It stays in the list as **A path of your own** until you trace another.
 
 ## Checks
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests the ride, ground, trees, lodges, lifts, other skiers, steering, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
+| `npm test` | Tests the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

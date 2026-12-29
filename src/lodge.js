@@ -11,6 +11,7 @@ const NEARBY = 300; // metres outside the lidar area within which a building is 
 const PITCH = 0.62; // rise of the roof per metre across
 const EAVES = 0.7; // metres the roof reaches past the walls
 const SNOW_DEPTH = 0.4; // metres on the roof
+const DEEPER = 0.3; // metres added while it snows
 const [WALL, WOOD, WHITE, STONE] = [0, 1, 2, 3];
 const TIMBER = [[0.17, 0.095, 0.05], [0.25, 0.15, 0.085], [0.13, 0.1, 0.075], [0.2, 0.075, 0.045]];
 const ROCK = [0.2, 0.19, 0.175];
@@ -60,8 +61,8 @@ export function shapeLodges(lodges) {
     const { long, wide, eave, ridge, deep, own } = lodge;
     const [c, s] = [Math.cos(lodge.angle), Math.sin(lodge.angle)];
     const storey = eave / Math.max(1, Math.round(eave / 3));
-    /** A flat face with corners in order round it. `out` is any direction leaving the building. */
-    const face = (corners, kind, out, wall) => {
+    /** A flat face with corners in order round it. `out` is any direction leaving the building. `rises` says which corners go up as snow settles. */
+    const face = (corners, kind, out, wall, rises) => {
       const [p, q, r] = corners.map((v) => new THREE.Vector3(...v));
       const n = q.clone().sub(p).cross(r.clone().sub(p)).normalize();
       const list = n.dot(new THREE.Vector3(...out)) < 0 ? (n.negate(), [...corners].reverse()) : corners;
@@ -69,18 +70,21 @@ export function shapeLodges(lodges) {
         for (const [x, y, z] of [list[0], list[k - 1], list[k]]) {
           position.push(lodge.x + x * c - z * s, lodge.y + y, lodge.z + x * s + z * c);
           normal.push(n.x * c - n.z * s, n.y, n.x * s + n.z * c);
-          surface.push(kind, wall ? wall.along(x, z) : 0, y, wall?.gap ?? 0);
+          surface.push(kind, wall ? wall.along(x, z) : 0, y, wall?.gap ?? (rises?.(y, z) ? 1 : 0));
           about.push(storey, eave, wall?.door ?? 0, own);
         }
     };
     /** A bar along x whose end has these [z, y] corners. */
     const bar = (end, from, to, kind) => {
+      // The first two corners are the lower ones; only snow's upper side rises.
+      const top = end.slice(2);
+      const rises = kind === WHITE ? (y, z) => top.some((p) => p[0] === z && p[1] === y) : null;
       const [mz, my] = [0, 1].map((k) => end.reduce((sum, p) => sum + p[k], 0) / end.length);
       end.forEach(([z, y], k) => {
         const [z2, y2] = end[(k + 1) % end.length];
-        face([[from, y, z], [to, y, z], [to, y2, z2], [from, y2, z2]], kind, [0, (y + y2) / 2 - my, (z + z2) / 2 - mz]);
+        face([[from, y, z], [to, y, z], [to, y2, z2], [from, y2, z2]], kind, [0, (y + y2) / 2 - my, (z + z2) / 2 - mz], null, rises);
       });
-      for (const [x, way] of [[from, -1], [to, 1]]) face(end.map(([z, y]) => [x, y, z]), kind, [way, 0, 0]);
+      for (const [x, way] of [[from, -1], [to, 1]]) face(end.map(([z, y]) => [x, y, z]), kind, [way, 0, 0], null, rises);
     };
     const [l, w] = [long / 2, wide / 2];
     const windows = (size) => size / Math.max(1, Math.floor((size - 1) / 3));
@@ -102,16 +106,18 @@ export function shapeLodges(lodges) {
 }
 
 /** light: the scene's shared shading pieces, with the trees' shadow map. */
-export function buildLodges(lodges, { toSun, sunlight, around, throughAir, lightAt, skyColour, groundHeight, trees, snow, curve }) {
+export function buildLodges(lodges, { toSun, sunlight, around, throughAir, lightAt, skyColour, groundHeight, trees, snow, curve, settled }) {
   const g = new THREE.BufferGeometry();
   for (const [name, list] of Object.entries(shapeLodges(lodges))) g.setAttribute(name, new THREE.Float32BufferAttribute(list, name === 'position' || name === 'normal' ? 3 : 4));
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   const away = positionGeometry.xz.sub(cameraPosition.xz);
-  m.positionNode = vec3(positionGeometry.x, positionGeometry.y.sub(dot(away, away).mul(curve)), positionGeometry.z);
+  const made = varying(attribute('surface', 'vec4'), 'vLodgeMade');
+  const type = attribute('surface', 'vec4');
+  const risen = select(abs(type.x.sub(WHITE)).lessThan(0.5), type.w.mul(settled).mul(DEEPER), float(0));
+  m.positionNode = vec3(positionGeometry.x, positionGeometry.y.add(risen).sub(dot(away, away).mul(curve)), positionGeometry.z);
   const point = varying(m.positionNode, 'vLodge');
   const place = varying(positionGeometry, 'vLodgePlace');
   const facing = varying(attribute('normal', 'vec3'), 'vLodgeFacing');
-  const made = varying(attribute('surface', 'vec4'), 'vLodgeMade');
   const about = varying(attribute('about', 'vec4'), 'vLodgeAbout');
   const flatLight = varying(lightAt(positionGeometry.xz), 'vLodgeLight');
   m.colorNode = Fn(() => {

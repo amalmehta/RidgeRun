@@ -1,13 +1,13 @@
 // Other people skiing the mapped runs. All of them are invented: who they are, where on each run they ski and how
 // fast. They keep clear of the ride's own path, the trees, the lodges and the lift towers.
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, cameraPosition, clamp, float, max, mix, normalLocal, positionGeometry, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl';
-import { jacketOf } from './lifts.js';
-import { Shape, painted } from './painted.js';
+import { Fn, attribute, cameraPosition, clamp, float, max, positionGeometry, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { painted } from './painted.js';
 import { Ride, blur, curveThrough, resample, wrap } from './path.js';
+import { boarder, clothes, figure, posed } from './people.js';
 
 export const CROWD = 44; // how many skiers there are
-const ON_THE_RUN = 16; // of them, how many ski the rider's own run
+const ON_THE_RUN = 16; // of them, how many ski alongside the rider
 export const CLEAR = 3.6; // metres from the ride's path that nobody skis within
 const SHORTEST = 160; // metres; a stretch shorter than this isn't worth skiing
 const OUT_OF_SIGHT = 350; // metres from the rider at which someone may leave or appear unseen
@@ -116,24 +116,13 @@ function ready(line, speed) {
   return { line, heading: smooth, lean };
 }
 
-/** A standing skier, 1.75 m tall, feet at the origin, facing -z, knees bent. skis: false for someone who has left theirs, and their poles, outside. */
-export const figure = (skis = true) => {
-  const [jacket, trousers, dark, ski] = [[1, 1, 1, 1], [0.05, 0.055, 0.07], [0.03, 0.03, 0.035], [0.4, 0.09, 0.05]];
-  const s = new Shape();
-  for (const x of [-0.14, 0.14]) {
-    if (skis) s.box([x, 0.03, -0.08], [0.09, 0.025, 1.66], ski).box([x, 0.07, -0.95], [0.085, 0.02, 0.16], ski, new THREE.Matrix4().makeRotationX(0.45));
-    s.box([x, 0.17, 0.02], [0.11, 0.26, 0.3], dark);
-    s.bar([x, 0.28, 0], [x, 0.55, -0.17], 0.075, trousers, 6, 0.085).bar([x, 0.55, -0.17], [x * 0.75, 0.88, 0.1], 0.088, trousers, 6, 0.105);
-  }
-  s.bar([0, 0.84, 0.1], [0, 1.36, -0.1], 0.17, jacket, 8, 0.2).ball([0, 1.38, -0.11], 0.2, jacket, [1.12, 0.5, 0.85]);
-  s.ball([0, 1.61, -0.16], 0.135, dark).box([0, 1.61, -0.28], [0.17, 0.075, 0.05], [0.25, 0.13, 0.03]);
-  for (const x of [-1, 1]) {
-    s.bar([x * 0.23, 1.36, -0.1], [x * 0.34, 1.1, -0.2], 0.06, jacket, 6).bar([x * 0.34, 1.1, -0.2], [x * 0.3, 1.02, -0.47], 0.052, jacket, 6);
-    s.ball([x * 0.3, 1.02, -0.5], 0.065, dark);
-    if (skis) s.bar([x * 0.3, 1.06, -0.5], [x * 0.42, 0.42, 0.42], 0.012, dark, 4);
-  }
-  return s;
-};
+/** Ways of skiing, and the share of people who ski each. crouch and wedge as in people.js; the rest in metres and metres per second. */
+const MANNERS = [
+  { share: 0.24, crouch: 0.12, wedge: 0.17, twist: 0.1, speed: [5, 7.5], sway: [2, 3.2], turn: [30, 44] }, // learning
+  { share: 0.38, crouch: 0.3, wedge: 0.02, twist: 0.55, speed: [8, 12], sway: [1.1, 2.4], turn: [24, 44] }, // easy-going
+  { share: 0.14, crouch: 0.75, wedge: 0, twist: 0.8, speed: [12.5, 15.5], sway: [0.8, 1.5], turn: [22, 32] }, // quick and low
+  { share: 0.24, crouch: 0.4, wedge: 0, twist: 0, speed: [8, 13], sway: [1.6, 2.6], turn: [28, 46], board: true },
+];
 
 export class Skiers {
   /** near: the area they may ski in. open(x, z): whether a spot is free of trees, lodges and towers. */
@@ -144,20 +133,28 @@ export class Skiers {
     this.people = [];
   }
 
-  /** Send everyone out again, clear of a path given as a list of points. Call when the ride's path changes. */
-  setOut(path) {
+  /**
+   * Send everyone out, clear of a path given as a list of points. line: the run to put company on; Ridge Run when left
+   * out. eye: where the rider is, to keep everyone not in the way and add others only out of sight.
+   */
+  setOut(path, { line: run = null, eye = null } = {}) {
+    const alongside = run ? resample(curveThrough(run), 2) : this.ridgeRun;
     let seed = 20260210;
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const taken = nearLine(path, CLEAR);
     const free = (x, z) => this.near.inset(x, z) > 12 && !taken(x, z) && this.open(x, z);
-    this.people = [];
+    this.people = eye ? this.people.filter((p) => !p.line.some(([x, z]) => taken(x, z))) : [];
+    this.people.forEach((p, i) => (p.i = i));
     for (let tries = 0; tries < CROWD * 12 && this.people.length < CROWD; tries++) {
       const here = this.people.length < ON_THE_RUN && tries < ON_THE_RUN * 8;
-      const line = here ? this.ridgeRun : this.runs[Math.floor(random() * this.runs.length)];
-      const sway = 1.1 + random() * 1.3;
+      const line = here ? alongside : this.runs[Math.floor(random() * this.runs.length)];
+      let pick = random();
+      const manner = MANNERS.find((m) => (pick -= m.share) < 0) ?? MANNERS[1];
+      const between = ([a, b]) => a + (b - a) * random();
+      const sway = between(manner.sway);
       const side = (random() < 0.5 ? -1 : 1) * (here ? 6.6 + random() * 3.4 : random() * 8);
-      const speed = 8 + random() * 6;
-      const stretch = openStretch(skiDown(line, side, sway, 24 + random() * 20, random() * 6.28), free);
+      const speed = between(manner.speed);
+      const stretch = openStretch(skiDown(line, side, sway, between(manner.turn), random() * 6.28), free);
       // Each stops somewhere of their own.
       const crowded = ([x, z]) => this.people.some((p) => Math.hypot(p.line.at(-1)[0] - x, p.line.at(-1)[1] - z) < 4);
       stretch.length = Math.max(0, stretch.length - Math.floor(random() * 40));
@@ -165,27 +162,26 @@ export class Skiers {
       if (stretch.length < SHORTEST) continue;
       const ride = new Ride(stretch.length - 1);
       const alone = ([x, z]) => this.people.every((p) => Math.hypot(p.x - x, p.z - z) > 6);
+      const hidden = ([x, z]) => !eye || Math.hypot(x - eye.x, z - eye.z) > OUT_OF_SIGHT;
       let spot;
       for (let k = 0; k < 12; k++) {
         ride.s = random() * ride.length * 0.95;
         spot = stretch[Math.floor(ride.s)];
-        if (alone(spot)) break;
+        if (alone(spot) && hidden(spot)) break;
       }
+      if (!hidden(spot)) continue;
       const next = stretch[Math.floor(ride.s) + 1];
       const [dx, dz] = [next[0] - spot[0], next[1] - spot[1]];
       ride.v = speed;
-      this.people.push({ i: this.people.length, x: spot[0], z: spot[1], dx, dz, v: speed, ...ready(stretch, speed), speed, ride, own: random(), tall: 0.93 + random() * 0.12 });
+      this.people.push({ i: this.people.length, x: spot[0], z: spot[1], dx, dz, v: speed, ...ready(stretch, speed), speed, ride, manner, board: Boolean(manner.board), own: random(), tall: 0.93 + random() * 0.12 });
     }
   }
 
   build(light) {
     const { toSun, around, throughAir, lightAt, groundHeight, trees, snow, curve, clearness } = light;
     const group = new THREE.Group();
-    const g = figure().geometry();
+    const [g, planks] = [figure().geometry(), boarder().geometry()];
     this.place = new THREE.InstancedBufferAttribute(new Float32Array((CROWD + 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
-    this.pose = new THREE.InstancedBufferAttribute(new Float32Array((CROWD + 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
-    g.setAttribute('place', this.place);
-    g.setAttribute('stance', this.pose);
     const at = attribute('place', 'vec4'); // x, y, z, heading
     const stance = attribute('stance', 'vec4'); // slope ahead, lean, own number, height
     const turned = (v) => {
@@ -193,9 +189,11 @@ export class Skiers {
       const tip = vec3(roll.x, roll.y.mul(stance.x.cos()).sub(roll.z.mul(stance.x.sin())), roll.y.mul(stance.x.sin()).add(roll.z.mul(stance.x.cos())));
       return vec3(tip.x.mul(at.w.cos()).sub(tip.z.mul(at.w.sin())), tip.y, tip.x.mul(at.w.sin()).add(tip.z.mul(at.w.cos())));
     };
-    const paint = varying(attribute('paint', 'vec4'), 'vSkierPaint');
-    const colour = mix(paint.rgb, varying(jacketOf(stance.z), 'vSkierJacket'), paint.w);
-    this.figures = new THREE.Mesh(g, painted('Skier', { place: turned(positionGeometry.mul(stance.w)).add(at.xyz), facing: turned(normalLocal), colour }, light));
+    const shape = posed(attribute('style', 'vec4'));
+    [this.figures, this.boarders] = [[g, 'Skier'], [planks, 'Boarder']].map(([body, name]) => {
+      for (const label of ['place', 'stance', 'style']) body.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 4), 4).setUsage(THREE.DynamicDrawUsage));
+      return new THREE.Mesh(body, painted(name, { place: turned(shape.place.mul(stance.w)).add(at.xyz).add(vec3(0, stance.y.abs().mul(0.15).add(0.045), 0)), facing: turned(shape.facing), colour: clothes(name, stance.z), settles: 0.25 }, light));
+    });
 
     // Each one's shadow: a soft strip laid along the snow, away from the sun.
     const strip = new THREE.InstancedBufferGeometry();
@@ -229,7 +227,7 @@ export class Skiers {
     })();
     this.shadows = new THREE.Mesh(strip, m);
     this.shadows.renderOrder = 1;
-    for (const mesh of [this.figures, this.shadows]) {
+    for (const mesh of [this.figures, this.boarders, this.shadows]) {
       mesh.frustumCulled = false;
       group.add(mesh);
     }
@@ -244,6 +242,7 @@ export class Skiers {
     const { people, heightAt } = this;
     const all = rider ? [...people, { i: -1, x: rider.x, z: rider.z, dx: Math.sin(rider.heading), dz: -Math.cos(rider.heading), v: rider.speed }] : people;
     const away = ([x, z]) => Math.hypot(x - eye.x, z - eye.z);
+    let [skis, boards] = [0, 0];
     people.forEach((p, i) => {
       const { line, heading, lean, ride } = p;
       if (ride.done && away(line.at(-1)) > OUT_OF_SIGHT && away(line[0]) > OUT_OF_SIGHT &&
@@ -259,10 +258,25 @@ export class Skiers {
       const [dx, dz] = [p.dx * 0.8, p.dz * 0.8];
       const [front, back] = [heightAt(x + dx, z + dz), heightAt(x - dx, z - dz)];
       this.place.array.set([x, (front + back) / 2, z, h], i * 4);
-      this.pose.array.set([Math.atan2(front - back, 1.6), on(lean) * Math.min(1, p.ride.v / p.speed), p.own, p.tall], i * 4);
+      const moving = Math.min(1, p.ride.v / p.speed);
+      const [bank, { crouch, wedge, twist }] = [on(lean) * moving, p.manner];
+      // How far the skis point off the way down the run, which the shoulders make up for.
+      p.off = (p.off ?? 0) + (bank * 1.6 - (p.off ?? 0)) * Math.min(1, dt * 3);
+      const { off } = p;
+      const body = {
+        place: this.place.array.subarray(i * 4, i * 4 + 4),
+        stance: [Math.atan2(front - back, 1.6), bank, p.own, p.tall],
+        // Lower through the turn, taller between turns, and upright when standing at the bottom.
+        style: [crouch * (0.35 + 0.65 * moving) + Math.abs(bank) * 0.7 * moving, wedge * (p.board ? 0 : 1), twist * off, p.board ? 0 : moving * Math.max(-1, Math.min(1, off * 2.2))],
+      };
+      const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
+      for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
     });
-    this.place.needsUpdate = this.pose.needsUpdate = true;
-    this.figures.geometry.instanceCount = people.length;
+    for (const [mesh, count] of [[this.figures, skis], [this.boarders, boards]]) {
+      mesh.geometry.instanceCount = count;
+      for (const label of ['place', 'stance', 'style']) mesh.geometry.attributes[label].needsUpdate = true;
+    }
+    this.place.needsUpdate = true;
     // The rider casts a shadow too, though there is no figure to see.
     if (rider) this.place.array.set([rider.x, heightAt(rider.x, rider.z), rider.z, rider.heading], people.length * 4);
     this.shadows.geometry.instanceCount = people.length + (rider ? 1 : 0);

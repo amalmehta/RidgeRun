@@ -12,9 +12,12 @@ src/
   lodge.js            the buildings beside the run, as timber lodges
   lifts.js            chairlifts: towers, ropes, moving chairs, stations
   skiers.js           other people skiing, clear of the ride
-  free.js             skiing it yourself: slope, grip, air, collisions
+  people.js           what skiers, snowboarders and guests look like
+  runs.js             which mapped runs can be ridden
+  gates.js            the timed slalom course and its clock
+  free.js             skiing it yourself: slope, grip, air, collisions, falls
   marks.js            fresh tracks, snow spray, your own skis
-  moguls.js           bumps on the steep black runs
+  moguls.js           bumps on the steep black runs, and their shadows
   life.js             decks, signs, ski racks, guests, lift lines
   painted.js          boxes and bars for lifts and people, and their paint
   weather.js          grey sky and falling snow
@@ -23,9 +26,9 @@ src/
   lod.js              which squares of ground to draw
   path.js             clicked points to camera move; ski turns, pace, turn toward the lake
   sky.js              light-scattering physics
-  sound.js            wind and ski sounds, made as they play
+  sound.js            wind, skis, thumps and gates, made as they play
   sharpness.js        pixels drawn, to stay smooth
-  map.js              trail map and tracing
+  map.js              trail map, choosing runs and tracing
   style.css
 tools/
   build_terrain.py    USGS and OpenStreetMap to public/data

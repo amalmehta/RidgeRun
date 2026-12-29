@@ -19,7 +19,7 @@
       <header>
         <img src="./icon.svg" alt="" width="34" height="34" />
         <h1>Ridge Run</h1>
-        <p>Heavenly, Lake Tahoe</p>
+        <p id="where">Heavenly, Lake Tahoe</p>
       </header>
 
       <nav aria-label="Views and settings">
@@ -33,7 +33,11 @@
         </button>
       </nav>
 
-      <button id="steer" type="button">Ski it yourself</button>
+      <div id="skiing">
+        <button id="steer" type="button">Ski it yourself</button>
+        <button id="gates" type="button">Set timed gates</button>
+        <button id="top" type="button" hidden>Back to the top</button>
+      </div>
 
       <section id="ride" aria-label="Ride controls">
         <button id="play" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button>
@@ -51,10 +55,22 @@
       <p id="coach" role="status"></p>
     </div>
 
+    <div id="race" hidden>
+      <div id="clock"></div>
+      <p id="race-facts"></p>
+    </div>
+
     <aside id="settings" hidden aria-label="Settings">
       <h2>Settings</h2>
       <label>Guided speed <output id="speed-value"></output><input id="speed" type="range" min="20" max="90" step="5" /></label>
       <label class="check"><input id="ski" type="checkbox" /> Guided ride swings through turns, faster on steep snow</label>
+      <label>Steering, when you ski it yourself
+        <select id="steering">
+          <option value="relaxed">Relaxed: gentle turns, no falls</option>
+          <option value="balanced">Balanced</option>
+          <option value="lively">Lively: quick, tight turns</option>
+        </select>
+      </label>
       <label class="check"><input id="sound" type="checkbox" /> Wind and ski sounds</label>
       <label>Time of day <output id="time-says" role="status"></output>
         <select id="time">
@@ -82,26 +98,27 @@
         <summary>What's real here</summary>
         <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, where each tree near the run stood in 2022 with its height and width, the height of most of the lift towers, and where the sun stands at each time of day on 10 February.</p>
         <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics. Beyond about 500 m from the run, the forest follows a 2021 map of tree cover: the right amount of forest in each place, but not the actual trees. South Lake Tahoe's buildings are plain boxes on their mapped outlines. The hotels at Stateline have measured heights; most other heights are guesses.</p>
-        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the lodges' decks and signs, and everyone you see. When you ski it yourself, the slopes and gravity are real, but grip and drag are set by feel. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the timed gates, the lodges' decks and signs, how fast snow settles on things, and everyone you see. When you ski it yourself, the slopes and gravity are real, but grip and drag are set by feel. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
         <p>Elevation and trees: U.S. Geological Survey, 3D Elevation Program. Distant forest: USDA Forest Service and the National Land Cover Database. Runs, lifts, buildings and roads: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
       </details>
       <details>
         <summary>What's stored</summary>
-        <p>Your path and settings, in this browser only. Nothing is sent anywhere.</p>
-        <button id="forget" type="button">Delete my path and settings</button>
+        <p>Your path, chosen run, best times and settings, in this browser only. Nothing is sent anywhere.</p>
+        <button id="forget" type="button">Delete my path, times and settings</button>
       </details>
       <p><a id="feedback" href="https://github.com/amalmehta/RidgeRun/issues/new" target="_blank" rel="noreferrer">Send feedback</a></p>
     </aside>
 
     <section id="map" hidden aria-label="Trail map">
-      <canvas id="map-canvas" aria-label="Map of Ridge Run. Click to place path points."></canvas>
+      <canvas id="map-canvas" aria-label="Map of the runs. Click a run to choose it, or trace a path and click to place its points."></canvas>
       <div id="map-bar">
         <p id="map-says" role="status"></p>
         <div>
+          <select id="run" aria-label="Run to ride"></select>
           <button id="undo" type="button">Undo point</button>
-          <button id="use-mapped" type="button">Use the mapped Ridge Run</button>
+          <button id="use-mapped" type="button">Cancel</button>
           <button id="trace" type="button">Trace a new path</button>
-          <button id="ride-path" class="main" type="button">Ride this path</button>
+          <button id="ride-path" class="main" type="button">Ride from the top</button>
         </div>
       </div>
       <button id="close-map" type="button">Back to the ride</button>

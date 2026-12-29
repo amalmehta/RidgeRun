@@ -18,6 +18,12 @@ const SOFT = 0.35; // metres per second
 const STEP = 1 / 120; // seconds
 export const MARGIN = 45; // metres inside the edge of the detailed snow at which the skiing stops
 const BODY = 0.45; // metres round a skier
+const CRASH = 6.5; // metres per second into something solid that knocks one over
+const SLAM = 8.5; // metres per second down onto the snow that does
+const DOWN = 1.7; // seconds spent in the snow
+const UP = 1.1; // seconds getting up again
+/** How the skis answer: turning force, quickest turn, and seconds to get onto an edge. A relaxed skier never falls. */
+export const FEEL = { relaxed: { carve: 0.72, pivot: 0.75, lag: 0.24, falls: false }, balanced: { carve: 1, pivot: 1, lag: 0.16, falls: true }, lively: { carve: 1.3, pivot: 1.35, lag: 0.1, falls: true } };
 
 /** Everything solid a skier can run into, looked up by place. trees: hidden ones don't count. posts: [{x, z, room}]. boxes: [{x, z, angle, long, wide}]. */
 export function solids(trees, posts, boxes) {
@@ -59,14 +65,14 @@ export function solids(trees, posts, boxes) {
 export class FreeSki {
   /** heightAt(x, z): the snow. touching(x, z): from solids(). inset(x, z): metres in from the edge of the detailed snow. */
   constructor(heightAt, touching, inset) {
-    Object.assign(this, { heightAt, touching, inset });
+    Object.assign(this, { heightAt, touching, inset, feel: FEEL.balanced });
     this.start(0, 0, 0, 0);
   }
 
   /** Stand at (x, z) facing `heading` (clockwise from north), already moving at `speed`. */
   start(x, z, heading, speed = 0) {
     const y = this.heightAt(x, z);
-    Object.assign(this, { x, z, y, heading, vx: Math.sin(heading) * speed, vz: -Math.cos(heading) * speed, vy: 0, edge: 0, skid: 0, air: 0, hit: 0, atEdge: false, left: 0 });
+    Object.assign(this, { x, z, y, heading, vx: Math.sin(heading) * speed, vz: -Math.cos(heading) * speed, vy: 0, edge: 0, skid: 0, air: 0, hit: 0, thump: 0, fallen: 0, side: 1, atEdge: false, left: 0 });
     this.vy = this.climb(this.vx, this.vz);
     this.eye = y + EYE;
     this.eyeSpeed = this.sinking = this.vy;
@@ -75,6 +81,37 @@ export class FreeSki {
 
   get speed() {
     return Math.hypot(this.vx, this.vz);
+  }
+
+  /** How far over one is, 0 standing to 1 lying in the snow. */
+  get lying() {
+    if (!this.fallen) return 0;
+    const t = this.fallen > UP ? (DOWN + UP - this.fallen) / 0.35 : this.fallen / UP;
+    const c = Math.min(1, Math.max(0, t));
+    return c * c * (3 - 2 * c);
+  }
+
+  /** Over one goes. away: a direction clear of what was hit, if anything was. */
+  fall(away) {
+    if (this.fallen || !this.feel.falls) return;
+    this.fallen = DOWN + UP;
+    this.side = this.edge < 0 ? -1 : 1;
+    this.away = away;
+  }
+
+  /** Where to face on getting up: down the slope, but not back into what was hit. */
+  rise() {
+    const [gx, gz] = this.slope();
+    const steep = Math.hypot(gx, gz);
+    if (steep < 0.01 && !this.away) return this.heading;
+    let [dx, dz] = steep < 0.01 ? [0, 0] : [-gx / steep, -gz / steep];
+    const { away } = this;
+    if (away) {
+      const into = dx * away[0] + dz * away[1];
+      // Along the slope past it, and a little away.
+      if (into < 0.3) [dx, dz] = [dx + away[0] * (0.5 - into), dz + away[1] * (0.5 - into)];
+    }
+    return Math.atan2(dx, -dz);
   }
 
   /** How steeply the snow rises to the east and south, over the length of a ski. */
@@ -96,7 +133,7 @@ export class FreeSki {
 
   /** steer: -1 left to 1 right. brake: 0 to 1. push: poling when slow, a tuck when fast. people: others to bump into. */
   step(dt, { steer = 0, brake = 0, push = false } = {}, people = []) {
-    this.hit = 0;
+    this.hit = this.thump = 0;
     this.left += Math.min(dt, 0.1);
     while (this.left >= STEP) {
       this.left -= STEP;
@@ -106,10 +143,17 @@ export class FreeSki {
   }
 
   tick(dt, steer, brake, push, people) {
-    this.edge += (steer - this.edge) * (1 - Math.exp(-dt / 0.16));
+    const { carve, pivot, lag } = this.feel;
+    if (this.fallen) {
+      this.fallen = Math.max(0, this.fallen - dt);
+      [steer, brake, push] = [0, 1, false];
+      // Swings round to face the way out while getting up.
+      if (this.fallen < UP + 0.4) this.heading = wrap(this.heading + wrap(this.rise() - this.heading) * (1 - Math.exp(-dt / 0.3)));
+    }
+    this.edge += (steer - this.edge) * (1 - Math.exp(-dt / lag));
     const flying = this.air > 0;
     const quick = this.speed;
-    this.heading = wrap(this.heading + this.edge * Math.min(PIVOT, CARVE / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (flying ? 0.5 : 1) * dt);
+    this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve) / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (flying ? 0.5 : 1) * dt);
     const [dx, dz] = [Math.sin(this.heading), -Math.cos(this.heading)];
     if (!flying) {
       const [gx, gz] = this.slope();
@@ -146,7 +190,10 @@ export class FreeSki {
       const climb = this.climb(this.vx, this.vz);
       if (climb > this.vy) {
         // Snow can push up, never pull down, and being thrown about costs speed.
-        const keep = 1 - Math.min(0.3, Math.max(0, climb - this.vy - SOFT) * THUMP);
+        const knock = climb - this.vy;
+        const keep = 1 - Math.min(0.3, Math.max(0, knock - SOFT) * THUMP);
+        this.thump = Math.max(this.thump, knock);
+        if (knock > SLAM) this.fall();
         this.vx *= keep;
         this.vz *= keep;
         this.vy = climb;
@@ -156,10 +203,11 @@ export class FreeSki {
 
     // The head rides on bent legs: a spring that follows the slope but not every bump.
     this.sinking += (this.vy - this.sinking) * (1 - Math.exp(-dt / 0.25));
-    const want = this.y + EYE - 0.16 * Math.abs(this.edge) * Math.min(1, quick / 8);
+    const { lying } = this;
+    const want = this.y + EYE - 1.05 * lying - 0.16 * Math.abs(this.edge) * Math.min(1, quick / 8);
     this.eyeSpeed += ((want - this.eye) * 80 + (this.sinking - this.eyeSpeed) * 17) * dt;
     this.eye += this.eyeSpeed * dt;
-    const [low, high] = [ground + 0.95, this.y + 2.2];
+    const [low, high] = [ground + 0.95 - 0.5 * lying, this.y + 2.2];
     if (this.eye < low || this.eye > high) {
       this.eye = Math.min(Math.max(this.eye, low), Math.max(low, high));
       this.eyeSpeed = this.sinking;
@@ -168,15 +216,17 @@ export class FreeSki {
 
   /** Out of anything solid, losing the speed into it and most of the rest. */
   bump(people) {
-    const away = (nx, nz, deep) => {
+    // solid: false for the edge of the detailed snow, which nobody can see and so nobody should fall over.
+    const away = (nx, nz, deep, solid = true) => {
       this.x += nx * deep;
       this.z += nz * deep;
       const into = -(this.vx * nx + this.vz * nz);
       if (into <= 0) return;
       this.vx += into * nx;
       this.vz += into * nz;
-      if (into < 1) return;
+      if (into < 1 || !solid) return;
       this.hit = Math.max(this.hit, into);
+      if (into > CRASH) this.fall([nx, nz]);
       this.vx *= 0.4;
       this.vz *= 0.4;
     };
@@ -192,13 +242,13 @@ export class FreeSki {
       const nx = Math.sign(this.inset(this.x + 1, this.z) - this.inset(this.x - 1, this.z));
       const nz = Math.sign(this.inset(this.x, this.z + 1) - this.inset(this.x, this.z - 1));
       const long = Math.hypot(nx, nz) || 1;
-      away(nx / long, nz / long, MARGIN - inside);
+      away(nx / long, nz / long, MARGIN - inside, false);
     }
   }
 
   /** What the camera needs, as RidePath.at() gives it. */
   pose(out = {}) {
-    const { x, z, eye, heading, pitch, edge, speed } = this;
-    return Object.assign(out, { x, z, y: eye, ground: this.heightAt(x, z), heading, pitch, roll: edge * 0.15 * Math.min(1, speed / 10), lakeYaw: 0, pace: 1 });
+    const { x, z, eye, heading, pitch, edge, speed, lying, side } = this;
+    return Object.assign(out, { x, z, y: eye, ground: this.heightAt(x, z), heading, pitch, roll: edge * 0.15 * Math.min(1, speed / 10) + lying * side * 0.75, lakeYaw: 0, pace: 1 });
   }
 }

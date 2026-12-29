@@ -62,9 +62,12 @@ flowchart TD
 | `src/lodge.js` | Shapes and draws the buildings by the run, and their shadows |
 | `src/lifts.js` | Where each chair is; draws towers, ropes, chairs, riders and stations |
 | `src/skiers.js` | Picks routes for other people and moves them down |
-| `src/free.js` | Skiing it yourself: slope, grip, air and collisions |
+| `src/people.js` | The shapes, clothes and poses of skiers, snowboarders and guests |
+| `src/runs.js` | Which mapped runs can be ridden, and how much of each |
+| `src/gates.js` | Sets a slalom course down a path; times it; draws it |
+| `src/free.js` | Skiing it yourself: slope, grip, air, collisions and falls |
 | `src/marks.js` | Fresh tracks, snow spray and one's own skis |
-| `src/moguls.js` | Adds bumps to the heights of steep black runs |
+| `src/moguls.js` | Adds bumps to the heights of steep black runs; their shadows |
 | `src/life.js` | Decks, signs, ski racks, guests and lift lines |
 | `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
@@ -111,8 +114,22 @@ The turns and the speeds are invented: nobody's skiing was measured. Trees are c
 2. Skis slide freely forward but resist going sideways, up to a limit. Steering turns the skis; past the limit they skid. Turning across the slope therefore slows you, as it should.
 3. Where the snow drops away faster than gravity, the skier leaves it, and lands. The head rides on a spring, as if on bent legs.
 4. Trees, towers, station legs, lodges, decks and people push back and take most of the speed. Skiing stops 45 m inside the edge of the detailed snow. Branches part around the camera, so that a skier in a tree can still see out.
+5. Hitting something at over 6.5 m/s, or landing at over 8.5 m/s downward, means a fall: 1.7 s in the snow and 1.1 s getting up, facing downhill and away from what was hit. With reduced motion the view sinks but doesn't tip.
+6. Relaxed steering turns at 0.72 of the usual force and never falls; lively turns at 1.3 times.
 
 Gravity and the slopes are real. Grip, drag, turning and braking are set by feel. The other skiers stop behind you, but you can still ski into them.
+
+## Choosing a run
+
+Each named run is trimmed to its longest stretch at least 65 m inside the detailed snow, turned to run downhill, started from the highest spot in its first 100 m, and offered if at least 250 m are left. Pieces with the same name count as one run, the longest. That leaves 24. The map and the list offer the same ones.
+
+## Timed gates
+
+1. Gates stand 30 to 46 m apart along the straight path, closer on steeper snow, on alternate sides, up to 5.5 m off it. Each needs open snow for 9 m before and behind; where there is none, it moves in or is left out. The start and finish slide up to 60 m to find room.
+2. Each step of the skier is a short line. Crossing a gate's own line between its poles passes it. Crossing within 40 m to the side misses it. Going through a later gate misses all those between.
+3. The clock starts and stops at the exact point on the step where the line is crossed, so the time doesn't depend on the frame rate. A miss adds 3 s.
+
+Best times are kept by run and number of gates, so a changed course starts afresh. The course is invented, and other skiers whose routes cross it are replaced, out of sight.
 
 ## Tracks, spray and your own skis
 
@@ -120,7 +137,7 @@ Every 1.3 m of skiing lays one piece of track: 3,000 for you, about 3.9 km, and 
 
 ## Moguls
 
-Steep runs that are never groomed (black, not through trees, and at least 15 m from a groomed run) get rounded heaps about 4.4 m apart and up to 0.95 m tall. They are added to the 1 m height grid while the page loads, before trees are placed, so the picture, the camera, the physics and everyone's feet agree. About 22 hectares have them. The average height of each slope stays as measured. A guided ride over them slows by up to half, and the camera feels part of each bump. The baked shadows don't know about them.
+Steep runs that are never groomed (black, not through trees, and at least 15 m from a groomed run) get rounded heaps about 4.4 m apart and up to 0.95 m tall. They are added to the 1 m height grid while the page loads, before trees are placed, so the picture, the camera, the physics and everyone's feet agree. About 22 hectares have them. The average height of each slope stays as measured. A guided ride over them slows by up to half, and the camera feels part of each bump. The baked shadows don't know about them, so the page adds their shadows to the morning and evening shadow maps when each is first picked, by looking 14 m toward the sun. At midday the sun is too high for any. The ruts are also dimmed a little, as they see less sky.
 
 ## Time of day
 
@@ -145,13 +162,15 @@ No lift passes over the mapped run. The nearest tower stands 29 m from it, thoug
 
 ## Other skiers
 
-There are 44, all invented. When a path is chosen, each is given a mapped green or blue run, a line to one side of its middle, and turns of their own. The route is then cut wherever it would pass within 3.6 m of anywhere the ride can go, or through a tree, building or tower. The longest piece left is what they ski. So on the guided ride nobody has to dodge you: their routes never meet yours. When you steer, they stop behind you. Among themselves, each slows for anyone ahead. Someone who reaches the bottom waits there, and starts again only when both ends of their route are over 350 m from you.
+There are 44, all invented. About a quarter are learning (slow, wide turns, skis in a wedge), 38% are easy-going, 14% quick and low, and about a quarter ride snowboards. One shape for skiers and one for snowboarders is bent on the graphics card: deeper in a turn, shoulders facing down the hill, arms moving. Jackets, trousers, helmets and skis are picked by each person's own number. When a path is chosen, each is given a mapped green or blue run, a line to one side of its middle, and turns of their own. The route is then cut wherever it would pass within 3.6 m of anywhere the ride can go, or through a tree, building or tower. The longest piece left is what they ski. So on the guided ride nobody has to dodge you: their routes never meet yours. When you steer, they stop behind you. Among themselves, each slows for anyone ahead. Someone who reaches the bottom waits there, and starts again only when both ends of their route are over 350 m from you.
 
 ## Snowy weather
 
 1. The clear sky's light on level ground is added up. 42% of it is spread evenly over the sky, mostly greyed, with a trace of sun left to shape the snow.
 2. The air takes 3.9/700 of the light per metre, so things fade out by about 700 m.
 3. Up to 9,000 flakes (4,000 on a phone) fill a 26 m box that travels with the camera. Each is drawn as the streak it would leave in 1/70 s, so riding fast makes them fly at you.
+
+4. While it falls, one number climbs from 0.12 to 1 over about two minutes. It whitens everything that faces up, deepens the snow on lodge roofs by up to 0.3 m, and fills in groomer lines and old tracks. Real snow would take hours. Clear weather takes it all away at once.
 
 It works with each time of day, and nothing extra is downloaded.
 
@@ -164,7 +183,7 @@ It works with each time of day, and nothing extra is downloaded.
 
 ## Sound
 
-Two streams of noise are filtered as they play. Wind gets louder and higher with speed. The skis hiss with speed, and more in a turn. There are no recordings to download.
+Two streams of noise are filtered as they play. Wind gets louder and higher with speed. The skis hiss with speed, and more in a turn, and scrape when they slide sideways. A hit or hard landing is a short burst of low noise, a fall a longer one, and the gates are single soft notes. There are no recordings to download.
 
 ## Finding and drawing the trees
 
@@ -222,7 +241,7 @@ Town: OpenStreetMap, December 2026, with USGS lidar heights at Stateline.
 
 Tree cover: USDA Forest Service, 2021, in steps of 5% on the far tier's grid.
 
-A traced path and the settings live in `localStorage`. Nothing else is kept.
+A traced path, the chosen run, best times and the settings live in `localStorage`. Nothing else is kept.
 
 ## Decisions
 
@@ -253,7 +272,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** moguls; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** moguls; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
@@ -265,6 +284,9 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Lifts, skiers and snowfall add about 1 ms per frame, timed by switching them on and off in turn: 13.7 ms without, 14.7 with, 14.8 in snowfall (1300 × 975, window hidden, busy Mac).
 - Steering, tracks, spray, decks and queues add about 0.4 ms to a typical frame (17.2 to 17.6 ms) and 2 ms to the slowest tenth (22.0 to 24.3), switched on and off in turn at 1540 × 1150 on a busy Mac. The steering itself takes about 0.01 ms.
 - A scripted skier steering down Ridge Run took 212 s, at 43 km/h on average, and hit one thing.
+- Gates, better-shaped people and settling snow: no slowdown that stands out from the noise. Taken in turns with the version before at 1500 × 1000, a typical frame took 80.7 against 81.1 ms, then 177.1 against 174.7, on a Mac busy with other work (the same page took 14.4 ms in a quieter moment).
+- A scripted skier raced all 22 courses and finished every one. It missed two gates, both on High Five, and took 257 s down Ridge Run. On Skyline Trail it had to follow the run between gates; heading straight for the next one took it into a tree. On every run offered, no trunk stands in a gate, the start or the finish. Ski Ways Glades and Backstroke have no room for a course.
+- Setting up gates takes about 0.2 s, and changing run about 1.1 s.
 - On the mapped run, no other skier's route comes within 3.6 m of the ride. In five simulated minutes, two skiers passed through each other once, 926 m from the camera.
 - Safari on a simulated iPhone 17 Pro (iOS 26.5): loads, rides, turns sideways, and settings, snowfall, pinch, tracing and a saved path all work by touch. Steering with one finger works too.
 - Sound at 60 km/h peaks at about a quarter of full scale, and is silent standing still.
@@ -282,4 +304,4 @@ There are no accounts, no personal data, no analytics and no third-party request
 ## Later steps, and what they would change
 
 - **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. A sun that moves freely would need live shadows.
-- **More runs:** the near tier would need to be split into tiles once it passes about 3 × 3 km.
+- **Runs further out:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

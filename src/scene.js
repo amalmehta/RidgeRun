@@ -11,9 +11,11 @@ import { Lifts, findStations, liftShades } from './lifts.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
 import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
-import { CLEAR, CROWD, Skiers, figure, nearLine, openGround } from './skiers.js';
+import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
+import { Gates } from './gates.js';
 import { Life } from './life.js';
 import { Marks } from './marks.js';
+import { hollowMoguls, shadeMoguls } from './moguls.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
 import { Trees } from './trees.js';
@@ -27,6 +29,7 @@ const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps it
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
 const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
+const SETTLES = 150; // seconds of falling snow until everything is covered; far quicker than real snow
 const DETAILED = 800; // metres; beyond this the snow surface is left plain
 const WIND = [Math.sin(0.785), -Math.cos(0.785)]; // the usual storm wind blows from the south-west
 const PASS = 5.5; // metres; the width of one groomer pass
@@ -136,6 +139,7 @@ export class RidgeScene {
     this.marks = new Marks(CROWD, heightAt);
     const open = openGround(forest, [...built, ...this.life.solids]);
     this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, open);
+    this.gates = new Gates(heightAt);
     this.snowfall = new Snowfall(small ? 4000 : 9000);
     this.snowing = false;
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
@@ -168,6 +172,7 @@ export class RidgeScene {
     this.snowfall.mesh.visible = true; // so that the first snowfall is ready too
     await this.renderer.compileAsync(this.scene, this.camera);
     this.snowfall.mesh.visible = this.snowing;
+    this.gates.show([]);
   }
 
   get backend() {
@@ -188,6 +193,7 @@ export class RidgeScene {
     const glare = uniform(0); // round a low sun; a midday one is out of view
     const thick = uniform(0); // light lost per metre in falling snow
     const clearness = uniform(1); // 0 while it snows
+    const settled = uniform(0); // how much new snow lies on things
     const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
@@ -221,7 +227,7 @@ export class RidgeScene {
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
     const lights = tiers.map((t) => filtered(new THREE.DataTexture(t.light, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
-    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness };
+    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness, settled };
     const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
@@ -312,6 +318,7 @@ export class RidgeScene {
     const { steps } = this.trees.forest.cover;
     const coverMap = filtered(new THREE.DataTexture(steps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
     this.pistes = layPistes(this.runs, tiers[0]);
+    hollowMoguls(tiers[0]);
     const pisteMap = new THREE.DataTexture(this.pistes.data, this.pistes.width, this.pistes.height, THREE.RGBAFormat, THREE.FloatType);
     pisteMap.needsUpdate = true;
     this.pisteMap = pisteMap;
@@ -379,17 +386,18 @@ export class RidgeScene {
             worked.assign(smoothstep(0.35, 0.8, clear).mul(smoothstep(GROOMED + 1, GROOMED - 1.5, off)));
             // How much ground one pixel covers across the run: marks finer than that fade out before they flicker.
             const pixel = abs(dot(across, side)).add(abs(dot(down, side))).toVar();
-            const ribs = sin(run.y.mul(2 * Math.PI / RIB)).mul(0.2).mul(smoothstep(RIB * 0.5, RIB * 0.18, pixel));
+            const fresh = settled.mul(0.85).oneMinus(); // new snow fills the marks in
+            const ribs = sin(run.y.mul(2 * Math.PI / RIB)).mul(0.2).mul(fresh).mul(smoothstep(RIB * 0.5, RIB * 0.18, pixel));
             const lane = run.y.div(PASS).add(0.5); // a pass, not a seam, down the middle
             const edge = fract(lane).sub(0.5).mul(PASS).toVar();
             const seam = PASS / 2;
             const fromSeam = select(edge.greaterThan(0), edge.sub(seam), edge.add(seam)).div(0.13).toVar();
-            const ridge = fromSeam.mul(exp(fromSeam.mul(fromSeam).negate())).mul(-0.42).mul(smoothstep(0.4, 0.1, pixel));
+            const ridge = fromSeam.mul(exp(fromSeam.mul(fromSeam).negate())).mul(-0.42).mul(fresh).mul(smoothstep(0.4, 0.1, pixel));
             slope.addAssign(side.mul(ribs.add(ridge)).mul(worked));
             // Neighbouring passes went opposite ways, so they catch the light a little differently.
             tone.assign(mix(float(1), select(fract(lane.mul(0.5)).lessThan(0.5), float(0.965), float(1.02)), worked.mul(smoothstep(3, 0.6, pixel)).mul(fade).mul(clearness.mul(0.8).add(0.2))));
 
-            const skied = smoothstep(0.35, 0.8, clear).mul(smoothstep(SKIED, SKIED - 6, off)).mul(smoothstep(0.3, 0.08, pixel)).toVar();
+            const skied = smoothstep(0.35, 0.8, clear).mul(smoothstep(SKIED, SKIED - 6, off)).mul(smoothstep(0.3, 0.08, pixel)).mul(fresh).toVar();
             If(skied.greaterThan(0.01), () => {
               TRACKS.forEach(({ apart, used, turn }, n) => {
                 const spot = run.y.div(apart).add(n * 0.37);
@@ -470,11 +478,11 @@ export class RidgeScene {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
-    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, trees: this.trees, snow: SNOW, curve: EARTH_CURVE, clearness };
+    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, trees: this.trees, snow: SNOW, curve: EARTH_CURVE, clearness, settled };
     this.scene.add(this.trees.build(shared));
     this.scene.add(buildTown(this.town, this.near, (x, z) => this.terrain.heightAt(x, z), shared));
     if (this.lodges.length) this.scene.add(buildLodges(this.lodges, shared));
-    this.scene.add(this.lifts.build(shared, this.stations), this.skiers.build(shared), this.marks.build(shared), this.life.build(shared, figure), this.snowfall.build(shared));
+    this.scene.add(this.lifts.build(shared, this.stations), this.skiers.build(shared), this.marks.build(shared), this.life.build(shared), this.gates.build(shared), this.snowfall.build(shared));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
@@ -514,7 +522,8 @@ export class RidgeScene {
    * shade. The trees' shadows are redrawn too, except the first time, before there is a path.
    */
   setTime(light) {
-    const { sun, planes } = light;
+    const { sun } = light;
+    const planes = (light.shaded ??= light.planes.map((plane, k) => (k ? plane : shadeMoguls(this.terrain.near, plane, sun))));
     this.light = light;
     this.day.lights.forEach((map, k) => {
       planes[k].forEach((v, i) => (map.image.data[i * 2] = v));
@@ -529,6 +538,7 @@ export class RidgeScene {
   setWeather(snowing) {
     this.snowing = snowing;
     this.snowfall.mesh.visible = snowing;
+    this.day.settled.value = snowing ? 0.12 : 0; // it was snowing before you came, a little
     this.shine();
   }
 
@@ -552,16 +562,34 @@ export class RidgeScene {
     this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? BRIGHTER : brighter);
   }
 
-  /** Call after forest.clear() and forest.mapSight(), with every point the ride may pass: the shadows, trees and groomed snow depend on
-   * which trees are left out, and other skiers keep out of the way. */
-  pathChanged(path) {
+  /**
+   * Call after forest.clear() and forest.mapSight(), with every point the ride may pass: the shadows, trees and groomed
+   * snow depend on which trees are left out, and everyone else keeps out of the way. gates: a slalom course, or none.
+   * run: the line others ski alongside; Ridge Run when left out.
+   */
+  pathChanged(path, gates = [], run = null) {
+    this.ridden = { path, run };
     this.trees.update(this.renderer);
     this.pisteMap.image.data = clearPistes(this.pistes, this.trees.forest, this.town.buildings);
     this.pisteMap.needsUpdate = true;
-    this.skiers.setOut(path);
-    const taken = nearLine(path, CLEAR);
+    this.setGates(gates, true);
+    this.marks.lift(CROWD);
+  }
+
+  /** Put a slalom course up, or take it down with an empty list. Everyone else keeps off it. afresh: send all the skiers out anew. */
+  setGates(gates, afresh = false) {
+    this.gates.show(gates);
+    const lanes = gates.flatMap((g, i) => {
+      const next = gates[i + 1] ?? g;
+      const poles = [-1, 0, 1].map((k) => [g.x - g.dz * g.half * k, g.z + g.dx * g.half * k]);
+      return [...poles, ...Array.from({ length: 24 }, (_, k) => [g.x + ((next.x - g.x) * k) / 24, g.z + ((next.z - g.z) * k) / 24])];
+    });
+    const { path, run } = this.ridden;
+    const all = [...path, ...lanes];
+    this.skiers.setOut(all, { line: run, eye: afresh ? null : this.camera.position });
+    const taken = nearLine(all, CLEAR);
     this.life.show((x, z) => !taken(x, z));
-    for (let who = 0; who <= CROWD; who++) this.marks.lift(who);
+    for (let who = 0; who < CROWD; who++) this.marks.lift(who); // the skiers may have new numbers
   }
 
   /** Everything but trees that a skier can run into: round things, and boxes. */
@@ -603,6 +631,9 @@ export class RidgeScene {
     this.skiers.step(dt, pose, rider);
     this.marks.step(dt, pose, this.skiers.people, rider);
     this.life.step(dt);
+    this.gates.step(dt, this.brushed);
+    this.brushed = -1;
+    if (this.snowing) this.day.settled.value = Math.min(1, this.day.settled.value + dt / SETTLES);
     this.snowfall.step(dt, pose);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.rotation.set(pose.pitch, -pose.yaw, -pose.roll);

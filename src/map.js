@@ -1,6 +1,7 @@
 // The map: shaded relief of the lidar with the real runs and lifts, where a path is clicked out once.
 
-const DIFFICULTY = { novice: 'green', easy: 'green', intermediate: 'blue', advanced: 'black', expert: 'black' };
+import { DIFFICULTY } from './runs.js';
+
 const EDGE = 60; // keep clicked points this far inside the detailed terrain
 const HANDLE = 6;
 
@@ -34,7 +35,9 @@ function relief(tier, dark) {
 }
 
 export class TrailMap {
-  constructor(canvas, terrain, trails, onChange) {
+  /** runs: from listRuns(); onRun(name) is called when one is clicked. */
+  constructor(canvas, terrain, trails, onChange, runs = [], onRun = () => {}) {
+    Object.assign(this, { runs, onRun, pointed: null });
     this.canvas = canvas;
     this.context = canvas.getContext('2d');
     this.tier = terrain.near;
@@ -81,6 +84,20 @@ export class TrailMap {
     Math.min(this.tier.maxX - EDGE, Math.max(this.tier.x + EDGE, x / this.scale + this.left)),
     Math.min(this.tier.maxZ - EDGE, Math.max(this.tier.z + EDGE, y / this.scale + this.top)),
   ];
+
+  /** The run that can be ridden nearest a spot on the screen, if one is within `reach` pixels. */
+  runAt(x, y, reach) {
+    let [found, closest] = [null, reach];
+    for (const run of this.runs)
+      for (let i = 1; i < run.line.length; i++) {
+        const [a, b] = [this.toScreen(run.line[i - 1]), this.toScreen(run.line[i])];
+        const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+        const t = Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+        const off = Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y);
+        if (off < closest) [found, closest] = [run, off];
+      }
+    return found;
+  }
 
   listen() {
     const { canvas } = this;
@@ -133,7 +150,10 @@ export class TrailMap {
         return;
       }
       if (!press) {
-        this.hover = this.tracing && e.pointerType !== 'touch' ? this.toGround(x, y) : null;
+        const mouse = e.pointerType !== 'touch';
+        this.hover = this.tracing && mouse ? this.toGround(x, y) : null;
+        this.pointed = !this.tracing && mouse ? this.runAt(x, y, 10) : null;
+        canvas.style.cursor = this.pointed ? 'pointer' : '';
         this.draw();
         return;
       }
@@ -161,6 +181,9 @@ export class TrailMap {
       if (press && !press.moved && press.grabbed < 0 && this.tracing) {
         this.points.push(this.toGround(press.x, press.y));
         this.changed();
+      } else if (press && !press.moved && !this.tracing) {
+        const run = this.runAt(press.x, press.y, e.pointerType === 'touch' ? 22 : 10);
+        if (run) this.onRun(run.name);
       }
       press = null;
     });
@@ -171,7 +194,7 @@ export class TrailMap {
         press = null;
       });
     canvas.addEventListener('pointerleave', () => {
-      this.hover = null;
+      this.hover = this.pointed = null;
       this.draw();
     });
     canvas.addEventListener('wheel', (e) => {
@@ -199,6 +222,8 @@ export class TrailMap {
 
   startTracing() {
     this.tracing = true;
+    this.pointed = null;
+    this.canvas.style.cursor = '';
     this.points = [];
     this.changed();
   }
@@ -260,6 +285,8 @@ export class TrailMap {
     for (const lift of this.trails.lifts) stroke(lift.line, 1.5, ink, [7, 5]);
     for (const run of this.trails.runs) stroke(run.line, 1.5, colours[DIFFICULTY[run.level] ?? 'black']);
 
+    if (this.pointed) stroke(this.pointed.line, 5, colours[this.pointed.colour]);
+
     const taken = [];
     const name = (text, line, colour, weight = 500) => {
       const inView = line.map(this.toScreen).filter(([x, y]) => x > 60 && y > 90 && x < canvas.clientWidth - 60 && y < canvas.clientHeight - 130);
@@ -283,8 +310,9 @@ export class TrailMap {
       stroke(path, 8, halo);
       stroke(path, 4.5, dark ? '#8db8ea' : '#1f5fae');
     }
+    if (this.pointed) name(this.pointed.name, this.pointed.line, ink, 700);
     if (!this.tracing) name('Ridge Run', this.trails.ridgeRun, ink, 700);
-    const seen = new Set(['Ridge Run']);
+    const seen = new Set(['Ridge Run', this.pointed?.name]);
     for (const lift of this.trails.lifts) if (!seen.has(lift.name) && seen.add(lift.name)) name(lift.name, lift.line, ink, 650);
     if (scale > 0.45)
       for (const run of this.trails.runs)

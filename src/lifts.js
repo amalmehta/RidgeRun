@@ -212,7 +212,7 @@ export class Lifts {
       const turned = (v) => vec3(v.x.mul(c).sub(v.z.mul(s)), v.y, v.x.mul(s).add(v.z.mul(c)));
       const paint = varying(attribute('paint', 'vec4'), `v${name}Paint`);
       const colour = tinted ? mix(paint.rgb, varying(jacketOf(attribute('own', 'float')), `v${name}Jacket`), paint.w) : paint.rgb;
-      const mesh = new THREE.Mesh(g, painted(name, { place: turned(hung(positionGeometry)).add(at.xyz), facing: turned(hung(normalLocal)), colour }, light));
+      const mesh = new THREE.Mesh(g, painted(name, { place: turned(hung(positionGeometry)).add(at.xyz), facing: turned(hung(normalLocal)), colour, settles: 0.4 }, light));
       mesh.frustumCulled = false;
       group.add(mesh);
       return { mesh, place, own };

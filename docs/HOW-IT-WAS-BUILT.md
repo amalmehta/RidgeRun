@@ -18,6 +18,7 @@ flowchart TD
   I --> J[28 Dec 2026: skied ride, lodges, times of day, sound]
   J --> K[28 Dec 2026: chairlifts, other skiers, snowfall, phones]
   K --> L[28 Dec 2026: skiing it yourself, tracks, moguls, decks and lift lines]
+  L --> N[28 Dec 2026: any run, timed gates, falls, livelier people, settling snow]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -32,6 +33,7 @@ flowchart TD
 - **Skiing it.** The ride swings through turns and follows the slope's steepness, with wind and ski sounds made from noise. Buildings by the run became lodges, and morning and near-sunset light joined midday.
 - **Company, weather, phones.** Four chairlifts run on their mapped towers, 44 invented skiers keep clear of the ride, and it can snow. The page gained touch controls and was tried in Safari on a simulated iPhone.
 - **Taking over.** You can steer, with speed worked out from the slope. Skis leave tracks and throw snow, black runs have invented moguls, and lodges and lifts have people at them.
+- **Something to aim for.** Any of 24 runs can be ridden, with a timed slalom course down it. Hard hits mean a fall. People got better shapes, clothes and ways of skiing, and snow settles while it falls.
 
 ## Code map
 
@@ -58,8 +60,10 @@ flowchart TD
 | Town | `src/town.js`, `tools/build_town.py` | Buildings and roads |
 | Lodges | `src/lodge.js` | The buildings by the run, and their shadows |
 | Lifts | `src/lifts.js`, `tools/build_lifts.py` | Towers, ropes, moving chairs and stations |
-| Skiers | `src/skiers.js` | Other people, on routes that miss the ride |
-| Steering | `src/free.js` | Slope, grip, air and collisions |
+| Skiers | `src/skiers.js`, `src/people.js` | Other people, on routes that miss the ride, and how they look |
+| Runs | `src/runs.js` | Which mapped runs can be ridden |
+| Timed gates | `src/gates.js` | The course, its clock and its poles |
+| Steering | `src/free.js` | Slope, grip, air, collisions and falls |
 | Skis | `src/marks.js` | Fresh tracks, spray and your own skis |
 | Moguls | `src/moguls.js` | Bumps added to the height grid |
 | Decks and queues | `src/life.js` | Decks, signs, racks and people standing about |
@@ -94,7 +98,7 @@ You press M, choose **Trace a new path**, and click on the map.
 
 1. `src/map.js`, `listen`: the pointer lifts without dragging, so `toGround` turns the pixel into metres east and south, and the point is added.
 2. `src/main.js`, `describe`: with two or more points, a draft `RidePath` gives the length and drop shown under the map.
-3. `src/path.js`, `curveThrough`: when you press **Ride this path**, a smooth curve is drawn through every click.
+3. `src/path.js`, `curveThrough`: when you press **Ride from the top**, a smooth curve is drawn through every click.
 4. `src/path.js`, `resample` and the `RidePath` constructor: the curve becomes one point per metre, each with snow height, eye height, heading, slope and lean.
 5. `src/path.js`, `lakeFinder`: every 20 m, 90 sight lines look for water between the trees and set the turn toward the lake.
 6. `src/main.js`, `frame`: each frame moves the ride forward and asks the path where the camera is.
