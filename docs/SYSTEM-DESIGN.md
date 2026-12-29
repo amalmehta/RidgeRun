@@ -20,6 +20,12 @@ flowchart TD
   forest --> piste[piste.js: groomed snow] --> scene
   data --> town[town.js: buildings, roads] --> scene
   town --> lodge[lodge.js: lodges by the run] --> scene
+  towers[OpenStreetMap lift towers, lidar heights] --> string[tools/build_lifts.py] --> data
+  data --> lifts[lifts.js: chairlifts] --> scene
+  lodge --> lifts
+  path --> skiers[skiers.js: other people] --> scene
+  forest --> skiers
+  weather[weather.js: cloud and snowfall] --> scene
   terrain --> scene[scene.js: ground, lake, sky]
   terrain --> path[path.js: camera move]
   map[map.js: clicked points] --> path
@@ -37,6 +43,7 @@ flowchart TD
 | `tools/build_trees.py` | Finds each tree's place, height and crown width |
 | `tools/build_cover.py` | Puts the tree-cover map on the far tier's grid |
 | `tools/build_town.py` | Packs the town's buildings and roads; measures the hotel towers from lidar |
+| `tools/build_lifts.py` | Packs the lifts' towers; measures their heights from lidar |
 | `tools/bake_sky.js` | Works out the sky's colour for each time of day |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
 | `src/terrain-data.js` | Unpacks the files; answers "how high is the ground here?" |
@@ -46,6 +53,10 @@ flowchart TD
 | `src/piste.js` | How far along and to the side of a groomed run each spot is |
 | `src/town.js` | Unpacks the town; draws its buildings and its road picture |
 | `src/lodge.js` | Shapes and draws the buildings by the run, and their shadows |
+| `src/lifts.js` | Where each chair is; draws towers, ropes, chairs, riders and stations |
+| `src/skiers.js` | Picks routes for other people and moves them down |
+| `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
+| `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
 | `src/path.js` | Clicked points to a smooth camera move: ski turns, pace and the turn toward the lake |
@@ -91,7 +102,34 @@ The camera's colour correction stays at its midday setting, so morning and eveni
 
 ## Lodges
 
-The 18 buildings in or within 300 m of the lidar area are drawn as timber lodges. Where each stands, its size and its direction are mapped. The roof, windows, door, chimney, colours and 7 m height are invented. Each lodge's shadow goes into the same map as the trees' shadows, so it falls across snow, trees and other lodges.
+Of the 18 buildings in or within 300 m of the lidar area, 7 stand on the ends of chairlifts and are drawn as their stations. The other 11 are drawn as timber lodges. Where each stands, its size and its direction are mapped. The roof, windows, door, chimney, colours and 7 m height are invented. Each lodge's shadow goes into the same map as the trees' shadows, so it falls across snow, trees and other lodges.
+
+## Chairlifts
+
+1. OpenStreetMap gives four lifts near the run: their lines, every tower and the seats per chair. The highest lidar echo within 1.5 m of a tower gives its height. That worked for 34 of 56 towers (11 to 17 m). The rest lie outside the lidar or were missed, and use the usual height of their own lift.
+2. The rope hangs from tower to tower with a small sag, pulled tighter on long spans so that riders' skis clear the snow. A chair's place is one number: how far it has gone round the loop. It goes up on the right, round the end wheel and down the other side.
+3. Chairs run at 5 m/s, 29 m apart. Riders so far off that they would be about two pixels wide are left out.
+
+No lift passes over the mapped run. The nearest tower stands 29 m from it, though the top station of Sky Express is 12 m from its start. Chairs cast no shadow; towers and stations do.
+
+## Other skiers
+
+There are 44, all invented. When a path is chosen, each is given a mapped green or blue run, a line to one side of its middle, and turns of their own. The route is then cut wherever it would pass within 3.6 m of anywhere the ride can go, or through a tree, building or tower. The longest piece left is what they ski. So nobody has to dodge you: their routes never meet yours. Among themselves, each slows for anyone ahead. Someone who reaches the bottom waits there, and starts again only when both ends of their route are over 350 m from you.
+
+## Snowy weather
+
+1. The clear sky's light on level ground is added up. 42% of it is spread evenly over the sky, mostly greyed, with a trace of sun left to shape the snow.
+2. The air takes 3.9/700 of the light per metre, so things fade out by about 700 m.
+3. Up to 9,000 flakes (4,000 on a phone) fill a 26 m box that travels with the camera. Each is drawn as the streak it would leave in 1/70 s, so riding fast makes them fly at you.
+
+It works with each time of day, and nothing extra is downloaded.
+
+## Phones
+
+- On a small touch screen, detail drops to simpler trees at 60% of the usual distance, and fewer pixels are drawn.
+- Held upright, the view widens from top to bottom so that at least 38° shows from side to side, up to 74° in height.
+- On any device set to reduce motion, pausing the ride also stops the lifts, the skiers and the snow.
+- The screen is kept awake while the ride moves. If the phone takes the graphics chip away in the background, the page says so and offers to load again.
 
 ## Sound
 
@@ -181,9 +219,10 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Approximate:** sky and haze, snow and water reflectance, air refraction (a 15% larger Earth). Exposure is set by eye.
 - **Measured in 2022:** each tree's place, height and crown width.
 - **Approximate:** the amount of forest beyond the lidar area, from the cover map. Which spot each tree stands on is invented.
-- **Mapped:** building outlines, roads and the runs' lines.
+- **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
+- **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** ski turns, changes of speed and sounds; the lodges' looks; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
@@ -192,13 +231,16 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
 - Download: about 12.1 MB, and 0.37 MB for each other time of day picked.
 - Turns, lodges and new light: no slowdown that stands out from the noise. In turns with the version before, a typical frame took 10 to 14 ms against 10 to 17 ms, on a very busy Mac.
+- Lifts, skiers and snowfall add about 1 ms per frame, timed by switching them on and off in turn: 13.7 ms without, 14.7 with, 14.8 in snowfall (1300 × 975, window hidden, busy Mac).
+- On the mapped run, no other skier's route comes within 3.6 m of the ride. In five simulated minutes, two skiers passed through each other once, 926 m from the camera.
+- Safari on a simulated iPhone 17 Pro (iOS 26.5): loads, rides, turns sideways, and settings, snowfall, pinch, tracing and a saved path all work by touch.
 - Sound at 60 km/h peaks at about a quarter of full scale, and is silent standing still.
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
 - Drawing time per frame at 1536 × 864 and 1.25 pixel density on a Radeon Pro 5300M: typically 9 to 10 ms, with the slowest 3% at 12 to 18 ms. The version before was 7 ms, with the slowest 3% at 19 to 43 ms. Both were timed in turns, one frame at a time, with the window hidden and the Mac very busy; 60 fps allows 16.7 ms.
 - Loading, from files on the same Mac: about 5 s, against 3 to 4 s before.
 
-**Known limits.** Frame rate on screen has not been measured. Safari has not been tried. The mapped line may be a few metres off the real run.
+**Known limits.** Frame rate on screen has not been measured, and nothing has been tried on a real phone or in Safari on a Mac. The mapped line may be a few metres off the real run.
 
 ## Privacy and security
 

@@ -22,13 +22,16 @@ Open the address it prints in Chrome, Edge or Safari.
 | Open the map | M |
 | Open settings | ⌘, |
 
+On a phone or tablet, use the buttons instead of keys. Drag with one finger to look around. On the map, pinch to zoom and tap to place points. The screen stays on while the ride is moving.
+
 In Settings you can also choose:
 
 - **Ski it:** turns and changes of speed, or a steady glide when off.
 - **Wind and ski sounds:** off until you turn them on.
 - **Time of day:** morning, midday or near sunset.
+- **Weather:** clear, or snowing with grey light and short views.
 
-The controls fade after four seconds. Move the mouse to bring them back.
+The controls fade after four seconds. Move the mouse, or tap, to bring them back.
 
 ## Tracing your own path
 
@@ -42,6 +45,6 @@ The path is kept in your browser. **Use the mapped Ridge Run** goes back to the 
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests the ride, ground, trees, lodges, town, sky, times of day and sound |
+| `npm test` | Tests the ride, ground, trees, lodges, lifts, other skiers, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

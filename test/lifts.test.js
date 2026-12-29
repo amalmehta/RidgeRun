@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
+import { APART, GAUGE, Lifts, chairAt, findStations, ropeAt, stringLift } from '../src/lifts.js';
+import { Terrain, Tier, unpackHeights } from '../src/terrain-data.js';
+
+const slope = (x) => 100 + x * 0.3;
+const example = { name: 'Test', seats: 4, ends: [[0, 0], [300, 0]], towers: [[60, 0, 12], [180, 0, 15]] };
+
+test('a lift runs uphill whichever way its line was drawn, with the rope at every tower top', () => {
+  for (const ends of [example.ends, [...example.ends].reverse()]) {
+    const towers = ends[0][0] ? [...example.towers].reverse() : example.towers;
+    const lift = stringLift({ ...example, ends, towers }, slope);
+    assert.ok(lift.posts[0].ground < lift.posts.at(-1).ground);
+    for (const p of lift.posts) assert.ok(Math.abs(ropeAt(lift, p.at).y - p.rope) < 1e-9);
+  }
+});
+
+test('a chair goes round without a jump, always on its rope', () => {
+  const lift = stringLift(example, slope);
+  const loop = 2 * (lift.length + Math.PI * GAUGE);
+  let before = chairAt(lift, 0);
+  for (let s = 0.5; s <= loop + 0.5; s += 0.5) {
+    const now = chairAt(lift, s);
+    assert.ok(Math.hypot(now.x - before.x, now.z - before.z) < 0.52, `jumps at ${s}`);
+    assert.ok(Math.abs(Math.sin((now.yaw - before.yaw) / 2)) < 0.09, `spins at ${s}`);
+    before = now;
+  }
+  const [up, down] = [chairAt(lift, 100), chairAt(lift, loop - 100 - Math.PI * GAUGE)];
+  assert.ok(up.up && !down.up);
+  assert.ok(Math.abs(up.z - GAUGE) < 1e-9 && Math.abs(down.z + GAUGE) < 1e-9, 'up on the right, down on the left');
+});
+
+test('each real lift has believable towers, and chairs at the usual distance apart', () => {
+  const lifts = JSON.parse(readFileSync(new URL('../public/data/lifts.json', import.meta.url)));
+  assert.equal(lifts.length, 4);
+  for (const l of lifts) {
+    assert.ok(l.seats >= 4 && l.seats <= 6);
+    for (const [, , tall] of l.towers) assert.ok(tall > 8 && tall < 26);
+  }
+  const { chairs } = new Lifts(lifts, () => 0);
+  for (const lift of new Set(chairs.map((c) => c.lift))) {
+    const [a, b] = chairs.filter((c) => c.lift === lift);
+    assert.ok(Math.abs(b.start - a.start - APART) < 0.5);
+  }
+});
+
+const data = new URL('../public/data/', import.meta.url);
+test("on the real mountain, nobody's skis touch the snow between the first and last towers", { skip: !existsSync(new URL('terrain.json', data)) }, () => {
+  const read = (name) => readFileSync(new URL(name, data));
+  const meta = JSON.parse(read('terrain.json'));
+  const terrain = new Terrain(meta, meta.tiers.map((t) => new Tier(t, unpackHeights(gunzipSync(read(`${t.name}.height.bin`)), t))));
+  const heightAt = (x, z) => terrain.heightAt(x, z);
+  for (const lift of new Lifts(JSON.parse(read('lifts.json')), heightAt).lifts) {
+    const turn = Math.PI * GAUGE;
+    for (let s = lift.posts[1].at; s <= lift.posts.at(-2).at; s += 2)
+      for (const c of [chairAt(lift, s), chairAt(lift, 2 * lift.length + turn - s)])
+        assert.ok(c.y - 3.6 - heightAt(c.x, c.z) > 1.5, `${lift.name}: ${(c.y - 3.6 - heightAt(c.x, c.z)).toFixed(1)} m at ${s.toFixed(0)}`);
+  }
+});
+
+test('riders get off at the top and nobody rides down', () => {
+  const lift = stringLift(example, slope);
+  assert.ok(chairAt(lift, lift.length - 0.1).up);
+  assert.ok(!chairAt(lift, lift.length + 0.1).up);
+});
+
+test('a building at a lift end becomes its station, and the rest stay lodges', () => {
+  const lift = stringLift(example, slope);
+  const box = (x, z) => ({ x, z, angle: 0, long: 20, wide: 7 });
+  const [station, lodge] = [box(5, 1), box(40, 30)];
+  const found = findStations([lift], [lodge, station]);
+  assert.deepEqual(found.lodges, [lodge]);
+  assert.equal(found.stations.length, 2);
+  assert.equal(found.stations[0].x, 5);
+  assert.equal(found.stations[1].x, 300);
+});

@@ -13,8 +13,10 @@ import { loadTown } from './town.js';
 const $ = (id) => document.getElementById(id);
 const RAD = Math.PI / 180;
 const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
+const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
+const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, time: 'midday', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
@@ -32,6 +34,7 @@ function readStore(tier) {
     for (const k of ['ski', 'lean', 'grain', 'sound']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset'].includes(saved.time)) settings.time = saved.time;
+    if (['clear', 'snow'].includes(saved.weather)) settings.weather = saved.weather;
     if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
       saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
@@ -42,16 +45,19 @@ function readStore(tier) {
   }
 }
 
+const checking = import.meta.env.DEV || new URLSearchParams(location.search).has('check'); // ?check opens the scene to the console
 let loaded = false; // tells the error screen which half of start-up failed
 
 async function main() {
   const base = `${import.meta.env.BASE_URL}data/`;
-  const [terrain, trails, sky, town, growth] = await Promise.all([
+  const fetchList = (name) => fetch(`${base}${name}.json`).then((r) => {
+    if (!r.ok) throw new Error(`Could not load ${name}.json`);
+    return r.json();
+  });
+  const [terrain, trails, lifts, sky, town, growth] = await Promise.all([
     loadTerrain(base, (share) => ($('loading').value = share * 0.9)),
-    fetch(`${base}trails.json`).then((r) => {
-      if (!r.ok) throw new Error('Could not load the trail map');
-      return r.json();
-    }),
+    fetchList('trails'),
+    fetchList('lifts'),
     loadSky(`${base}sky.bin`),
     loadTown(`${base}town.bin`),
     loadGrowth(base),
@@ -70,7 +76,25 @@ async function main() {
     }
   };
 
-  const scene = new RidgeScene($('view'), terrain, sky, forest, trails.runs, town);
+  const sound = new Sound();
+  let awake = null; // the hold on the screen, see stayAwake()
+  let lost = false;
+  const scene = new RidgeScene($('view'), terrain, sky, forest, trails, lifts, town, SMALL);
+  $('reload').addEventListener('click', () => location.reload());
+  // A phone may take the graphics chip away from a page left in the background.
+  scene.onLost = () => {
+    lost = true;
+    scene.renderer.setAnimationLoop(null);
+    sound.turn(false);
+    awake?.release?.();
+    awake = null;
+    $('ui').hidden = $('settings').hidden = $('map').hidden = $('loading').hidden = true;
+    $('opening').hidden = false;
+    $('opening').classList.remove('gone');
+    $('opening-says').textContent = 'The graphics chip dropped the picture. This can happen after a while in the background.';
+    $('reload').hidden = false;
+    $('reload').focus();
+  };
   await scene.start();
 
   // ---- The ride ----
@@ -88,7 +112,7 @@ async function main() {
     const both = [false, true].map((way) => new RidePath(points, height, null, way).line);
     forest.clear(both.flat());
     forest.mapSight();
-    scene.pathChanged();
+    scene.pathChanged(both.flat());
     chooseWay();
     ride = new Ride(path.length);
     trailMap.setPath(points, path.traced);
@@ -180,7 +204,8 @@ async function main() {
     const { style: label } = $('here');
     label.left = style.left;
     label.top = style.top;
-    label.opacity = share < 0.09 || share > 0.93 ? 0 : 1;
+    const room = 80 / profile.clientWidth; // clear of the height at the top of the run
+    label.opacity = share < Math.max(0.09, room) || share > 0.93 ? 0 : 1;
     if (text !== shown) {
       $('here').textContent = shown = text;
       profile.setAttribute('aria-valuenow', Math.round(ride.s));
@@ -230,23 +255,53 @@ async function main() {
   };
   $('play').addEventListener('click', togglePlay);
 
+  // A phone would dim and lock partway down, as nobody touches it during the ride.
+  const stayAwake = async () => {
+    const wanted = () => TOUCH && !lost && playing && !ride.done && !document.hidden;
+    if (wanted() === Boolean(awake) || awake === 'asking' || !navigator.wakeLock) return;
+    if (awake) {
+      if (awake !== 'refused') awake.release();
+      awake = null;
+      return;
+    }
+    awake = 'asking';
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!wanted()) {
+        awake = null;
+        return lock.release();
+      }
+      awake = lock;
+      lock.addEventListener('release', () => awake === lock && (awake = null));
+    } catch {
+      awake = 'refused'; // low battery, say; the ride goes on
+    }
+  };
+  // Ask again after a touch, or on coming back to the page.
+  const askAgain = () => awake === 'refused' && (awake = null);
+  addEventListener('pointerup', askAgain);
+  document.addEventListener('visibilitychange', askAgain);
+
   // ---- Looking around ----
   const view = $('view');
   let last;
+  let finger; // the one that turns the view; a second one is ignored
   view.addEventListener('pointerdown', (e) => {
-    if (e.button || e.ctrlKey) return; // a right-click opens the menu, which would swallow the release
+    if (e.button || e.ctrlKey || look.held) return; // a right-click opens the menu, which would swallow the release
+    finger = e.pointerId;
     view.setPointerCapture(e.pointerId);
     last = [e.clientX, e.clientY];
     look.held = true;
     closeSettings();
   });
   view.addEventListener('pointermove', (e) => {
-    if (!look.held) return;
+    if (!look.held || e.pointerId !== finger) return;
     turn((last[0] - e.clientX) * 0.0032, (e.clientY - last[1]) * 0.0026);
     last = [e.clientX, e.clientY];
   });
-  for (const end of ['pointerup', 'pointercancel'])
-    view.addEventListener(end, () => {
+  for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'])
+    view.addEventListener(end, (e) => {
+      if (!look.held || e.pointerId !== finger) return;
       look.held = false;
       look.released = performance.now();
     });
@@ -269,7 +324,7 @@ async function main() {
     const long = draft && draft.length >= SHORTEST;
     $('ride-path').disabled = !long;
     if (!draft) {
-      $('map-says').textContent = points.length ? 'Now click further down the slope.' : 'Click where the ride should start.';
+      $('map-says').textContent = points.length ? `Now ${TOUCH ? 'tap' : 'click'} further down the slope.` : `${TOUCH ? 'Tap' : 'Click'} where the ride should start.`;
       return points;
     }
     const drop = draft.ground[0] - draft.ground.at(-1);
@@ -332,7 +387,8 @@ async function main() {
     $('open-settings').setAttribute('aria-expanded', String(!$('settings').hidden));
   };
   $('open-settings').addEventListener('click', toggleSettings);
-  const QUALITY = { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
+  // Phones have very fine screens and small graphics chips, so there each step draws fewer of the pixels.
+  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
   const applySettings = () => {
     $('speed').value = settings.speed;
     $('speed-value').textContent = `${settings.speed} km/h`;
@@ -341,17 +397,21 @@ async function main() {
     $('ski').checked = settings.ski;
     $('sound').checked = settings.sound;
     $('time').value = settings.time;
+    $('weather').value = settings.weather;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
     if (settings.quality !== chosen) choosePixels();
+    if ((settings.weather === 'snow') !== scene.snowing) {
+      scene.setWeather(!scene.snowing);
+      $('ui').classList.toggle('snowing', scene.snowing);
+    }
     if (settings.ski !== skied) chooseWay();
     if (settings.sound !== sound.on && (settings.sound ? navigator.userActivation?.hasBeenActive : true)) sound.turn(settings.sound);
     return chooseTime();
   };
-  const sound = new Sound();
   document.addEventListener('visibilitychange', () => sound.hush(document.hidden));
   // Sound left on from last time has to wait for the first click or key.
-  for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !sound.playing && sound.turn(true));
+  for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !lost && !sound.playing && sound.turn(true));
   let chosen;
   let sharpness;
   let display;
@@ -363,7 +423,7 @@ async function main() {
     scene.resize();
   }
   $('settings').addEventListener('input', () => {
-    settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, quality: $('quality').value };
+    settings = { speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
     save();
   });
@@ -384,6 +444,7 @@ async function main() {
 
   // ---- Keys ----
   addEventListener('keydown', (e) => {
+    if (lost) return;
     const command = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape' && !$('settings').hidden) {
       closeSettings();
@@ -433,12 +494,13 @@ async function main() {
   place(0);
   addEventListener('resize', () => (devicePixelRatio === display ? scene.resize() : choosePixels()));
   await applySettings();
+  if (lost) return;
   showButton();
 
   const feel = {};
   let before = performance.now();
   const frame = (now) => {
-    const ms = now - before;
+    const ms = Math.max(0, now - before); // the first frame can be stamped earlier than the clock was read
     before = now;
     if (mapOpen()) return sound.follow(0, 0);
     const dt = Math.min(0.1, ms / 1000);
@@ -448,8 +510,9 @@ async function main() {
       if (ride.done !== was) wake();
     }
     showButton();
-    scene.render(place(dt));
-    sound.follow(playing && !scrubbing ? ride.v : 0, Math.abs(path.at(ride.s, feel).roll) / HARD_TURN);
+    stayAwake();
+    scene.render(place(dt), calmMotion && !playing ? 0 : dt); // with reduced motion, a pause stops everyone else too
+    sound.follow(playing && !scrubbing ? ride.v : 0, Math.abs(path.at(ride.s, feel).roll) / HARD_TURN, scene.snowing);
     showPlace();
     const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
     if (ratio !== scene.pixelRatio) {
@@ -463,9 +526,9 @@ async function main() {
   $('loading').value = 1;
   $('ui').hidden = false;
   $('opening').classList.add('gone');
-  setTimeout(() => ($('opening').hidden = true), 800);
+  setTimeout(() => ($('opening').hidden = $('opening').classList.contains('gone')), 800);
   wake();
-  if (import.meta.env.DEV || new URLSearchParams(location.search).has('check'))
+  if (checking)
     window.ridgeRun = { scene, forest, terrain, look, sound, get settings() { return settings; }, scrubTo, place, pose, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
 }
@@ -479,4 +542,5 @@ else main().catch((error) => {
   $('opening-says').textContent = !loaded
     ? 'The mountain did not finish loading. Check your connection, then reload the page.'
     : "This browser couldn't draw the mountain. A recent Chrome, Edge or Safari should work.";
+  if (checking) $('opening-says').textContent += ` ${error.stack ?? error}`;
 });

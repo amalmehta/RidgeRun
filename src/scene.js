@@ -7,12 +7,15 @@ import {
 } from 'three/tsl';
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { buildLodges, findLodges } from './lodge.js';
+import { Lifts, findStations, liftShades } from './lifts.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
 import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
+import { Skiers, openGround } from './skiers.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
 import { Trees } from './trees.js';
+import { BRIGHTER, Snowfall, THICK, overcast } from './weather.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
 const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
@@ -28,7 +31,15 @@ const PASS = 5.5; // metres; the width of one groomer pass
 const RIB = 0.045; // metres between the fine ridges a groomer leaves
 // Invented skiers: how far apart the tracks in each layer are, on average, and how many of those places are used.
 const TRACKS = [{ apart: 3.7, used: 0.55, turn: 21 }, { apart: 5.9, used: 0.6, turn: 34 }, { apart: 8.3, used: 0.6, turn: 49 }];
-export const FIELD_OF_VIEW = 52;
+const FIELD_OF_VIEW = 52; // degrees, top to bottom
+const NARROWEST = 38; // degrees, side to side; a phone held upright sees more sky and snow to make room
+const TALLEST = 74; // degrees, top to bottom
+
+/** The view's height in degrees, for a screen this many times wider than it is tall. */
+export function viewHeight(aspect) {
+  const half = (degrees) => Math.tan((degrees * Math.PI) / 360);
+  return Math.min(TALLEST, Math.max(FIELD_OF_VIEW, (Math.atan(half(NARROWEST) / aspect) * 360) / Math.PI));
+}
 
 function heightTexture(tier) {
   const t = new THREE.DataTexture(tier.heights, tier.width, tier.height, THREE.RedFormat, THREE.FloatType);
@@ -104,14 +115,24 @@ function grainTexture() {
 }
 
 export class RidgeScene {
-  constructor(canvas, terrain, sky, forest, runs, town) {
+  /** trails: from trails.json. lifts: from lifts.json. small: a phone or tablet, which gets less detail far off. */
+  constructor(canvas, terrain, sky, forest, trails, lifts, town, small = false) {
     this.canvas = canvas;
     this.terrain = terrain;
     this.sky = sky;
-    this.runs = runs;
+    this.runs = trails.runs;
     this.town = town;
-    this.lodges = findLodges(town.buildings, terrain.near, (x, z) => terrain.heightAt(x, z));
-    this.trees = new Trees(forest, this.lodges);
+    const heightAt = (x, z) => terrain.heightAt(x, z);
+    this.near = findLodges(town.buildings, terrain.near, heightAt);
+    this.lifts = new Lifts(lifts, heightAt);
+    const { stations, lodges } = findStations(this.lifts.lifts, this.near);
+    Object.assign(this, { stations, lodges });
+    const shades = [...stations, ...liftShades(this.lifts.lifts)];
+    this.trees = new Trees(forest, [...this.lodges, ...shades], small ? 0.6 : 1);
+    const open = openGround(forest, [...this.lodges, ...shades]);
+    this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, open);
+    this.snowfall = new Snowfall(small ? 4000 : 9000);
+    this.snowing = false;
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
@@ -130,11 +151,18 @@ export class RidgeScene {
       logarithmicDepthBuffer: !adapter,
     });
     await this.renderer.init();
+    const stop = this.renderer.onDeviceLost.bind(this.renderer);
+    this.renderer.onDeviceLost = (info) => {
+      stop(info);
+      this.onLost?.();
+    };
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.setClearColor(0xbfd3e6);
     this.build();
     this.resize();
+    this.snowfall.mesh.visible = true; // so that the first snowfall is ready too
     await this.renderer.compileAsync(this.scene, this.camera);
+    this.snowfall.mesh.visible = this.snowing;
   }
 
   get backend() {
@@ -153,6 +181,8 @@ export class RidgeScene {
     const sunlight = uniform(new THREE.Vector3());
     const daylight = uniform(new THREE.Vector3()); // all the light on level ground
     const glare = uniform(0); // round a low sun; a midday one is out of view
+    const thick = uniform(0); // light lost per metre in falling snow
+    const clearness = uniform(1); // 0 while it snows
     const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
@@ -171,7 +201,7 @@ export class RidgeScene {
       const amount = vec3(...EXTINCTION.rayleigh)
         .mul(exp(middle.div(-RAYLEIGH_HEIGHT)))
         .add(exp(middle.div(-HAZE_HEIGHT)).mul(EXTINCTION.haze));
-      const survives = exp(amount.mul(distance).negate());
+      const survives = exp(amount.add(thick).mul(distance).negate());
       return colour.mul(survives).add(skyColour(ray, float(0.03)).mul(survives.oneMinus()));
     });
 
@@ -181,12 +211,12 @@ export class RidgeScene {
       const disc = smoothstep(0.0056, 0.0044, from);
       // The glare of a real lens or eye round the sun, set by eye.
       const halo = exp(from.mul(-55)).mul(0.13).add(exp(from.mul(-12)).mul(0.03)).mul(glare);
-      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).add(halo))), 1);
+      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).mul(clearness).add(halo))), 1);
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
     const lights = tiers.map((t) => filtered(new THREE.DataTexture(t.light, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
-    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare };
+    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness };
     const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
@@ -352,7 +382,7 @@ export class RidgeScene {
             const ridge = fromSeam.mul(exp(fromSeam.mul(fromSeam).negate())).mul(-0.42).mul(smoothstep(0.4, 0.1, pixel));
             slope.addAssign(side.mul(ribs.add(ridge)).mul(worked));
             // Neighbouring passes went opposite ways, so they catch the light a little differently.
-            tone.assign(mix(float(1), select(fract(lane.mul(0.5)).lessThan(0.5), float(0.965), float(1.02)), worked.mul(smoothstep(3, 0.6, pixel)).mul(fade)));
+            tone.assign(mix(float(1), select(fract(lane.mul(0.5)).lessThan(0.5), float(0.965), float(1.02)), worked.mul(smoothstep(3, 0.6, pixel)).mul(fade).mul(clearness.mul(0.8).add(0.2))));
 
             const skied = smoothstep(0.35, 0.8, clear).mul(smoothstep(SKIED, SKIED - 6, off)).mul(smoothstep(0.3, 0.08, pixel)).toVar();
             If(skied.greaterThan(0.01), () => {
@@ -435,10 +465,11 @@ export class RidgeScene {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
-    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, trees: this.trees, snow: SNOW, curve: EARTH_CURVE };
+    const shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, trees: this.trees, snow: SNOW, curve: EARTH_CURVE, clearness };
     this.scene.add(this.trees.build(shared));
-    this.scene.add(buildTown(this.town, this.lodges, (x, z) => this.terrain.heightAt(x, z), shared));
+    this.scene.add(buildTown(this.town, this.near, (x, z) => this.terrain.heightAt(x, z), shared));
     if (this.lodges.length) this.scene.add(buildLodges(this.lodges, shared));
+    this.scene.add(this.lifts.build(shared, this.stations), this.skiers.build(shared), this.snowfall.build(shared));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
@@ -477,32 +508,52 @@ export class RidgeScene {
    * sun each spot sees, per tier. brighter: extra exposure, for a run mostly in
    * shade. The trees' shadows are redrawn too, except the first time, before there is a path.
    */
-  setTime({ sun, sky, planes, brighter = 1 }) {
-    const { altitude, azimuth } = sun;
-    const { skyTexture, toSun, sunlight, daylight, softColours, lights, glare } = this.day;
-    sky.pixels.forEach((v, i) => (skyTexture.image.data[i] = THREE.DataUtils.toHalfFloat(v)));
-    skyTexture.needsUpdate = true;
-    toSun.value.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
-    sunlight.value.set(...sky.sun);
-    glare.value = THREE.MathUtils.clamp((0.6 - altitude) / 0.3, 0, 1);
-    const soft = softLight(sky, altitude, azimuth, SNOW);
-    soft.coefficients.forEach((c, i) => softColours.array[i].set(...c));
-    daylight.value.set(...soft.flat.map((f, k) => f + sky.sun[k] * Math.sin(altitude)));
-    lights.forEach((map, k) => {
+  setTime(light) {
+    const { sun, planes } = light;
+    this.light = light;
+    this.day.lights.forEach((map, k) => {
       planes[k].forEach((v, i) => (map.image.data[i * 2] = v));
       map.needsUpdate = true;
     });
     this.trees.setSun(sun);
     if (this.brightest) this.trees.update(this.renderer);
-    this.brightest ??= daylight.value.y; // midday comes first
-    this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * brighter;
+    this.shine();
   }
 
-  /** Call after forest.clear(): the shadows, trees and groomed snow all depend on which trees are left out. */
-  pathChanged() {
+  /** Clear sky, or falling snow: cloud instead of sun, and air one can't see far through. */
+  setWeather(snowing) {
+    this.snowing = snowing;
+    this.snowfall.mesh.visible = snowing;
+    this.shine();
+  }
+
+  /** Set the sun, the sky and all the light that comes from them. */
+  shine() {
+    const { sun, brighter = 1 } = this.light;
+    const { altitude, azimuth } = sun;
+    const { skyTexture, toSun, sunlight, daylight, softColours, glare, thick, clearness } = this.day;
+    const sky = this.snowing ? overcast(this.light.sky, altitude) : this.light.sky;
+    thick.value = this.snowing ? THICK : 0;
+    clearness.value = this.snowing ? 0 : 1;
+    sky.pixels.forEach((v, i) => (skyTexture.image.data[i] = THREE.DataUtils.toHalfFloat(v)));
+    skyTexture.needsUpdate = true;
+    toSun.value.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
+    sunlight.value.set(...sky.sun);
+    glare.value = this.snowing ? 0 : THREE.MathUtils.clamp((0.6 - altitude) / 0.3, 0, 1);
+    const soft = softLight(sky, altitude, azimuth, SNOW);
+    soft.coefficients.forEach((c, i) => softColours.array[i].set(...c));
+    daylight.value.set(...soft.flat.map((f, k) => f + sky.sun[k] * Math.sin(altitude)));
+    this.brightest ??= daylight.value.y; // a clear midday comes first
+    this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? BRIGHTER : brighter);
+  }
+
+  /** Call after forest.clear() and forest.mapSight(), with every point the ride may pass: the shadows, trees and groomed snow depend on
+   * which trees are left out, and other skiers keep out of the way. */
+  pathChanged(path) {
     this.trees.update(this.renderer);
     this.pisteMap.image.data = clearPistes(this.pistes, this.trees.forest, this.town.buildings);
     this.pisteMap.needsUpdate = true;
+    this.skiers.setOut(path);
   }
 
   resize() {
@@ -511,6 +562,7 @@ export class RidgeScene {
     this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
+    this.camera.fov = viewHeight(this.camera.aspect);
     this.camera.updateProjectionMatrix();
   }
 
@@ -526,9 +578,13 @@ export class RidgeScene {
     rows.sort((a, b) => a.away - b.away).forEach((row, i) => list.set(row, i * 4));
   }
 
-  /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. */
-  render(pose) {
+  /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. dt: seconds since the last picture. */
+  render(pose, dt = 0) {
     const { camera, frustum, box } = this;
+    this.clock = (this.clock ?? 0) + dt;
+    this.lifts.move(this.clock, pose, this.canvas.height);
+    this.skiers.step(dt, pose);
+    this.snowfall.step(dt, pose);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.rotation.set(pose.pitch, -pose.yaw, -pose.roll);
     camera.updateMatrixWorld();

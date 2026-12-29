@@ -21,10 +21,10 @@ function filter(context, type, frequency, Q = 0.7) {
   return f;
 }
 
-/** What to play: speed in metres per second, and how hard the skis are turning, 0 to 1. */
-export function mix(speed, edge) {
+/** What to play: speed in metres per second, how hard the skis are turning, 0 to 1, and whether it is snowing. */
+export function mix(speed, edge, snowing = false) {
   const v = Math.min(1, Math.max(0, speed / LOUDEST));
-  return { wind: 0.5 * v * v, pitch: 260 + 620 * v, skis: v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) };
+  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) };
 }
 
 /** The sounds, wired up. Returns a function that sets them for a speed and turn. */
@@ -45,8 +45,8 @@ export function play(context, out) {
   }
   noise(context, 5.3).connect(filter(context, 'lowpass', 900)).connect(whistle).connect(gusts).connect(wind).connect(out);
   noise(context, 3.7).connect(filter(context, 'highpass', 1500)).connect(filter(context, 'lowpass', 5200)).connect(skis).connect(out);
-  return (speed, edge) => {
-    const to = mix(speed, edge);
+  return (speed, edge, snowing) => {
+    const to = mix(speed, edge, snowing);
     const now = context.currentTime;
     wind.gain.setTargetAtTime(to.wind, now, 0.25);
     whistle.frequency.setTargetAtTime(to.pitch, now, 0.25);
@@ -78,7 +78,7 @@ export class Sound {
     if (this.on) this.context[hidden ? 'suspend' : 'resume']();
   }
 
-  follow(speed, edge) {
-    if (this.on && this.context) this.set(speed, edge);
+  follow(speed, edge, snowing) {
+    if (this.on && this.context) this.set(speed, edge, snowing);
   }
 }

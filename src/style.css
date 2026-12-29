@@ -9,8 +9,15 @@
   --line: #c9d2db;
   --blue: #1f5fae;
   --on-blue: #fff;
+  /* Clear of a phone's rounded corners, camera and home bar. */
+  --left: max(24px, env(safe-area-inset-left));
+  --right: max(24px, env(safe-area-inset-right));
+  --top: max(20px, env(safe-area-inset-top));
+  --bottom: max(22px, env(safe-area-inset-bottom));
   font: 500 16px/1.45 'Overpass Variable', system-ui, sans-serif;
   color: var(--ink);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -25,34 +32,41 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; background: #bfd3e6; }
-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #view { cursor: grab; }
 #view:active { cursor: grabbing; }
 :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 
 button, select {
   font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line);
-  border-radius: 5px; padding: 8px 14px 6px; min-height: 40px; cursor: pointer; transition: background .15s;
+  border-radius: 5px; padding: 8px 14px 6px; min-height: 40px; cursor: pointer; touch-action: manipulation; transition: background .15s;
 }
-button:hover { background: color-mix(in srgb, var(--paper), var(--blue) 14%); }
+/* On a touch screen, a hover style can swallow the first tap. */
+@media (hover: hover) {
+  button:hover { background: color-mix(in srgb, var(--paper), var(--blue) 14%); }
+  button.main:hover:enabled { background: color-mix(in srgb, var(--blue), var(--ink) 18%); }
+}
+button:active { background: color-mix(in srgb, var(--paper), var(--blue) 22%); }
 button:disabled { opacity: .5; cursor: default; }
 button.main { background: var(--blue); color: var(--on-blue); border-color: transparent; font-weight: 650; }
-button.main:hover:enabled { background: color-mix(in srgb, var(--blue), var(--ink) 18%); }
+button.main:active:enabled { background: color-mix(in srgb, var(--blue), var(--ink) 26%); }
 button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; vertical-align: -4px; margin-right: 5px; }
 
 #ui { transition: opacity .6s; pointer-events: none; position: fixed; inset: 0; }
 #ui.resting { opacity: 0; }
 #ui > * { pointer-events: auto; position: absolute; }
-header { left: 24px; top: 20px; display: grid; grid-template-columns: auto auto; column-gap: 11px; align-items: center; color: #fff; text-shadow: 0 1px 6px rgb(10 35 70 / .55); }
+@media (pointer: coarse) { #ui.resting > * { pointer-events: none; } } /* a tap on hidden controls only brings them back */
+header { left: var(--left); top: var(--top); display: grid; grid-template-columns: auto auto; column-gap: 11px; align-items: center; color: #fff; text-shadow: 0 1px 6px rgb(10 35 70 / .55); }
+#ui.snowing header { color: #1b2733; text-shadow: 0 0 6px rgb(255 255 255 / .8); }
 header img { grid-row: span 2; }
 h1 { font-size: 21px; font-weight: 700; line-height: 1.1; }
 header p { font-size: 15px; line-height: 1.2; }
-nav { right: 24px; top: 20px; display: flex; gap: 8px; }
+nav { right: var(--right); top: var(--top); display: flex; gap: 8px; }
 
-#ride { left: 24px; right: 24px; bottom: 22px; display: flex; align-items: end; gap: 16px; }
+#ride { left: var(--left); right: var(--right); bottom: var(--bottom); display: flex; align-items: end; gap: 16px; }
 #play { width: 48px; height: 48px; padding: 0; flex: none; }
 #play svg { margin: 0; width: 24px; height: 24px; fill: currentColor; stroke: none; vertical-align: middle; }
-#profile { position: relative; flex: 1; height: 74px; cursor: pointer; touch-action: none; border-radius: 4px; }
+#profile { position: relative; flex: 1; height: 74px; cursor: pointer; touch-action: none; border-radius: 4px; -webkit-user-select: none; user-select: none; }
 #profile svg { width: 100%; height: 100%; display: block; overflow: visible; }
 #profile .all { fill: rgb(20 48 86 / .42); }
 #profile .done { fill: rgb(31 95 174 / .9); }
@@ -62,7 +76,7 @@ nav { right: 24px; top: 20px; display: flex; gap: 8px; }
 #top-height { left: 0; top: -30px; }
 #bottom-height { right: 0; top: 14px; }
 
-#settings { position: fixed; right: 24px; top: 72px; width: 330px; max-height: calc(100% - 190px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px; display: grid; gap: 14px; }
+#settings { position: fixed; right: var(--right); top: calc(var(--top) + 52px); width: 330px; max-height: calc(100% - 190px); overflow: auto; overscroll-behavior: contain; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px; display: grid; gap: 14px; }
 #settings h2 { font-size: 18px; }
 #settings label { display: block; }
 #settings label output { float: right; color: var(--quiet); }
@@ -77,8 +91,8 @@ a { color: var(--blue); }
 #map { position: fixed; inset: 0; background: var(--paper); }
 #map-canvas { cursor: grab; }
 #map.tracing #map-canvas { cursor: crosshair; }
-#close-map { position: absolute; left: 24px; top: 20px; }
-#map-bar { position: absolute; left: 24px; right: 24px; bottom: 22px; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px 12px 18px; }
+#close-map { position: absolute; left: var(--left); top: var(--top); }
+#map-bar { position: absolute; left: var(--left); right: var(--right); bottom: var(--bottom); display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px 12px 18px; }
 #map-bar div { display: flex; flex-wrap: wrap; gap: 8px; }
 
 #opening { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 16px; background: #dfe8f1; color: #1b2733; transition: opacity .7s ease-out; text-align: center; padding: 24px; }
@@ -88,8 +102,25 @@ a { color: var(--blue); }
 progress { width: 190px; height: 5px; accent-color: #1f5fae; }
 @keyframes settle { from { opacity: 0; transform: translateY(-14px); } }
 @media (max-width: 640px) {
+  :root { --left: max(14px, env(safe-area-inset-left)); --right: max(14px, env(safe-area-inset-right)); --top: max(12px, env(safe-area-inset-top)); --bottom: max(14px, env(safe-area-inset-bottom)); }
   header p { display: none; }
+  header { min-height: 40px; }
+  h1 { align-self: center; grid-row: span 2; padding-top: 3px; }
   #bottom-height { display: none; }
+  #settings { left: var(--left); width: auto; max-height: calc(100% - 160px); }
+  #map-bar { padding: 10px 12px; }
+  #map-bar div { width: 100%; }
+  #map-bar button { flex: 1 1 auto; }
+}
+/* A phone on its side has little height: the open panel may cover the ride's controls. */
+@media (max-height: 480px) {
+  #settings { max-height: calc(100% - var(--top) - var(--bottom) - 52px); z-index: 1; }
+  #map-bar { padding: 6px 8px 6px 14px; }
+}
+@media (pointer: coarse) {
+  button, select { min-height: 44px; }
+  .check input { width: 22px; height: 22px; margin-top: 0; }
+  #settings input[type='range'] { height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #opening img { animation: none; }

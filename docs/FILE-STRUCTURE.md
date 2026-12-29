@@ -10,6 +10,10 @@ src/
   piste.js            where the runs are groomed
   town.js             South Lake Tahoe's buildings and roads
   lodge.js            the buildings beside the run, as timber lodges
+  lifts.js            chairlifts: towers, ropes, moving chairs, stations
+  skiers.js           other people skiing, clear of the ride
+  painted.js          boxes and bars for lifts and people, and their paint
+  weather.js          grey sky and falling snow
   trees.js            tree shapes, snow and shadows on the graphics card
   terrain-data.js     unpacks elevation; height at any point
   lod.js              which squares of ground to draw
@@ -22,6 +26,7 @@ src/
 tools/
   build_terrain.py    USGS and OpenStreetMap to public/data
   build_trees.py      finds each tree in the lidar points
+  build_lifts.py      lift towers and their heights to public/data
   build_town.py       buildings and roads to public/data
   build_cover.py      tree-cover map to public/data
   lidar_points.py     reads the lidar points

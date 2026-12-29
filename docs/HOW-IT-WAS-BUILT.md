@@ -15,6 +15,8 @@ flowchart TD
   F --> G[27 Dec 2026: the real forest, from lidar points]
   G --> H[27 Dec 2026: forest out to the lakeshore]
   H --> I[28 Dec 2026: groomed snow, kinds of tree, the town, steadier frames]
+  I --> J[28 Dec 2026: skied ride, lodges, times of day, sound]
+  J --> K[28 Dec 2026: chairlifts, other skiers, snowfall, phones]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -27,6 +29,7 @@ flowchart TD
 - **Lakeshore.** Beyond the lidar, forest follows a national tree-cover map: planted trees for 1.8 km, then coloured ground to the horizon.
 - **Finer detail.** Groomer lines and ski tracks follow the mapped runs, trees come in four kinds, and South Lake Tahoe has its buildings and roads. The hotel towers' heights come from the lidar.
 - **Skiing it.** The ride swings through turns and follows the slope's steepness, with wind and ski sounds made from noise. Buildings by the run became lodges, and morning and near-sunset light joined midday.
+- **Company, weather, phones.** Four chairlifts run on their mapped towers, 44 invented skiers keep clear of the ride, and it can snow. The page gained touch controls and was tried in Safari on a simulated iPhone.
 
 ## Code map
 
@@ -50,6 +53,9 @@ flowchart TD
 | Groomed snow | `src/piste.js` | Distance along and across each groomed run |
 | Town | `src/town.js`, `tools/build_town.py` | Buildings and roads |
 | Lodges | `src/lodge.js` | The buildings by the run, and their shadows |
+| Lifts | `src/lifts.js`, `tools/build_lifts.py` | Towers, ropes, moving chairs and stations |
+| Skiers | `src/skiers.js` | Other people, on routes that miss the ride |
+| Weather | `src/weather.js` | Grey sky and falling flakes |
 | Sound | `src/sound.js` | Wind and skis from filtered noise |
 | Level of detail | `src/lod.js` | Chooses which squares of ground to draw |
 | Camera path | `src/path.js` | Clicks to a smooth ride |

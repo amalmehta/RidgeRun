@@ -57,7 +57,7 @@ export class TrailMap {
     const zs = points.map((p) => p[1]);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
     this.left = this.top = 0;
-    this.scale = Math.min(w / (x1 - x0 + 500), (h - 130) / (z1 - z0 + 260), 3);
+    this.scale = Math.min(w / (x1 - x0 + (w < h ? 160 : 500)), (h - 130) / (z1 - z0 + 260), 3);
     this.settle(); // may change the scale, which the centring below depends on
     this.left = (x0 + x1) / 2 - w / 2 / this.scale;
     this.top = (z0 + z1) / 2 - (h - 90) / 2 / this.scale;
@@ -67,10 +67,13 @@ export class TrailMap {
   settle() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     const { tier } = this;
-    const least = Math.max(w / (tier.maxX - tier.x), h / (tier.maxZ - tier.z));
+    const [across, down] = [tier.maxX - tier.x, tier.maxZ - tier.z];
+    // The map fills the screen, except on one held upright, where it may shrink until its full width shows.
+    const least = w < h ? w / across : Math.max(w / across, h / down);
     this.scale = Math.min(6, Math.max(least, this.scale));
     this.left = Math.min(tier.maxX - w / this.scale, Math.max(tier.x, this.left));
-    this.top = Math.min(tier.maxZ - h / this.scale, Math.max(tier.z, this.top));
+    const spare = h / this.scale - down;
+    this.top = spare > 0 ? tier.z - spare * 0.4 : Math.min(tier.maxZ - h / this.scale, Math.max(tier.z, this.top));
   }
 
   toScreen = ([x, z]) => [(x - this.left) * this.scale, (z - this.top) * this.scale];
@@ -82,25 +85,59 @@ export class TrailMap {
   listen() {
     const { canvas } = this;
     let press = null;
+    const fingers = new Map();
+    let pinch = null; // two fingers: how far apart they were, and the ground between them
+    const between = () => {
+      const [a, b] = [...fingers.values()];
+      return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, apart: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1 };
+    };
+    /** Start a pinch afresh from the two fingers now down. */
+    const hold = () => {
+      press = null;
+      const now = between();
+      pinch = { apart: now.apart, scale: this.scale, ground: [now.x / this.scale + this.left, now.y / this.scale + this.top] };
+    };
+    this.letGo = () => {
+      fingers.clear();
+      pinch = press = null;
+    };
     const spot = (e) => [e.offsetX, e.offsetY];
     canvas.addEventListener('pointerdown', (e) => {
       if (e.button) return;
       canvas.setPointerCapture(e.pointerId);
       const [x, y] = spot(e);
-      const grabbed = this.tracing ? this.points.findIndex((p) => {
+      fingers.set(e.pointerId, [x, y]);
+      if (fingers.size === 2) hold();
+      if (fingers.size > 1) return;
+      const near = e.pointerType === 'touch' ? 22 : HANDLE + 5; // a fingertip covers more than a pointer
+      let [grabbed, closest] = [-1, near];
+      if (this.tracing) this.points.forEach((p, i) => {
         const [px, py] = this.toScreen(p);
-        return Math.hypot(px - x, py - y) < HANDLE + 5;
-      }) : -1;
-      press = { x, y, left: this.left, top: this.top, grabbed, moved: false };
+        const off = Math.hypot(px - x, py - y);
+        if (off < closest) [grabbed, closest] = [i, off];
+      });
+      press = { x, y, left: this.left, top: this.top, grabbed, moved: false, slack: e.pointerType === 'touch' ? 10 : 4 };
     });
     canvas.addEventListener('pointermove', (e) => {
       const [x, y] = spot(e);
-      if (!press) {
-        this.hover = this.tracing ? this.toGround(x, y) : null;
+      if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [x, y]);
+      if (pinch) {
+        if (fingers.size !== 2) return;
+        const now = between();
+        this.scale = (pinch.scale * now.apart) / pinch.apart;
+        this.settle();
+        this.left = pinch.ground[0] - now.x / this.scale;
+        this.top = pinch.ground[1] - now.y / this.scale;
+        this.settle();
         this.draw();
         return;
       }
-      if (Math.hypot(x - press.x, y - press.y) > 4) press.moved = true;
+      if (!press) {
+        this.hover = this.tracing && e.pointerType !== 'touch' ? this.toGround(x, y) : null;
+        this.draw();
+        return;
+      }
+      if (Math.hypot(x - press.x, y - press.y) > press.slack) press.moved = true;
       if (!press.moved) return;
       this.hover = null;
       if (press.grabbed >= 0) {
@@ -113,14 +150,26 @@ export class TrailMap {
         this.draw();
       }
     });
-    canvas.addEventListener('pointerup', () => {
+    /** One finger lifted. A pinch ends only when both are, so the last one doesn't drag or place a point. */
+    const lift = (e) => {
+      if (!fingers.delete(e.pointerId)) return;
+      if (!fingers.size) pinch = null;
+      else if (fingers.size === 2) hold();
+    };
+    canvas.addEventListener('pointerup', (e) => {
+      lift(e);
       if (press && !press.moved && press.grabbed < 0 && this.tracing) {
         this.points.push(this.toGround(press.x, press.y));
         this.changed();
       }
       press = null;
     });
-    canvas.addEventListener('pointercancel', () => (press = null));
+    for (const end of ['pointercancel', 'lostpointercapture'])
+      canvas.addEventListener(end, (e) => {
+        if (!fingers.has(e.pointerId)) return; // already lifted
+        lift(e);
+        press = null;
+      });
     canvas.addEventListener('pointerleave', () => {
       this.hover = null;
       this.draw();
@@ -161,6 +210,7 @@ export class TrailMap {
   }
 
   setPath(points, line) {
+    this.letGo();
     this.tracing = false;
     this.points = points.map((p) => [...p]);
     this.line = line;
@@ -193,6 +243,7 @@ export class TrailMap {
     const ratio = canvas.width / canvas.clientWidth;
     c.setTransform(ratio, 0, 0, ratio, 0, 0);
     const [ox, oy] = this.toScreen([tier.x, tier.z]);
+    c.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
     c.imageSmoothingQuality = 'high';
     c.drawImage(image, ox, oy, (tier.maxX - tier.x) * scale, (tier.maxZ - tier.z) * scale);
     c.lineJoin = c.lineCap = 'round';

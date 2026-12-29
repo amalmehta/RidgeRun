@@ -79,3 +79,17 @@
 3. Windows beside the lodge doors were cut in half. A window that would overlap the door is now left out.
 
 **What still gives it away.** The lodges have no decks, signs or people, and no chairlifts hang over the run.
+
+## 2026-12-28: chairlifts, skiers, snowfall
+
+**What it adds.** Life, and scale: a person on the snow shows at once how big the trees and the slope are. Snowfall turns the same place into a different, closer one.
+
+**Data.** Lift lines, towers and seats from OpenStreetMap. 34 of the 56 tower heights come from the lidar, which caught them as clearly as it did the trees.
+
+**What changed after looking.**
+
+1. Seven "lodges" stood on the ends of the lifts. They are the lifts' stations, and are now drawn as such.
+2. The ropes glowed white at dusk. Their colour was fixed instead of lit.
+3. The first snowfall was flat and dull, with hard edges between groomer passes. It is now brighter, with a little light from one side.
+
+**What still gives it away.** Chairs hang perfectly still, everyone skis alike, and falling snow never settles on anything.

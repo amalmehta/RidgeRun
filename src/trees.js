@@ -112,8 +112,10 @@ function shape({ tiers: rings, points, trunk }, kind) {
 }
 
 export class Trees {
-  constructor(forest, lodges) {
+  /** lodges: what else casts a shadow. reach: how far each level of detail is used, against the usual. */
+  constructor(forest, lodges, reach = 1) {
     this.forest = forest;
+    this.reach = reach;
     this.lodges = lodges;
     // The sun as the shadow map needs it: the level direction toward it, and how far it climbs per metre.
     this.sunward = uniform(new THREE.Vector2());
@@ -268,7 +270,7 @@ export class Trees {
         group.add(mesh);
         return { mesh, ids, room, used: 0 };
       });
-      return { until: detail.until, sets };
+      return { until: detail.until * this.reach, sets };
     });
     return group;
   }
@@ -403,7 +405,7 @@ export class Trees {
         handled = 0;
         yield;
       }
-      const thin = THIN.findLastIndex((t) => closest > t.from) + 1;
+      const thin = THIN.findLastIndex((t) => closest > t.from * this.reach) + 1;
       if (thin || closest > levels[last - 1].until * 1.15) {
         const step = thin ? THIN[thin - 1].one : 1;
         const ids = distant.ids.array;
