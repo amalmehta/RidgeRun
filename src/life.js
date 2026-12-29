@@ -1,9 +1,10 @@
 // People standing about, and the things round them: decks, tables, ski racks and signs at the lodges, and lift lines.
 // Where the lodges and lifts are is mapped. Everything here is invented.
 import * as THREE from 'three/webgpu';
-import { attribute, normalLocal, positionGeometry, uniform, varying, vec3 } from 'three/tsl';
+import { attribute, normalLocal, positionGeometry, smoothstep, uniform, varying, vec3 } from 'three/tsl';
 import { GAUGE, sightOf } from './lifts.js';
 import { Shape, painted } from './painted.js';
+import { wrap } from './path.js';
 import { clothes, figure } from './people.js';
 
 const DEEP = 5; // metres a deck reaches out from the door
@@ -13,7 +14,9 @@ const POST = [0.16, 0.1, 0.065];
 const BLUE = [0.015, 0.1, 0.42]; // of the mountain's trail signs
 const WHITE = [0.8, 0.81, 0.82];
 const SKIS = [[0.45, 0.06, 0.04], [0.04, 0.2, 0.42], [0.5, 0.36, 0.05], [0.7, 0.7, 0.68], [0.04, 0.05, 0.06], [0.06, 0.3, 0.2]];
+const SHADED = 300; // metres within which people cast shadows
 const LOOK_AGAIN = 10; // metres to move before working out who is in sight anew
+const STROLL = { pace: [0.95, 1.3], rest: [2, 9], stride: 0.74 }; // metres per second; seconds standing at each end; metres a step
 const LINE = { rows: 5, start: 11.5, apart: 1.9, beside: 0.78 }; // metres: a lift line, from the end of the station back
 
 /** A repeatable stream of numbers from 0 to 1. */
@@ -89,6 +92,65 @@ export function gather(decks, lifts, heightAt, trees) {
   return people;
 }
 
+/** People who walk to and fro on the snow past each lodge's steps: {from, to} as well as what gather() gives. */
+export function stroll(decks, lodges, heightAt, trees) {
+  const people = [];
+  const random = stream(909);
+  const between = ([a, b]) => a + (b - a) * random();
+  for (const { lodge, at, wide, steps } of decks)
+    for (const out of [3.4, 4.6]) {
+      const along = lodge.long / 2 + DEEP + steps * TREAD + out;
+      const [cx, cz] = at(along, 0);
+      const near = [];
+      for (let t = 0; t < trees.count; t++) if (Math.abs(trees.x[t] - cx) < 20 && Math.abs(trees.z[t] - cz) < 20 && !trees.built?.[t]) near.push([trees.x[t], trees.z[t], trees.wide[t] + 0.4]);
+      const open = (side) => {
+        const [x, z] = at(along, side);
+        const steep = Math.abs(heightAt(...at(along, side + 0.5)) - heightAt(...at(along, side - 0.5)));
+        return steep < 0.3 && near.every(([u, v, room]) => (u - x) ** 2 + (v - z) ** 2 > room * room) &&
+          lodges.every((o) => Math.hypot(o.x - x, o.z - z) > Math.hypot(o.long, o.wide) / 2 + 1 || o === lodge);
+      };
+      // As far to each side as there is room for.
+      let [left, right] = [0, 0];
+      if (!open(0)) continue;
+      while (left > -wide / 2 - 4 && open(left - 0.5)) left -= 0.5;
+      while (right < wide / 2 + 4 && open(right + 0.5)) right += 0.5;
+      if (right - left < 4) continue;
+      const [from, to] = [at(along, left), at(along, right)];
+      const p = { from, to, long: right - left, pace: between(STROLL.pace), own: random(), tall: 0.93 + random() * 0.12, skis: false, walks: true, way: random() < 0.5 ? 1 : -1, s: 0, rest: 0, step: 0, stride: 0 };
+      p.s = random() * p.long;
+      p.yaw = facing(p);
+      people.push(settle(p, heightAt));
+    }
+  return people;
+}
+
+const facing = ({ from, to, way }) => Math.atan2((to[0] - from[0]) * way, -(to[1] - from[1]) * way);
+const settle = (p, heightAt) => {
+  const f = p.s / p.long;
+  [p.x, p.z] = [0, 1].map((k) => p.from[k] + (p.to[k] - p.from[k]) * f);
+  p.y = heightAt(p.x, p.z);
+  return p;
+};
+
+/** One walker, dt seconds on: along, a pause at the end, round, and back. */
+export function walk(p, dt, heightAt) {
+  const off = wrap(facing(p) - p.yaw);
+  p.yaw += off * Math.min(1, dt * 4);
+  p.rest -= dt;
+  const going = p.rest <= 0 && Math.abs(off) < 0.5;
+  if (going) {
+    p.s += p.way * p.pace * dt;
+    p.step += (p.pace * dt * Math.PI) / STROLL.stride;
+    if (p.s < 0 || p.s > p.long) {
+      p.s = Math.min(p.long, Math.max(0, p.s));
+      p.rest = STROLL.rest[0] + ((p.own * 977 + p.step) % 1) * (STROLL.rest[1] - STROLL.rest[0]);
+      p.way = -p.way;
+    }
+  }
+  p.stride += ((going ? 0.62 * Math.sin(p.step) : 0) - p.stride) * Math.min(1, dt * 12);
+  settle(p, heightAt);
+}
+
 /** The middle of a deck's ski rack, along from the lodge's middle and to the side. */
 const rackOf = ({ lodge, wide }) => [lodge.long / 2 + DEEP + 1.6, wide * 0.275 + 1.2];
 
@@ -162,7 +224,7 @@ export class Life {
     this.lodges = lodges;
     this.heightAt = heightAt;
     this.decks = layDecks(lodges, heightAt, trees);
-    this.people = gather(this.decks, lifts, heightAt, trees);
+    this.people = [...gather(this.decks, lifts, heightAt, trees), ...stroll(this.decks, lodges, heightAt, trees)];
     this.stairs = this.decks.filter((d) => d.steps > 2).map(({ lodge, at, angle, steps }) => {
       const [x, z] = at(lodge.long / 2 + DEEP + (steps * TREAD) / 2, 0);
       return { x, z, angle, long: steps * TREAD, wide: 1.8 };
@@ -176,6 +238,7 @@ export class Life {
       ...this.stairs,
       ...this.racks,
       ...this.people.filter((p) => p.skis).map(({ x, z }) => ({ x, z, angle: 0, long: 0.6, wide: 0.6 })),
+      ...this.people.filter((p) => p.walks).map(({ from, to, long }) => ({ x: (from[0] + to[0]) / 2, z: (from[1] + to[1]) / 2, angle: Math.atan2(to[1] - from[1], to[0] - from[0]), long: long + 1, wide: 1 })),
     ];
     this.now = uniform(0);
   }
@@ -187,33 +250,44 @@ export class Life {
       painted('Deck', { place: positionGeometry, facing: normalLocal, colour: varying(attribute('paint', 'vec4'), 'vDeckPaint').rgb }, light),
     );
     group.add(things);
-    this.sets = [true, false].map((skis) => {
-      const list = this.people.filter((p) => p.skis === skis);
+    let shared; // walkers are drawn just as the other guests are
+    this.sets = ['Waiting', 'Guest', 'Walker'].map((name) => {
+      const [skis, walks] = [name === 'Waiting', name === 'Walker'];
+      const list = this.people.filter((p) => p.skis === skis && Boolean(p.walks) === walks);
       const g = figure(skis).geometry();
-      const name = skis ? 'Waiting' : 'Guest';
       const put = (label, of) => {
         const a = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, list.length) * 4), 4);
+        if (walks) a.setUsage(THREE.DynamicDrawUsage);
         g.setAttribute(label, a);
         return (shown) => {
           shown.forEach((p, i) => a.array.set(of(p), i * 4));
           a.needsUpdate = true;
         };
       };
-      const fill = [put('place', (p) => [p.x, p.y, p.z, p.yaw]), put('stance', (p) => [p.own, p.tall, 0, 0])];
+      const fill = [put('place', (p) => [p.x, p.y, p.z, p.yaw]), put('stance', (p) => [p.own, p.tall, p.stride ?? 0, skis || walks ? 0 : 1])];
       const [at, stance] = [attribute('place', 'vec4'), attribute('stance', 'vec4')];
       // Nobody stands quite still: a slow turn from side to side, each in their own time.
       const sway = this.now.mul(stance.x.mul(0.5).add(0.35)).add(stance.x.mul(40)).sin();
       const yaw = at.w.add(sway.mul(0.14));
       const turned = (v) => vec3(v.x.mul(yaw.cos()).sub(v.z.mul(yaw.sin())), v.y, v.x.mul(yaw.sin()).add(v.z.mul(yaw.cos())));
-      const leaning = vec3(positionGeometry.y.mul(sway).mul(0.02), 0, 0);
-      const mesh = new THREE.Mesh(g, painted(name, {
-        place: turned(positionGeometry.add(leaning).mul(stance.y)).add(at.xyz),
+      const v = positionGeometry;
+      const leaning = vec3(v.y.mul(sway).mul(0.02), 0, 0);
+      // Legs swing from the hip and arms from the shoulder, the other way; those in talk move the raised hand.
+      const side = v.x.mul(14).clamp(-1, 1);
+      const arm = smoothstep(0.23, 0.29, v.x.abs()).mul(smoothstep(0.8, 0.86, v.y));
+      const swing = v.y.sub(0.88).min(0).mul(-0.55).mul(arm.oneMinus()).sub(v.y.sub(1.36).min(0).mul(-0.5).mul(arm)).mul(side).mul(stance.z);
+      const talk = this.now.mul(stance.x.mul(1.2).add(1.6)).add(stance.x.mul(90)).sin().mul(this.now.mul(0.4).add(stance.x.mul(50)).sin().max(0));
+      const hand = smoothstep(0.23, 0.3, v.x).mul(smoothstep(-0.02, -0.3, v.z)).mul(stance.w).mul(talk);
+      const moved = v.add(leaning).add(vec3(0, hand.mul(0.13), swing.add(hand.mul(-0.05))));
+      shared = walks ? shared : painted(name, {
+        place: turned(moved.mul(stance.y)).add(at.xyz),
         facing: turned(normalLocal),
         colour: clothes(name, stance.x),
         settles: 0.5,
-      }, light));
+      }, light);
+      const mesh = new THREE.Mesh(g, shared);
       group.add(mesh);
-      return { list, fill, g, mesh };
+      return { list, fill, g, mesh, walks, shown: [] };
     });
     for (const mesh of group.children) mesh.frustumCulled = false;
     return group;
@@ -221,18 +295,30 @@ export class Life {
 
   /** Only those for whom fits(x, z) stay, so a traced path never runs through someone. */
   show(fits) {
-    for (const p of this.people) p.gone = !fits(p.x, p.z);
+    const all = (p) => Array.from({ length: Math.ceil(p.long) + 1 }, (_, k) => [0, 1].map((c) => p.from[c] + ((p.to[c] - p.from[c]) * k) / Math.ceil(p.long)));
+    for (const p of this.people) p.gone = p.walks ? !all(p).every(([x, z]) => fits(x, z)) : !fits(p.x, p.z);
     this.looked = null;
   }
 
-  /** eye: only people near enough to it to be seen on a picture `tall` pixels high are drawn. */
-  step(dt, eye, tall) {
+  /** eye: only people near enough to it to be seen on a picture `tall` pixels high are drawn. shadows, optional: where to put theirs. */
+  step(dt, eye, tall, shadows = null) {
     this.now.value += dt;
+    for (const p of this.people) if (p.walks && !p.gone) walk(p, dt, this.heightAt);
+    this.look(eye, tall);
+    for (const { walks, shown, fill } of this.sets) {
+      if (walks) for (const put of fill) put(shown);
+      if (shadows) for (const p of shown) if (Math.hypot(p.x - eye.x, p.z - eye.z) < SHADED) shadows.put([p.x, p.y, p.z, p.yaw], [0, 0, p.own, p.tall], p.skis ? [0.1, 0, 0, 0] : [0, 0, 0, p.stride ?? 0], { level: !p.skis && !p.walks, bare: !p.skis });
+    }
+  }
+
+  /** Work out who is near enough to be seen, now and then. */
+  look(eye, tall) {
     const { looked } = this;
     if (looked && Math.hypot(eye.x - looked.x, eye.z - looked.z) < LOOK_AGAIN && Math.abs(tall / looked.tall - 1) < 0.1) return;
     this.looked = { x: eye.x, z: eye.z, tall };
-    for (const { list, fill, g, mesh } of this.sets) {
-      const shown = list.filter((p) => !p.gone && Math.hypot(p.x - eye.x, p.z - eye.z) < sightOf(tall, p.own) + LOOK_AGAIN);
+    for (const set of this.sets) {
+      const { list, fill, g, mesh } = set;
+      const shown = (set.shown = list.filter((p) => !p.gone && Math.hypot(p.x - eye.x, p.z - eye.z) < sightOf(tall, p.own) + LOOK_AGAIN));
       for (const put of fill) put(shown);
       g.instanceCount = shown.length;
       mesh.visible = shown.length > 0;

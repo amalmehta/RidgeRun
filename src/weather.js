@@ -50,7 +50,7 @@ export class Snowfall {
     g.setAttribute('start', new THREE.InstancedBufferAttribute(Float32Array.from({ length: this.count * 4 }, random), 4));
     g.instanceCount = this.count;
     const start = attribute('start', 'vec4');
-    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
     // Each flake keeps its own place in a box that repeats in every direction; the eye sees the copy round it.
     const sway = vec3(start.w.mul(40).add(this.drift.y.mul(0.9)).sin(), 0, start.w.mul(70).add(this.drift.y.mul(0.7)).cos()).mul(0.12);
     const middle = fract(start.xyz.add(this.drift.add(sway).sub(cameraPosition).div(BOX))).sub(0.5).mul(BOX);

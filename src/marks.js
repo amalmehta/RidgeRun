@@ -99,7 +99,7 @@ export class Marks {
     const xz = end.xy.add(side.mul(positionGeometry.x.mul(HALF_TRACK).mul(exists)));
     const flat = xz.sub(cameraPosition.xz);
     const far = flat.length();
-    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
+    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false });
     m.positionNode = vec3(xz.x, groundHeight(xz).add(0.012).add(far.mul(0.0025)).sub(flat.dot(flat).mul(curve)), xz.y);
     const point = varying(m.positionNode, 'vTrack');
     const across = varying(positionGeometry.x.mul(HALF_TRACK), 'vTrackAcross');
@@ -147,7 +147,7 @@ export class Marks {
     const right = normalize(cross(away, vec3(0, 1, 0)));
     const up = normalize(cross(right, away));
     const size = thrown.w.mul(life.mul(3).add(1)).mul(life.lessThan(1).select(float(1), float(0)));
-    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
+    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false });
     m.positionNode = middle.add(right.mul(positionGeometry.x).add(up.mul(positionGeometry.y)).mul(size));
     const point = varying(m.positionNode, 'vPuff');
     const spot = varying(positionGeometry.xy, 'vPuffSpot');

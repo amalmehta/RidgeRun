@@ -14,8 +14,13 @@ import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLi
 import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
 import { Gates } from './gates.js';
 import { Life } from './life.js';
+import { inPark, layJumps } from './jumps.js';
 import { Marks } from './marks.js';
 import { shadeMoguls } from './moguls.js';
+import { Park } from './park.js';
+import { Groomer, KEEP_OFF } from './groomer.js';
+import { Shadows } from './shadows.js';
+import { Wild } from './wild.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
 import { Shade, Trees } from './trees.js';
@@ -139,6 +144,7 @@ export class RidgeScene {
     const stop = this.renderer.onDeviceLost.bind(this.renderer);
     this.renderer.onDeviceLost = (info) => {
       stop(info);
+      this.gone = true;
       this.onLost?.();
     };
     this.renderer.toneMapping = THREE.NeutralToneMapping;
@@ -166,8 +172,12 @@ export class RidgeScene {
     this.setTime(this.light);
   }
 
-  /** Everything that stands on the land. trails: from trails.json. lifts: from lifts.json. breathe: lets the page catch up between parts. */
-  async grow({ forest, trails, lifts, town }, breathe) {
+  /**
+   * Everything that stands on the land. The ride can start once this is done, though only the trees are drawn by then;
+   * furnish() brings in the rest. trails: from trails.json. lifts: from lifts.json. breathe: lets the page catch up
+   * between parts. meanwhile: called while the graphics card gets the trees ready.
+   */
+  async grow({ forest, trails, lifts, town }, breathe, meanwhile) {
     const { terrain, small, shared, scene } = this;
     const heightAt = (x, z) => terrain.heightAt(x, z);
     this.town = town;
@@ -183,8 +193,14 @@ export class RidgeScene {
     await breathe();
     this.life = new Life(lodges, this.lifts.lifts, heightAt, forest);
     this.marks = new Marks(CROWD, heightAt);
-    this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, openGround(forest, [...built, ...this.life.solids]));
+    const bare = openGround(forest, [...built, ...this.life.solids]);
+    const open = (x, z) => bare(x, z) && !this.inPark(x, z, 1.5); // the jumps are yours
+    this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, open);
+    this.groomer = new Groomer(trails.ridgeRun, heightAt, terrain.near, open);
+    this.wild = new Wild(heightAt, WIND);
+    this.shadows = new Shadows(CROWD + 1 + this.life.people.length);
     this.gates = new Gates(heightAt);
+    this.park = new Park(layJumps(trails.ridgeRun), heightAt);
     [this.you, this.ghost] = [new You(heightAt), new You(heightAt, true)];
     await breathe();
     const roads = drawRoads(town);
@@ -192,22 +208,54 @@ export class RidgeScene {
     Object.assign(roadMap.image, { width: roads.width, height: roads.height });
     fill(roadMap, roads.picture);
     this.roadPlace.value.set(...roads.origin, ...roads.size);
-    const add = new THREE.Group();
-    add.add(this.trees.build(shared));
+    const woods = this.trees.build(shared);
     await breathe();
-    add.add(buildTown(town, near, heightAt, shared));
-    if (lodges.length) add.add(buildLodges(lodges, shared));
-    await breathe();
-    add.add(this.lifts.build(shared, stations), this.skiers.build(shared), this.marks.build(shared), this.life.build(shared), this.gates.build(shared), this.you.build(shared), this.ghost.build(shared));
-    await breathe();
-    scene.add(add);
-    this.snowfall.mesh.visible = true; // so that the first snowfall is ready too
-    await this.renderer.compileAsync(scene, this.camera);
-    this.snowfall.mesh.visible = this.snowing;
+    // What is close by comes first.
+    this.waiting = [
+      [this.marks.build(shared), this.you.build(shared), this.shadows.build(shared), this.park.build(shared), this.gates.build(shared), this.ghost.build(shared)],
+      [buildTown(town, near, heightAt, shared), ...(lodges.length ? [buildLodges(lodges, shared)] : []), this.life.build(shared)],
+      [this.lifts.build(shared, stations)],
+      [this.skiers.build(shared)],
+      [this.wild.build(shared), this.groomer.build(shared)],
+      [this.snowfall.mesh],
+    ];
     this.gates.show([]);
+    await breathe();
+    const ready = this.prepare(woods);
+    ready.catch(() => {}); // dealt with where it is waited for
+    this.grown = true;
+    await breathe();
+    meanwhile();
+    await ready;
+    scene.add(woods);
     this.planted.value = 1;
     this.trees.grown.value = 0;
-    this.grown = true;
+  }
+
+  /** Get the graphics card ready to draw something that isn't in the scene yet, shown or not. */
+  prepare(thing) {
+    const hidden = [];
+    thing.traverse((o) => {
+      if (o.visible) return;
+      hidden.push(o);
+      o.visible = true;
+    });
+    const ready = this.renderer.compileAsync(thing, this.camera, this.scene); // it lists what to do before it first waits
+    for (const o of hidden) o.visible = false;
+    return ready;
+  }
+
+  /** Bring in the lodges, lifts and people, a few at a time, while the ride goes on. On a first visit this takes seconds. */
+  async furnish(breathe, raceable) {
+    if (this.snowing) this.waiting.unshift(this.waiting.pop());
+    for (const things of this.waiting) {
+      await Promise.all(things.map((thing) => this.prepare(thing)));
+      if (this.gone) return;
+      this.scene.add(...things);
+      if (things.includes(this.ghost.group)) raceable();
+      await breathe();
+    }
+    this.furnished = true;
   }
 
   get backend() {
@@ -514,7 +562,7 @@ export class RidgeScene {
     };
     this.shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, shade, snow: SNOW, curve: EARTH_CURVE, clearness, settled };
     this.snowfall = new Snowfall(this.small ? 4000 : 9000);
-    this.scene.add(this.snowfall.build(this.shared));
+    this.snowfall.build(this.shared);
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
@@ -621,10 +669,16 @@ export class RidgeScene {
     });
     const { path, run } = this.ridden;
     const all = [...path, ...lanes];
+    all.push(...this.groomer.setOut(run ?? this.groomer.usual, nearLine(all, KEEP_OFF)));
     this.skiers.setOut(all, { line: run, eye: afresh ? null : this.camera.position });
     const taken = nearLine(all, CLEAR);
     this.life.show((x, z) => !taken(x, z));
     for (let who = 0; who < CROWD; who++) this.marks.lift(who); // the skiers may have new numbers
+  }
+
+  /** Whether a spot is on the jumps or where people land from them. */
+  inPark(x, z, room) {
+    return inPark(this.terrain.near.jumps ?? [], x, z, room);
   }
 
   /** Everything but trees that a skier can run into: round things, and boxes. */
@@ -632,7 +686,7 @@ export class RidgeScene {
     const legs = this.stations.flatMap(({ x, z, angle, long }) => [-0.27, 0.27].map((k) => ({ x: x + Math.cos(angle) * long * k, z: z + Math.sin(angle) * long * k, room: 0.7 })));
     const towers = this.lifts.lifts.flatMap(({ posts }) => posts.slice(1, -1).map(({ x, z }) => ({ x, z, room: 0.6 })));
     const { decks, stairs, racks, people } = this.life;
-    return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks], waiting: people.filter((p) => p.skis) };
+    return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks], waiting: people.filter((p) => p.skis || p.walks) };
   }
 
   /** Leave out far-off detail, for a device that is still too slow with few pixels. level: 0 for none, up to 2. */
@@ -673,11 +727,17 @@ export class RidgeScene {
     if (this.grown) {
       const tall = this.canvas.height * (pose.zoom ?? 1); // zooming in is as good as a bigger picture
       this.lifts.move(this.clock, pose, tall);
-      this.skiers.step(dt, pose, rider, tall);
+      const { shadows } = this;
+      shadows.clear();
+      this.skiers.step(dt, pose, rider, tall, shadows);
       this.marks.step(dt, pose, this.skiers.people, rider);
-      this.you.show(rider?.outside ? rider : null, dt);
+      this.you.show(rider, dt, { seen: Boolean(rider?.outside), shadows });
       this.ghost.show(ghost, dt);
-      this.life.step(dt, pose, tall);
+      this.life.step(dt, pose, tall, shadows);
+      shadows.show();
+      this.groomer.working = Boolean(this.dusk);
+      this.groomer.step(dt, rider);
+      this.wild.step(dt, pose, this.snowing);
       this.gates.step(dt, this.brushed);
       this.brushed = -1;
       const { grown } = this.trees;

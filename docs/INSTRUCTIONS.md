@@ -44,6 +44,26 @@ Turning across the slope slows you down too. Drag with a mouse to look around. Y
 
 Your best time for each run stays in your browser. So does the line you took: next time, a see-through skier rides it beside you, and each gate shows how far ahead or behind you are. Moving along the slope profile starts the race again.
 
+### Racing a friend
+
+1. Finish a timed run. At the bottom, press **Challenge a friend**. The link holds your best run on that course.
+2. Send them the link. On a phone, the share sheet opens; elsewhere the link is copied.
+3. They open it and choose to race. Your see-through skier starts when they do.
+
+The link holds the whole run, so it is about 1,100 characters long. It works for named runs, not for a path of your own. If the course has changed since, the page says so.
+
+### Jumps
+
+Press **Ski it yourself**, then **Go to the jumps**. Four jumps stand beside Ridge Run, each bigger than the last.
+
+| To | Do |
+| --- | --- |
+| Go further | Tuck on the way in |
+| Spin | Hold left or right in the air. Let go to straighten up |
+| Grab your skis | Hold brake in the air |
+
+Land straight, forward or backward. Land sideways and you fall, unless steering is relaxed. A full turn needs one of the two biggest jumps. Doing the same trick again earns half. Your best total stays in your browser.
+
 ### At the bottom of a run
 
 - **Watch your run** replays the last run you skied yourself, filmed from beside the slope. Click the slope profile to jump through it. Esc stops it.
@@ -81,6 +101,6 @@ The path is kept in your browser. It stays in the list as **A path of your own**
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests loading, ghosts, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
+| `npm test` | Tests loading, ghosts, race links, jumps and tricks, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

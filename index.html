@@ -36,10 +36,12 @@
       <div id="skiing">
         <button id="steer" type="button">Ski it yourself</button>
         <button id="gates" type="button">Set timed gates</button>
+        <button id="park" type="button" hidden>Go to the jumps</button>
         <button id="outside" type="button">See yourself</button>
         <button id="replay" type="button" hidden>Watch your run</button>
         <button class="lift" type="button" hidden></button>
         <button class="lift" type="button" hidden></button>
+        <button id="send" type="button" hidden></button>
         <button id="top" type="button" hidden>Back to the top</button>
       </div>
 
@@ -67,6 +69,13 @@
     <section id="next" hidden aria-labelledby="next-says">
       <h2 id="next-says"></h2>
       <div id="next-runs"></div>
+    </section>
+
+    <section id="friend" hidden aria-labelledby="friend-says">
+      <h2 id="friend-says"></h2>
+      <p id="friend-more"></p>
+      <input id="address" type="text" readonly aria-label="Link to your run" />
+      <div id="friend-choices"></div>
     </section>
 
     <aside id="settings" hidden aria-label="Settings">
@@ -107,12 +116,13 @@
         <summary>What's real here</summary>
         <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, where each tree near the run stood in 2022 with its height and width, the height of most of the lift towers, and where the sun stands at each time of day on 10 February.</p>
         <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics. Beyond about 500 m from the run, the forest follows a 2021 map of tree cover: the right amount of forest in each place, but not the actual trees. South Lake Tahoe's buildings are plain boxes on their mapped outlines. The hotels at Stateline have measured heights; most other heights are guesses.</p>
-        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the timed gates, the lodges' decks and signs, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes and gravity are real, but grip and drag are set by feel. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the timed gates, the jumps beside Ridge Run and what a trick is worth, the lodges' decks and signs, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (jumps and moguls aside) and gravity are real, but grip and drag are set by feel. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
         <p>Elevation and trees: U.S. Geological Survey, 3D Elevation Program. Distant forest: USDA Forest Service and the National Land Cover Database. Runs, lifts, buildings and roads: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
       </details>
       <details>
         <summary>What's stored</summary>
-        <p>Your path, chosen run, settings, best times, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
+        <p>Your path, chosen run, settings, best times, best score on the jumps, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
+        <p>A link you copy for a friend holds only that run: its name, the time at each gate and the line you took. It goes where you send it and nowhere else.</p>
         <button id="forget" type="button">Delete my path, times and settings</button>
       </details>
       <p><a id="feedback" href="https://github.com/amalmehta/RidgeRun/issues/new" target="_blank" rel="noreferrer">Send feedback</a></p>

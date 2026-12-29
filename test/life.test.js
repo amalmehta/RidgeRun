@@ -15,8 +15,9 @@ test('a lodge gets a deck with people standing on its floor', () => {
   const [deck] = life.decks;
   assert.equal(life.racks.length, 1);
   assert.ok(life.solids.includes(life.racks[0]));
-  assert.ok(life.people.length >= 2);
-  for (const p of life.people) {
+  const standing = life.people.filter((p) => !p.walks);
+  assert.ok(standing.length >= 2);
+  for (const p of standing) {
     assert.equal(p.y, deck.floor);
     const [dx, dz] = [p.x - deck.x, p.z - deck.z];
     assert.ok(Math.abs(dx * Math.cos(0.4) + dz * Math.sin(0.4)) < deck.long / 2);

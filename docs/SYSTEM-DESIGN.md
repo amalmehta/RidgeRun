@@ -38,6 +38,13 @@ flowchart TD
   map[map.js: clicked points] --> path
   path --> main[main.js: ride and controls] --> scene
   main --> sound[sound.js: wind and skis]
+  terrain --> jumps[jumps.js: built jumps] --> terrain
+  free --> tricks[tricks.js: scores] --> main
+  ghost --> share[share.js: a run in a link] --> main
+  skiers --> shadows[shadows.js: people's shadows] --> scene
+  life --> shadows
+  groomer[groomer.js: snow groomer] --> scene
+  wild[wild.js: ravens, blowing snow] --> scene
   main --> ghost[ghost.js: best runs] --> you[you.js: you and your ghost] --> scene
   main --> watch[watch.js: outside camera, replay] --> scene
 ```
@@ -71,12 +78,19 @@ flowchart TD
 | `src/runs.js` | Which mapped runs can be ridden, and how much of each |
 | `src/gates.js` | Sets a slalom course down a path; times it; draws it |
 | `src/ghost.js` | Writes down a timed run, keeps the best, and says who is ahead |
+| `src/share.js` | Packs a run into a link, and checks one that arrives |
+| `src/jumps.js` | Adds the four jumps to the heights |
+| `src/park.js` | Their dye lines and flags |
+| `src/tricks.js` | Names and scores each landing |
 | `src/watch.js` | The camera behind you; films a run and picks where to replay it from |
 | `src/you.js` | You from outside, and the see-through ghost |
 | `src/free.js` | Skiing it yourself: slope, grip, air, collisions and falls |
 | `src/marks.js` | Fresh tracks, snow spray and one's own skis |
 | `src/moguls.js` | Adds bumps to the heights of steep black runs; their shadows |
 | `src/life.js` | Decks, signs, ski racks, guests and lift lines |
+| `src/shadows.js` | People's shadows, from how each one stands |
+| `src/groomer.js` | The snow groomer's lane, driving and shape |
+| `src/wild.js` | Ravens, and snow blowing off the ridges |
 | `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
@@ -88,7 +102,7 @@ flowchart TD
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
-`lod.js`, `path.js`, `free.js`, `moguls.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
+`lod.js`, `path.js`, `free.js`, `jumps.js`, `tricks.js`, `share.js`, `moguls.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
 
 ## From a grid of heights to a slope you can see
 
@@ -146,6 +160,36 @@ Best times are kept by run and number of gates, so a changed course starts afres
 3. At each gate, your clock with penalties is compared with the ghost's there.
 
 A six-minute run takes about 10 kB. Up to 30 courses are kept, the oldest dropped first. A ghost is ignored if the course's gates have changed or its ends don't match. A best time from before ghosts existed has none, so the first ghost there may be slower than it.
+
+## Racing a friend by link
+
+1. The run's name, its time at each gate and one place every 0.6 s are written as small whole numbers: how much each differs from where the last two pointed. Zipped, a five-minute run is about 1,100 characters.
+2. That goes after the `#` in the address. Browsers do not send that part to the web server, so only whoever has the link can read it.
+3. A link could come from anyone, so it is checked before use: its length, its unzipped size, that the numbers are in range, that nobody moves impossibly fast (over 67 m/s), and that its gates and ends match the course. Anything else is turned down with a message.
+4. The places in between are drawn as a smooth curve.
+
+The time in a link is what its sender says it is. Nothing stops someone from making one up.
+
+## Jumps and tricks
+
+1. Four ramps, 1.5 to 3.2 m tall, are added to the 1 m heights 16 m to the right of Ridge Run's middle, before trees are placed. They stand clear of the guided ride, the gates and every tree.
+2. In the air the skier is a thrown ball: gravity only. Steering turns the body at up to 7.4 radians a second. Let go and it finishes the nearest half turn. Brake is a grab.
+3. A landing is judged by how far off straight the skis point. Forward or backward both count as straight. More than about 43° off is a fall, except with relaxed steering.
+4. A turn begun before a natural bump does not become a spin: away from the jumps, steering has to be let go first.
+5. Points come from half turns, grabs, time in the air and how clean the landing was. A repeated trick earns half.
+
+The jumps, the spin speed and the points are invented.
+
+## Shadows of people
+
+Each person is thirteen sticks between joints, posed the same way as the figure: skiing, turning, spinning, fallen, walking or standing. A strip of snow behind them asks, for each pixel, how close the line to the sun passes to any stick. They fade out between 220 and 320 m away.
+
+## Life on the mountain
+
+- A guest or two at each lodge walks to and fro, on a line clear of trees and of the ride. On the decks, people talk with their hands.
+- Ten ravens circle and drift after you.
+- Snow blows off 15 ridge crests seen from the run, all chosen by hand. It stops while it snows.
+- Near sunset a groomer works a lane beside the run at 11 km/h. The lane keeps clear of the ride, gates, jumps, trees and other skiers. It waits for anyone in front of it, and is solid.
 
 ## Seeing yourself
 
@@ -205,6 +249,7 @@ It works with each time of day, and nothing extra is downloaded.
 1. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake.
 2. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
 3. The ride starts when the path and its trees are ready.
+4. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
 
 If the graphics chip is taken away during any of this, the page says so and offers to load again.
 
@@ -308,12 +353,16 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** moguls; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** moguls; the jumps and what tricks earn; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
 - `npm test`: path, level of detail (including cracks between squares), sky, unpacking, sharpness, and the real ride.
 - On the real run, skied: eye 1.30 to 2.09 m above the snow, at most 2.89 m from the mapped line, 48 to 83 km/h, 155 s from top to bottom. A steady glide takes 156 s.
+- First visit, with nothing ready on the graphics card: the ride started after 6.1 s, against 14.8 s before, and the last things arrived at 16.5 s. While they did, a typical frame took 12 ms; the two slowest took 0.40 and 0.24 s. Measured before the birds, groomer and race links were finished, and not repeated since, as the Mac was too busy.
+- Frames at 640 × 480, at three places on the run, against the version before: 11.3, 11.4 and 8.8 ms against 11.0, 10.0 and 8.6 with WebGPU; 66, 56 and 37 against 53, 49 and 35 with WebGL 2. One pass each, not taken in turns.
+- A scripted skier clears all four jumps at every steering setting. With the jumps in place it finished 21 of the 22 courses heading straight for each gate; on Skyline Trail that still leads into a tree, as before.
+- Reduced motion: through a full spin the view turned at most 0.013 radians in a frame, while the body turned 0.24.
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
 - Download: about 12.1 MB, and 0.37 MB for each other time of day picked.
 - Turns, lodges and new light: no slowdown that stands out from the noise. In turns with the version before, a typical frame took 10 to 14 ms against 10 to 17 ms, on a very busy Mac.

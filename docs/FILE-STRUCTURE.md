@@ -20,12 +20,19 @@ src/
   runs.js             which mapped runs can be ridden
   gates.js            the timed slalom course and its clock
   ghost.js            your best run, kept and raced again
+  share.js            a run packed into a link, and read back
+  jumps.js            the four jumps, added to the ground
+  park.js             their dye lines and flags
+  tricks.js           names and scores each landing
   watch.js            the camera behind you, and filming a replay
   you.js              yourself from outside, and the ghost
   free.js             skiing it yourself: slope, grip, air, collisions, falls
   marks.js            fresh tracks, snow spray, your own skis
   moguls.js           bumps on the steep black runs, and their shadows
   life.js             decks, signs, ski racks, guests, lift lines
+  shadows.js          people's shadows, from how each one stands
+  groomer.js          the snow groomer near sunset
+  wild.js             ravens, and snow blowing off the ridges
   painted.js          boxes and bars for lifts and people, and their paint
   weather.js          grey sky and falling snow
   trees.js            tree shapes, snow and shadows on the graphics card

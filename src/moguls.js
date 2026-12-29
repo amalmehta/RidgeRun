@@ -124,7 +124,7 @@ export function raiseMoguls(near, runs, buildings) {
 
 /** Calls visit(k, c) for each entry k of the light map among moguls; c is the height under its middle, as a place in near.heights. */
 function overMoguls(near, visit) {
-  const { bumpyAt, lightWidth: w, lightHeight: h, lightCell, cell, width, height } = near;
+  const { jumps = [], bumpyAt, lightWidth: w, lightHeight: h, lightCell, cell, width, height } = near;
   if (near.moguls) return near.moguls.forEach(([k, c]) => visit(k, c));
   if (!bumpyAt) return;
   near.moguls = [];
@@ -134,7 +134,9 @@ function overMoguls(near, visit) {
     for (let i = 0; i < w; i++) {
       const [u, v] = [Math.round(i * each), Math.round(j * each)];
       if (u < margin || v < margin || u >= width - margin || v >= height - margin) continue;
-      if (bumpyAt(near.x + u * cell, near.z + v * cell) > 0.05) near.moguls.push([j * w + i, v * width + u]);
+      const [x, z] = [near.x + u * cell, near.z + v * cell];
+      // Jumps cast shadows as well.
+      if (bumpyAt(x, z) > 0.05 || jumps.some((o) => Math.abs(o.x - x) < 16 && Math.abs(o.z - z) < 16)) near.moguls.push([j * w + i, v * width + u]);
     }
   near.moguls.forEach(([k, c]) => visit(k, c));
 }

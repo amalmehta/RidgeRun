@@ -49,9 +49,9 @@ export class Shape {
  * A material lit like the rest of the scene, with the trees' shadows on it. place: where each corner is in scene
  * metres; facing: which way it looks; colour: worked out per pixel. clear: for things that cast into the shadow map
  * themselves, how many metres in front of a wall to read it, so the wall isn't in its own shade. settles: how
- * white falling snow can turn its upper sides, 0 to 1. light: the scene's shared shading pieces.
+ * white falling snow can turn its upper sides, 0 to 1. glow, optional: light it gives off itself. light: the scene's shared shading pieces.
  */
-export function painted(name, { place, facing, colour, clear = 0, settles = 1 }, { toSun, sunlight, around, throughAir, lightAt, groundHeight, shade, curve, snow, settled }) {
+export function painted(name, { place, facing, colour, clear = 0, settles = 1, glow = null }, { toSun, sunlight, around, throughAir, lightAt, groundHeight, shade, curve, snow, settled }) {
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   const away = place.xz.sub(cameraPosition.xz);
   m.positionNode = vec3(place.x, place.y.sub(dot(away, away).mul(curve)), place.z);
@@ -67,7 +67,7 @@ export function painted(name, { place, facing, colour, clear = 0, settles = 1 },
     const sun = smoothstep(0.4, 1.6, reach.sub(above)).mul(0.94).oneMinus();
     const covered = settles ? mix(colour, vec3(...snow), smoothstep(0.45, 0.85, n.y).mul(settled).mul(settles)) : colour;
     const lit = covered.mul(sunlight.mul(max(dot(n, toSun), 0)).mul(flatLight.x).mul(sun).add(max(around(n), float(0)).mul(flatLight.y))).div(Math.PI);
-    return throughAir(lit, point);
+    return throughAir(glow ? lit.add(glow) : lit, point);
   })();
   return m;
 }

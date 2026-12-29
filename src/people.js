@@ -6,14 +6,18 @@ import { Shape } from './painted.js';
 
 const TROUSERS = [[0.05, 0.055, 0.07], [0.12, 0.1, 0.075], [0.03, 0.06, 0.13], [0.2, 0.2, 0.2], [0.06, 0.09, 0.06]];
 const HELMETS = [[0.03, 0.03, 0.035], [0.55, 0.55, 0.54], [0.05, 0.14, 0.3], [0.34, 0.05, 0.04], [0.09, 0.1, 0.11]];
-// The number after a colour says whose it really is: 1 jacket, 2 trousers, 3 helmet, 4 skis or board.
-const [JACKET, LEGS, HELMET, BASE] = [1, 2, 3, 4].map((whose) => [1, 1, 1, whose]);
+// The number after a colour says whose it really is: 1 jacket, 2 trousers, 3 helmet, 4 skis or board, 5 skin.
+const [JACKET, LEGS, HELMET, BASE, SKIN] = [1, 2, 3, 4, 5].map((whose) => [1, 1, 1, whose]);
 const BOARDS = [[0.4, 0.09, 0.05], [0.05, 0.05, 0.06], [0.05, 0.2, 0.42], [0.5, 0.48, 0.44], [0.1, 0.3, 0.16], [0.5, 0.3, 0.04]];
-const [DARK, SKIN, LENS] = [[0.03, 0.03, 0.035], [0.38, 0.23, 0.16], [0.28, 0.13, 0.03]];
+const SKINS = [[0.5, 0.31, 0.22], [0.38, 0.22, 0.14], [0.22, 0.11, 0.06], [0.1, 0.05, 0.03]];
+const [DARK, LIPS, LENS] = [[0.03, 0.03, 0.035], [0.27, 0.07, 0.06], [0.28, 0.13, 0.03]];
 
 const head = (s, z = -0.15) => {
   s.bar([0, 1.37, z + 0.045], [0, 1.485, z + 0.005], 0.105, JACKET, 12, 0.088); // a collar, up to the chin
   s.ball([0, 1.555, z], 0.1, SKIN, [0.92, 1.15, 1]).ball([0, 1.62, z + 0.014], 0.132, HELMET, [0.96, 0.95, 1.1]);
+  // A nose and a mouth, in what the goggles leave free.
+  s.bar([0, 1.575, z - 0.09], [0, 1.535, z - 0.118], 0.012, SKIN, 6, 0.018).ball([0, 1.532, z - 0.106], 0.019, SKIN, [1.15, 0.75, 1]);
+  s.ball([0, 1.497, z - 0.082], 0.024, LIPS, [1.15, 0.3, 0.55]);
   // Goggles wrap round the face, with a dark frame behind the lens and a strap round the helmet.
   s.ball([0, 1.585, z - 0.052], 0.1, DARK, [1.02, 0.52, 0.78]).ball([0, 1.587, z - 0.064], 0.092, LENS, [0.98, 0.45, 0.8]);
   s.bar([0, 1.585, z + 0.014], [0, 1.617, z + 0.014], 0.1345, DARK, 14);
@@ -93,31 +97,38 @@ export const clothes = (name, own) => {
   const legs = varying(from(TROUSERS, fract(own.mul(17.3))), `v${name}Legs`);
   const helmet = varying(from(HELMETS, fract(own.mul(41.7))), `v${name}Helmet`);
   const board = varying(from(BOARDS, fract(own.mul(73.1))), `v${name}Board`);
-  const worn = select(paint.w.lessThan(3.5), helmet, board);
+  const skin = varying(from(SKINS, fract(own.mul(29.7))), `v${name}Skin`);
+  const worn = select(paint.w.lessThan(3.5), helmet, select(paint.w.lessThan(4.5), board, skin));
   return select(paint.w.lessThan(0.5), paint.rgb, select(paint.w.lessThan(1.5), jacket, select(paint.w.lessThan(2.5), legs, worn)));
 };
 
 /**
  * A figure standing in the scene, ready for painted(). at: x, y, z, heading. stance: slope ahead, lean, own number,
- * height. style: as for posed().
+ * height. style and grab: as for bend().
  */
-export const standing = (name, at, stance, style) => {
-  const turned = (v) => {
-    const roll = vec3(v.x.mul(stance.y.cos()).add(v.y.mul(stance.y.sin())), v.y.mul(stance.y.cos()).sub(v.x.mul(stance.y.sin())), v.z);
-    const tip = vec3(roll.x, roll.y.mul(stance.x.cos()).sub(roll.z.mul(stance.x.sin())), roll.y.mul(stance.x.sin()).add(roll.z.mul(stance.x.cos())));
-    return vec3(tip.x.mul(at.w.cos()).sub(tip.z.mul(at.w.sin())), tip.y, tip.x.mul(at.w.sin()).add(tip.z.mul(at.w.cos())));
-  };
-  const shape = posed(style);
-  const lifted = vec3(0, stance.y.abs().mul(0.15).add(0.045), 0); // leaning over, the outer ski would sink in
-  return { place: turned(shape.place.mul(stance.w)).add(at.xyz).add(lifted), facing: turned(shape.facing), colour: clothes(name, stance.z), settles: 0.25 };
+export const standing = (name, at, stance, style, grab = float(0)) => {
+  const { place, facing } = posed(style, grab);
+  return { place: stood(place.mul(stance.w), stance, at.w).add(at.xyz).add(liftOf(stance)), facing: stood(facing, stance, at.w), colour: clothes(name, stance.z), settles: 0.25 };
+};
+
+/** Where a spot on the figure ends up, from the feet. For the shadows. */
+export const stand = (v, stance, style, heading, grab) => stood(bend(v, style, grab).mul(stance.w), stance, heading).add(liftOf(stance));
+
+const liftOf = (stance) => vec3(0, stance.y.abs().mul(0.15).add(0.045), 0); // leaning over, the outer ski would sink in
+
+/** Leans something over, tips it along the slope and turns it to its heading. */
+const stood = (v, stance, heading) => {
+  const roll = vec3(v.x.mul(stance.y.cos()).add(v.y.mul(stance.y.sin())), v.y.mul(stance.y.cos()).sub(v.x.mul(stance.y.sin())), v.z);
+  const tip = vec3(roll.x, roll.y.mul(stance.x.cos()).sub(roll.z.mul(stance.x.sin())), roll.y.mul(stance.x.sin()).add(roll.z.mul(stance.x.cos())));
+  return vec3(tip.x.mul(heading.cos()).sub(tip.z.mul(heading.sin())), tip.y, tip.x.mul(heading.sin()).add(tip.z.mul(heading.cos())));
 };
 
 /**
  * Bends a figure to how its owner is skiing. style: how low they crouch, how wide a wedge the skis make, how far the
- * shoulders stay facing down the hill as the skis turn, and how far the arms swing. Returns the place and facing.
+ * shoulders stay facing down the hill as the skis turn, and how far the arms swing. grab: how far one hand has come
+ * down to the skis, 0 to 1. v: a spot on the figure.
  */
-export const posed = (style) => {
-  const v = positionGeometry;
+const bend = (v, style, grab) => {
   const [crouch, wedge, twist, swing] = [style.x, style.y, style.z, style.w];
   const above = smoothstep(0.3, 0.95, v.y);
   const chest = smoothstep(0.95, 1.3, v.y);
@@ -130,8 +141,18 @@ export const posed = (style) => {
     v.z.sub(above.mul(crouch).mul(0.05)).sub(chest.mul(crouch).mul(v.y.min(1.45).sub(0.95)).mul(0.9)).add(smoothstep(0.32, 0.55, v.y).mul(smoothstep(0.9, 0.6, v.y)).mul(crouch).mul(-0.2)),
   );
   const arms = smoothstep(0.24, 0.32, v.x.abs()).mul(smoothstep(0.55, 0.9, v.y));
-  const swung = vec3(bent.x, bent.y.add(arms.mul(side).mul(swing).mul(0.1)), bent.z.sub(arms.mul(side).mul(swing).mul(0.16)));
-  const a = chest.mul(twist).negate();
-  const about = (p, z) => vec3(p.x.mul(a.cos()).sub(p.z.sub(z).mul(a.sin())), p.y, p.x.mul(a.sin()).add(p.z.sub(z).mul(a.cos())).add(z));
-  return { place: about(swung, float(-0.05)), facing: about(normalLocal, float(0)) };
+  const reach = smoothstep(0.24, 0.3, v.x).mul(smoothstep(1.38, 1.08, v.y)).mul(smoothstep(0.2, 0.3, v.y)).mul(grab);
+  const swung = vec3(-0.1, -0.36, 0.3).mul(reach).add(vec3(bent.x, bent.y.add(arms.mul(side).mul(swing).mul(0.1)), bent.z.sub(arms.mul(side).mul(swing).mul(0.16))));
+  return twisted(swung, chest.mul(twist), -0.05);
 };
+
+/** Turned about an upright line z metres back from the middle. */
+const twisted = (p, by, z) => {
+  const a = by.negate();
+  return vec3(p.x.mul(a.cos()).sub(p.z.sub(z).mul(a.sin())), p.y, p.x.mul(a.sin()).add(p.z.sub(z).mul(a.cos())).add(z));
+};
+
+const posed = (style, grab) => ({
+  place: bend(positionGeometry, style, grab),
+  facing: twisted(normalLocal, smoothstep(0.95, 1.3, positionGeometry.y).mul(style.z), 0),
+});

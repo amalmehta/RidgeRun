@@ -112,8 +112,12 @@ a { color: var(--blue); }
 #opening p { max-width: 46ch; }
 #growing { position: fixed; left: 50%; bottom: calc(var(--bottom) + 8px); transform: translateX(-50%); padding: 7px 14px; border-radius: 8px; color: #fff; background: rgb(10 35 70 / .5); font-size: 16px; }
 #next { position: fixed; left: 50%; bottom: calc(var(--bottom) + 8px); transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); max-height: calc(100% - 130px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; }
-#next h2 { font-size: 18px; margin-bottom: 11px; }
-#next div { display: flex; flex-wrap: wrap; gap: 8px; }
+#friend { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: min(420px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px; z-index: 1; }
+#friend p { margin-bottom: 14px; }
+#address { width: 100%; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px 6px; margin-bottom: 14px; }
+#next h2, #friend h2 { font-size: 18px; margin-bottom: 11px; }
+#friend h2 { margin-bottom: 4px; }
+#next div, #friend div { display: flex; flex-wrap: wrap; gap: 8px; }
 #next small { font-size: 15px; font-weight: 500; opacity: .85; }
 #ui.away #skiing, #ui.away #ride { display: none; }
 #ui.riding #profile { visibility: hidden; }

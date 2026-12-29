@@ -7,13 +7,13 @@ const line = Array.from({ length: 30 }, (_, i) => [Math.sin(i / 5) * 60, -700 + 
 const runs = [{ level: 'easy', line: line.map(([x, z]) => [x + 200, z]) }, { level: 'advanced', line: [[-500, 0], [-500, 600]] }];
 const tree = [70, 100];
 const open = (x, z) => Math.hypot(x - tree[0], z - tree[1]) > 3;
-const step = (skiers) => ({ place: skiers.place.array, count: skiers.people.length });
+const step = (skiers) => ({ place: skiers.people.flatMap((p) => p.body.place), count: skiers.people.length });
 
 function crowd() {
   const skiers = new Skiers(runs, line, wide, (x, z) => -z * 0.2, open);
   const attribute = () => ({ array: new Float32Array(CROWD * 4), needsUpdate: false });
   const body = () => ({ geometry: { attributes: { place: attribute(), stance: attribute(), style: attribute() } } });
-  Object.assign(skiers, { place: attribute(), figures: body(), boarders: body(), shadows: { geometry: {} } });
+  Object.assign(skiers, { figures: body(), boarders: body() });
   const path = [];
   for (let i = 1; i < line.length; i++) for (let k = 0; k < 50; k++) path.push([0, 1].map((c) => line[i - 1][c] + ((line[i][c] - line[i - 1][c]) * k) / 50));
   skiers.setOut(path);

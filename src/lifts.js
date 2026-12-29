@@ -313,7 +313,7 @@ export class Lifts {
     g.setAttribute('ahead', new THREE.Float32BufferAttribute(ahead, 3));
     g.setAttribute('edge', new THREE.Float32BufferAttribute(side, 1));
     g.setIndex(index);
-    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
+    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false });
     const away = positionGeometry.sub(cameraPosition);
     const distance = away.length();
     const half = float(0.025);

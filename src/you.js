@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu';
 import { cameraPosition, normalize, positionGeometry, smoothstep, uniform, varying, vec3 } from 'three/tsl';
 import { painted } from './painted.js';
+import { wrap } from './path.js';
 import { figure, standing } from './people.js';
 
 const LOOKS = 0.152; // the number that gives the blue jacket and red skis seen from inside
@@ -11,13 +12,14 @@ const THICK = 0.62; // how solid a ghost looks
 export class You {
   /** ghost: see-through, all one colour. */
   constructor(heightAt, ghost = false) {
-    Object.assign(this, { heightAt, ghost, off: 0 });
+    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0 });
   }
 
   build(light) {
     const [at, stance, style] = (this.pose = [0, 1, 2].map(() => uniform(new THREE.Vector4())));
     const name = this.ghost ? 'Ghost' : 'You';
-    const worn = standing(name, at, stance, style);
+    this.grab = uniform(0);
+    const worn = standing(name, at, stance, style, this.grab);
     const g = figure().geometry(THREE.BufferGeometry);
     const group = new THREE.Group();
     const add = (material, order) => {
@@ -29,11 +31,11 @@ export class You {
     if (!this.ghost) add(painted(name, worn, light), 0);
     else {
       // Only the nearest surface shows, not the insides: depth goes first, a hair behind, then the colour.
-      const depth = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, colorWrite: false, transparent: true });
+      const depth = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, colorWrite: false, transparent: true });
       depth.positionNode = worn.place.add(normalize(worn.place.sub(cameraPosition)).mul(0.012));
       add(depth, 3);
       const m = painted(name, { ...worn, colour: vec3(...GHOST), settles: 0 }, light);
-      Object.assign(m, { transparent: true, depthWrite: false });
+      Object.assign(m, { transparent: true, forceSinglePass: true, depthWrite: false });
       // It thins out toward the skis, and as you ski into it.
       const near = varying(smoothstep(1, 3.5, worn.place.sub(cameraPosition).length()), 'vGhostNear');
       m.opacityNode = varying(smoothstep(-0.4, 1.1, positionGeometry.y), 'vGhostTall').mul(near).mul(THICK);
@@ -43,24 +45,36 @@ export class You {
     return group;
   }
 
-  /** body: {x, z, heading, speed, edge}, and optionally feet (their height), air, lying (signed, by side) and brake; null for nobody. */
-  show(body, dt) {
-    this.group.visible = Boolean(body);
+  /**
+   * body: {x, z, heading, speed, edge}, and optionally feet (their height), air, lying (signed, by side), brake and grab;
+   * null for nobody. seen: whether to draw the figure. shadows, optional: where to put its shadow, seen or not.
+   */
+  show(body, dt, { seen = true, shadows = null } = {}) {
+    this.group.visible = Boolean(body) && seen;
     if (!body) return;
     const { heightAt } = this;
-    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0 } = body;
+    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, going = heading } = body;
     const [dx, dz] = [Math.sin(heading) * 0.8, -Math.cos(heading) * 0.8];
     const [front, back] = [heightAt(x + dx, z + dz), heightAt(x - dx, z - dz)];
     const moving = Math.min(1, speed / 8);
-    const bank = Math.atan(edge * 0.75) * moving;
+    const lofted = air > 0.15;
+    const bank = Math.atan(edge * 0.75) * moving * (lofted ? 0.25 : 1);
     // The shoulders stay behind as the skis come round.
     this.off += (bank * 1.6 - this.off) * Math.min(1, dt * 3);
     const flat = Math.abs(lying);
     const upright = 1 - flat;
+    // In the air the knees come up, and one keeps the slope one left at, easing toward level, whichever way one spins.
+    this.tuck += ((lofted ? 1 : 0) - this.tuck) * Math.min(1, dt * 7);
+    const off = lofted ? wrap(heading - going) : 0;
+    this.pitch = lofted ? this.pitch * Math.exp(-dt * 1.5) : Math.atan2(front - back, 1.6);
+    const [nose, tilt] = [this.pitch * Math.cos(off), this.pitch * Math.sin(off)];
     // Fallen, one lies along the snow, whichever way it slopes.
     const across = flat ? Math.atan2(heightAt(x - dz * 1.25, z + dx * 1.25) - heightAt(x + dz * 1.25, z - dx * 1.25), 2) : 0;
     this.pose[0].value.set(x, (air > 0 ? Math.max(feet, (front + back) / 2) : (front + back) / 2) - 0.1 * flat, z, heading);
-    this.pose[1].value.set(Math.atan2(front - back, 1.6), bank * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
-    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + brake * 0.3) * upright, brake * 0.12 * (1 - Math.abs(edge)) * upright, this.off * 0.55 * upright, Math.max(-1, Math.min(1, this.off * 2.2)) * moving);
+    this.pose[1].value.set(nose, (bank + tilt) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
+    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, brake * 0.12 * (1 - Math.abs(edge)) * upright, this.off * 0.55 * upright, Math.max(-1, Math.min(1, this.off * 2.2)) * moving);
+    this.grab.value = grab * upright;
+    const [place, stance, style] = this.pose.map((p) => p.value.toArray());
+    shadows?.put(place, stance, style, { grab: grab * upright });
   }
 }

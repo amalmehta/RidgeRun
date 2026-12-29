@@ -67,6 +67,10 @@ flowchart TD
 | Skis | `src/marks.js` | Fresh tracks, spray and your own skis |
 | Loading | `src/load.js`, `src/unpack.js` | Far ground first, unpacked off the main thread |
 | Ghost | `src/ghost.js` | Your best run, kept and raced again |
+| Race link | `src/share.js` | Your run packed into an address |
+| Jumps | `src/jumps.js`, `src/park.js`, `src/tricks.js` | Four jumps, their flags, and scores |
+| Shadows of people | `src/shadows.js` | Drawn from how each one stands |
+| Life | `src/wild.js`, `src/groomer.js` | Ravens, blowing snow, the groomer |
 | Outside view | `src/watch.js`, `src/you.js` | The camera behind you, replays, and how you look |
 | Moguls | `src/moguls.js` | Bumps added to the height grid |
 | Decks and queues | `src/life.js` | Decks, signs, racks and people standing about |

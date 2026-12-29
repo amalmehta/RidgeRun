@@ -3,7 +3,7 @@ import './style.css';
 import { growForest } from './forest.js';
 import { FEEL, FreeSki, solids } from './free.js';
 import { PENALTY, Race, clock, setCourse } from './gates.js';
-import { Ghosts, Tracer, compare, ghostAt } from './ghost.js';
+import { Ghosts, Tracer, compare, fits, ghostAt, pack, unpack as unpackGhost } from './ghost.js';
 import { SPEED as LIFT_SPEED, liftsFrom, runsFrom } from './lifts.js';
 import { loadGround } from './load.js';
 import { TrailMap } from './map.js';
@@ -15,6 +15,9 @@ import { loadSky } from './sky.js';
 import { Sound } from './sound.js';
 import { gunzip, unpackSuns } from './terrain-data.js';
 import { loadTown } from './town-data.js';
+import { HOME, PUSH } from './jumps.js';
+import { Tally } from './tricks.js';
+import { fromHash, holdsRace, toHash } from './share.js';
 import { Film, Follower, filmRun, track } from './watch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -62,9 +65,10 @@ function readStore(tier, runs) {
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
       saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
       resample(saved.path, 1).length >= SHORTEST;
-    return { settings, mine: good ? saved.path : null, own: good && saved.own !== false, run, best };
+    const tricks = Number.isFinite(saved.tricks) && saved.tricks > 0 && saved.tricks < 1e6 ? Math.round(saved.tricks) : 0;
+    return { settings, mine: good ? saved.path : null, own: good && saved.own !== false, run, best, tricks };
   } catch {
-    return { settings: { ...DEFAULTS }, mine: null, own: false, run: runs[0], best: {} };
+    return { settings: { ...DEFAULTS }, mine: null, own: false, run: runs[0], best: {}, tricks: 0 };
   }
 }
 
@@ -96,7 +100,7 @@ async function main() {
     sound.turn(false);
     awake?.release?.();
     awake = null;
-    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('loading').hidden = true;
+    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('friend').hidden = $('loading').hidden = true;
     $('growing').hidden = true;
     $('opening').hidden = false;
     $('opening').classList.remove('gone');
@@ -124,12 +128,12 @@ async function main() {
   const height = (x, z) => terrain.heightAt(x, z);
   let runs = listRuns(trails, terrain.near, height);
   // mine: the last path traced, kept while mapped runs are ridden. traced: the same when it is being ridden, or null.
-  let { settings, mine, own: onMine, run, best } = readStore(terrain.near, runs);
+  let { settings, mine, own: onMine, run, best, tricks } = readStore(terrain.near, runs);
   let traced = onMine ? mine : null;
   const save = () => {
     $('forget').textContent = 'Delete my path, times and settings';
     try {
-      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced), run: run.name, best }));
+      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced), run: run.name, best, tricks }));
     } catch {
       // Private windows can refuse storage; the ride still works, it just isn't remembered.
     }
@@ -152,6 +156,7 @@ async function main() {
       if (wanted !== settings.time || wanted === hour) return; // another was picked meanwhile, or this is already done
       scene.setTime(light);
       hour = wanted;
+      scene.dusk = hour === 'sunset';
       $('time-says').textContent = '';
     } catch (error) {
       delete arriving[wanted];
@@ -223,9 +228,8 @@ async function main() {
   lap('forest');
   await breathe();
   const lakeAt = lakeFinder(terrain, forest);
-  await scene.grow({ forest, trails, lifts, town }, breathe);
-  lap('grown');
-  if (lost) return;
+  let begin; // sets out the path, once everything the page needs for it is known
+  const planted = scene.grow({ forest, trails, lifts, town }, breathe, () => begin());
 
   // ---- The ride ----
   let path;
@@ -272,6 +276,8 @@ async function main() {
   const ghosts = new Ghosts();
   let ghost = null; // the best go at this course so far, skied again beside this one
   let tracer = null; // writes this one down
+  let rival = null; // a friend's go, from a link: {course: its name, ghost}
+  let friendly = false; // whether the ghost is theirs
   let course = [];
   let courseLong = 0; // metres of path it runs down
   let touching; // finds anything solid near a spot, made on first use
@@ -283,10 +289,11 @@ async function main() {
   function planCourse() {
     race = null;
     course = [];
-    if (settings.gates) {
+    if (!settings.gates) rival = null; // taking the gates down ends a friend's race
+    else {
       const line = new RidePath(clicked, height);
       courseLong = line.length;
-      course = setCourse(line.line, line.step, height, (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length);
+      course = setCourse(line.line, line.step, height, (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length && !scene.inPark(x, z));
     }
     $('gates').textContent = !settings.gates ? 'Set timed gates' : course.length ? 'Take the gates down' : 'No room for gates here';
     showRace();
@@ -297,20 +304,42 @@ async function main() {
   function lineUp() {
     race = course.length ? new Race(course) : null;
     tracer = race && new Tracer();
-    ghost = race && ghosts.of(courseName(), course);
+    friendly = Boolean(race && rival && rival.course === courseName());
+    ghost = race && (friendly ? rival.ghost : ghosts.of(courseName(), course));
+  }
+  let tally = new Tally(); // of this run's jumps
+  /** Down from a jump: count it, and say what it was worth. */
+  function landed() {
+    const { turned, held, built } = free.landed;
+    // Bumps throw one up all the time; only the jumps and real tricks count, and not in a race.
+    if (race || !(built || Math.abs(turned) > 1.6 || held > 0.3)) return;
+    const { says, points } = tally.add(free.landed, free.fallen > 0);
+    [flash, flashing] = [says, 5];
+    if (points > 0) sound.chime('passed');
+    if (tally.total > tricks) {
+      tricks = tally.total;
+      save();
+    }
+    showRace();
   }
   let flash = ''; // the last thing the course said, and for how much longer it stays up
   let flashing = 0;
   function showRace() {
-    $('race').hidden = !race;
-    if (!race) return;
+    $('race').hidden = !race && !(steering && tally.count && !replay);
+    if (!race) {
+      if ($('race').hidden) return;
+      const [points, facts] = [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'jumps' : 'jump'}${tricks ? ` · best ${tricks.toLocaleString('en-US')}` : ''}`];
+      if ($('clock').textContent !== points) $('clock').textContent = points;
+      if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
+      return;
+    }
     const first = race.state === 'ready';
     const record = best[courseName()];
     const time = first ? (ride.s > course[0].s + 12 ? 'Go back to the top to race' : 'Go through the start') : clock(race.state === 'finished' ? race.total : race.time);
     if ($('clock').textContent !== time) $('clock').textContent = time;
     const between = course.length - 2;
     const passed = Math.max(0, Math.min(between, race.next - 1));
-    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed]) : record && `best ${clock(record)}`].filter(Boolean).join(' · ');
+    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed], friendly ? 'your friend' : undefined) : first && friendly ? `your friend's time ${clock(ghost.total)}` : record && `best ${clock(record)}`].filter(Boolean).join(' · ');
     if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
   }
   function judge(dt, x, z) {
@@ -331,13 +360,97 @@ async function main() {
         best = { ...best, [name]: total };
         save();
       }
-      if (!ghost || total < ghost.total) ghosts.keep(name, { total, splits: race.splits, trace: tracer.trace });
+      const own = ghosts.of(name, course);
+      if (!own || total < own.total) ghosts.keep(name, { total, splits: race.splits, trace: tracer.trace });
       const missed = race.missed ? `, with ${race.missed} missed` : '';
-      flash = `Finished in ${clock(total)}${missed}. ${first ? 'That is your first time here.' : total < before ? `Your best yet, by ${(before - total).toFixed(1)} s.` : `Your best is ${clock(before)}.`}`;
+      const by = friendly && Math.round((total - ghost.total) * 10) / 10;
+      flash = `Finished in ${clock(total)}${missed}. ${friendly ? (by < 0 ? `You beat your friend by ${-by.toFixed(1)} s!` : by > 0 ? `Your friend was ${by.toFixed(1)} s quicker.` : 'Level with your friend!') : first ? 'That is your first time here.' : total < before ? `Your best yet, by ${(before - total).toFixed(1)} s.` : `Your best is ${clock(before)}.`}`;
       flashing = 12;
+      if (friendly && total < ghost.total) rival = null; // beaten, so next time it is one's own best again
     }
     showRace();
   }
+
+  // ---- A race against a friend, by link ----
+  let link = null; // {of: the ghost in it, url}, made as soon as there is something to send
+  /** The address that lets someone race my best go here, once it is ready. */
+  function linkToMine() {
+    const kept = course.length && !traced && ghosts.kept[courseName()];
+    if (!kept) return null;
+    if (link?.of !== kept) {
+      const made = (link = { of: kept, url: null, total: kept.total });
+      const mine = ghosts.of(courseName(), course);
+      if (mine) toHash(run.name, mine).then((hash) => (made.url = `${location.origin}${location.pathname}#${hash}`), () => {}); // too old a browser
+    }
+    return link.url && link;
+  }
+  $('send').addEventListener('click', async () => {
+    const ready = linkToMine();
+    if (!ready) return;
+    const time = clock(ready.total);
+    let says = `Link copied. Whoever opens it can race your ${time}.`;
+    try {
+      if (TOUCH && navigator.share) {
+        await navigator.share({ title: 'Ridge Run', text: `Race my ${time} down ${run.name}.`, url: ready.url });
+        says = 'Whoever opens the link can race you.';
+      } else await navigator.clipboard.writeText(ready.url);
+    } catch (error) {
+      if (error?.name === 'AbortError') return; // they thought better of it
+      offer(`Copy this link. Whoever opens it can race your ${time}.`, 'It holds only the run, the time at each gate and the line you took.', [['Done', () => {}]], ready.url);
+      return;
+    }
+    [flash, flashing] = [says, 6];
+    view.focus({ preventScroll: true });
+  });
+  /** Ask something in the middle of the picture. choices: [label, what it does]. */
+  function offer(says, more, choices, address = '') {
+    $('friend-says').textContent = says;
+    $('friend-more').textContent = more;
+    $('address').hidden = !address;
+    $('address').value = address;
+    $('friend-choices').replaceChildren(...choices.map(([label, then], i) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.classList.toggle('main', !i);
+      button.addEventListener('click', () => {
+        $('friend').hidden = true;
+        then();
+        view.focus({ preventScroll: true });
+      });
+      return button;
+    }));
+    closeSettings();
+    if (mapOpen()) closeMap();
+    $('friend').hidden = false;
+    wake();
+    if (address) $('address').select();
+    else $('friend-choices').firstElementChild.focus({ preventScroll: true });
+  }
+  /** A race in the page's address: ask whether to take it up. */
+  async function readLink() {
+    if (lost || !holdsRace(location.hash)) return;
+    const sent = await fromHash(location.hash);
+    if (lost) return;
+    history.replaceState(null, '', location.pathname + location.search); // so that a reload is an ordinary visit
+    const where = sent && runs.find((r) => r.name === sent.run);
+    const theirs = where && unpackGhost(pack(sent));
+    if (!theirs) return offer("That race link doesn't work.", 'It may have been cut short on its way. Ask for it to be sent again.', [['Carry on', () => {}]]);
+    offer(`A friend skied ${where.name} in ${clock(theirs.total)}.`, 'Race them through the same gates. They ski it beside you as a see-through ghost.', [['Race them', () => veil(() => {
+      putAway();
+      stopSteering();
+      chooseRun(where.name);
+      if (!settings.gates) {
+        settings.gates = true;
+        applySettings();
+      }
+      if (!fits(theirs, course)) return offer('That course has changed since.', 'The gates now stand elsewhere, so the two runs would not be the same race.', [['Carry on', () => {}]]);
+      rival = { course: courseName(), ghost: theirs };
+      ride = new Ride(path.length);
+      startSteering();
+    })], ['Just look around', () => {}]]);
+  }
+  addEventListener('hashchange', readLink);
 
   // ---- Skiing it yourself ----
   let free; // the skier, made on first use
@@ -364,22 +477,46 @@ async function main() {
   const HOW = TOUCH ? 'Hold and slide sideways to steer. Pull down to brake, push up to go.' : '← → to steer, ↓ to brake, ↑ to push off or tuck';
   const STUCK = TOUCH ? 'Slide sideways to turn downhill, then push up to go.' : 'Turn downhill with ← →, then ↑ to push off.';
   const FELL = TOUCH ? 'Up you get. Slide sideways to turn, then push up to go.' : 'Up you get. ← → to turn, then ↑ to push off.';
+  const INAIR = TOUCH ? 'Slide sideways to spin, pull down to grab. Let go to land straight.' : 'Hold ← or → to spin, ↓ to grab. Let go to land straight.';
   const EDGE = 'This is as far as the detailed snow goes. Turn back, or return to the guided ride.';
   /** Put the skier on the path, s metres down it. */
   const standOn = (s, speed = 0) => {
     const at = path.at(s, {});
     free.start(at.x, at.z, at.heading, speed);
     film.clear();
+    tally = new Tally();
     lineUp();
     flashing = 0;
     showRace();
   };
+  /** Off to the jumps, from wherever one is. */
+  $('park').addEventListener('click', () => veil(() => {
+    putAway();
+    if (traced || run.name !== HOME) chooseRun(HOME);
+    if (!steering) startSteering();
+    const { x, z, heading } = scene.park.entry;
+    standOn(0);
+    free.start(x, z, heading, PUSH);
+    race = null; // it starts again from the top
+    tally = new Tally();
+    showRace();
+    ride.s = alongPath();
+    handBack = 0;
+    playing = true;
+    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    [hint, begun, flash, flashing] = [0, false, TOUCH ? 'Straight at the jumps between the orange flags. Slide sideways in the air to spin.' : 'Straight at the jumps between the orange flags. Hold ← or → in the air to spin.', 6];
+    showButton();
+    view.focus({ preventScroll: true });
+  }));
   function startSteering() {
     putAway();
     if (!free) {
       const { waiting } = scene.obstacles;
-      free = new FreeSki(height, solid(), (x, z) => terrain.near.inset(x, z));
+      const all = solid();
+      // Lodges and lifts are drawn a little after the ride starts; until then only the trees are in the way.
+      free = new FreeSki(height, (x, z) => (scene.furnished ? all(x, z) : all(x, z).filter((t) => t.tree !== undefined)), (x, z) => terrain.near.inset(x, z));
       free.waiting = waiting;
+      free.onJump = (x, z) => scene.inPark(x, z);
     }
     steering = true;
     handBack = 0;
@@ -446,13 +583,14 @@ async function main() {
     if (playing && !scrubbing && dt > 0) {
       const { people } = scene.skiers;
       const [x, z, up] = [free.x, free.z, !free.fallen];
-      free.step(dt, wanted, [...people, ...free.waiting.filter((p) => !p.gone)]);
+      free.step(dt, wanted, scene.furnished ? [...people, ...free.waiting.filter((p) => !p.gone), ...scene.groomer.solids] : []); // not those yet to be seen
       ride.s = alongPath();
       ride.v = free.speed;
       if (free.hit > 1.5) sound.knock(Math.min(1, free.hit / 9));
       else if (free.thump > 2.2) sound.knock(Math.min(0.8, (free.thump - 1.6) / 9));
       if (up && free.fallen) sound.slide();
       judge(dt, x, z);
+      if (free.landed) landed();
       if (flashing > 0) flashing -= dt;
       film.add(dt, body());
     }
@@ -461,7 +599,7 @@ async function main() {
     begun ||= held.size > 0 || stick.finger !== null;
     if (begun) hint -= dt;
     stuck = playing && free.speed < 0.4 && !wanted.brake && !free.fallen && path.length - ride.s > AT_THE_BOTTOM ? stuck + dt : 0;
-    coach(free.fallen ? FELL : flashing > 0 ? flash : stuck > 1.5 ? STUCK : free.atEdge ? EDGE : hint > 0 ? HOW : '');
+    coach(!race && free.flight?.built && tally.count < 2 ? INAIR : free.fallen && !(flashing > 0 && free.fallen > 1) ? FELL : flashing > 0 ? flash : stuck > 1.5 ? STUCK : free.atEdge ? EDGE : hint > 0 ? HOW : '');
   }
 
   // ---- Seen from outside ----
@@ -473,7 +611,7 @@ async function main() {
   function body() {
     if (!steering) return { x: pose.x, z: pose.z, feet: height(pose.x, pose.z), heading: pose.heading, going: pose.heading, speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) * (skied ? 0.7 : 0.3) };
     const { x, z, y, heading, speed, edge, skid, air, lying, side, vx, vz } = free;
-    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen ? 0 : controls().brake, s: ride.s };
+    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, s: ride.s };
   }
 
   // ---- The replay ----
@@ -663,12 +801,15 @@ async function main() {
       if (button.hidden === Boolean(text)) button.hidden = !text;
       if (text && button.textContent !== text) button.textContent = text;
     };
-    offered = replay || aloft || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
+    offered = replay || aloft || !scene.furnished || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
     liftButtons.forEach((button, i) => say(button, aloft ? !i && 'Skip to the top' : offered[i] && `Ride ${offered[i].name} up`));
     say($('replay'), replay ? 'Stop the replay' : !aloft && atEnd && toWatch() ? 'Watch your run' : '');
-    say($('steer'), aloft || replay ? '' : steering ? 'Back to the guided ride' : 'Ski it yourself');
-    // At the bottom these two would only crowd out the ways to go on.
+    const sends = steering && atEnd && !replay && !aloft && linkToMine();
+    say($('send'), sends ? 'Challenge a friend' : '');
+    say($('steer'), aloft || replay || sends ? '' : steering ? 'Back to the guided ride' : 'Ski it yourself');
+    // At the bottom these would only crowd out the ways to go on.
     say($('gates'), aloft || replay || atEnd ? '' : $('gates').textContent);
+    say($('park'), aloft || replay || atEnd || !scene.furnished ? '' : 'Go to the jumps');
     say($('outside'), replay || (atEnd && !aloft) ? '' : settings.outside ? 'Through your own eyes' : 'See yourself');
   }
 
@@ -692,6 +833,10 @@ async function main() {
     look.pitch += (look.toPitch - look.pitch) * follow;
     lean += ((settings.lean ? 1 : 0) - lean) * (1 - Math.exp(-dt * 2));
     const toLake = p.lakeYaw * lean;
+    // Where motion is to be kept calm, the view looks the way one is going while the body spins.
+    const spins = calmMotion && steering && (free.flight || free.round > 0);
+    steady += ((spins ? 1 : 0) - steady) * (1 - Math.exp(-dt / 0.05));
+    if (steady > 0.01) p.heading += wrap(free.going - p.heading) * steady;
     p.yaw = p.heading + toLake + look.yaw;
     p.pitch = tilt(p.pitch, toLake + look.yaw, look.pitch);
     if (calmMotion) p.roll = 0;
@@ -719,12 +864,13 @@ async function main() {
     return seen;
   };
   let lean = settings.lean ? 1 : 0;
+  let steady = 0; // 1 while the view is held still through a spin
   /** How the rider's own skis are moving, for the scene; null when the guided ride only glides. */
   const own = () => {
     if (aloft) return null;
     if (replay) return { ...replay.now, outside: true };
     if (outside > 0.3) return { ...body(), outside: true };
-    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y };
+    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab };
     if (!skied || handBack > 0) return null;
     return { x: pose.x, z: pose.z, heading: pose.heading, faces: pose.yaw - look.yaw, speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) };
   };
@@ -1092,6 +1238,10 @@ async function main() {
     ghosts.forget();
     ghost = null;
     best = {};
+    tricks = 0;
+    tally = new Tally();
+    rival = null;
+    friendly = false;
     mine = null;
     showRun();
     if (traced || run !== runs[0]) {
@@ -1100,6 +1250,7 @@ async function main() {
       showRun();
     }
     applySettings();
+    showRace();
     $('forget').textContent = 'Deleted';
   });
 
@@ -1117,6 +1268,7 @@ async function main() {
       if (mapOpen()) closeMap();
       return toggleSettings();
     }
+    if (e.key === 'Escape' && !$('friend').hidden) return $('friend-choices').lastElementChild.click();
     if (e.key === 'Escape' && mapOpen()) return closeMap();
     if (e.key === 'Escape' && replay) return putAway();
     if (e.target.matches('input, select')) return;
@@ -1154,16 +1306,21 @@ async function main() {
     $('ui').classList.remove('resting');
     clearTimeout(resting);
     resting = setTimeout(() => {
-      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || $('ui').querySelector(':focus-visible');
+      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || !$('friend').hidden || $('ui').querySelector(':focus-visible');
       if (!busy) $('ui').classList.add('resting');
     }, 4000);
   };
   for (const kind of ['pointermove', 'pointerdown', 'focusin']) addEventListener(kind, wake);
 
   // ---- Every frame ----
-  usePath(traced ?? run.line);
-  showRun();
-  lap('path ready');
+  begin = () => {
+    usePath(traced ?? run.line);
+    showRun();
+    lap('path ready');
+  };
+  await planted;
+  lap('grown');
+  if (lost) return;
   place(0);
   await applySettings();
   if (lost) return;
@@ -1209,14 +1366,22 @@ async function main() {
   if (checking)
     window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
+  // Lodges, lifts and people arrive while the ride is under way.
+  await breathe();
+  try {
+    await scene.furnish(breathe, () => readLink());
+  } catch (error) {
+    console.error(error); // the ride goes on without them
+  }
+  lap('furnished');
 }
 
 // Browsers only offer WebGPU over https, and the site also answers on plain http.
-if (location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname))
+if (location.protocol === 'http:' && !isSecureContext)
   location.replace(location.href.replace('http:', 'https:'));
 else main().catch((error) => {
   console.error(error);
-  $('loading').hidden = $('growing').hidden = $('ui').hidden = true;
+  $('loading').hidden = $('growing').hidden = $('ui').hidden = $('friend').hidden = true;
   $('opening').hidden = false;
   $('opening').classList.remove('gone');
   $('opening-says').textContent = trouble === 'load'

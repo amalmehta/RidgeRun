@@ -116,7 +116,7 @@ export class Film {
     const u = clamp(time / EVERY, 0, this.rows.length - 1.0001);
     const i = Math.floor(u);
     const [a, b, f] = [this.rows[i], this.rows[i + 1], u - i];
-    for (const k of ['x', 'z', 'feet', 'speed', 'edge', 'skid', 'lying', 'brake', 's']) out[k] = a[k] + (b[k] - a[k]) * f;
+    for (const k of ['x', 'z', 'feet', 'speed', 'edge', 'skid', 'lying', 'brake', 'grab', 's']) out[k] = a[k] + (b[k] - a[k]) * f;
     for (const k of ['heading', 'going']) out[k] = a[k] + wrap(b[k] - a[k]) * f;
     out.air = f < 0.5 ? a.air : b.air;
     return out;

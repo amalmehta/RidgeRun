@@ -138,3 +138,20 @@
 4. A fallen skier floated level above a slope. They now lie along it.
 
 **What still gives it away.** A fallen skier's shadow is still that of someone standing, and faces are blank.
+
+## 2026-12-29: jumps, shadows, life
+
+![Spinning off one of the jumps](images/jumps.jpg)
+
+![A groomer at work near sunset](images/groomer.jpg)
+
+**What it adds.** A shadow parting from the skis is what makes a jump look high. Walkers, birds and blowing snow keep the scene moving when you stand still.
+
+**What changed after looking.**
+
+1. Shadows broke into dashes on uneven snow. The strip they are drawn on is now finer.
+2. A shaded chin looked like a beard. Chins are gone; noses and mouths stayed.
+3. The blowing snow could not be seen against snow. It now leaves only crests that stand against the sky.
+4. The groomer hovered. It now sits into the snow.
+
+**What still gives it away.** Clothes do not fold or flap, and eyes are always behind goggles.

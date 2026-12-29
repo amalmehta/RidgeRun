@@ -1,7 +1,7 @@
 // Other people skiing the mapped runs. All of them are invented: who they are, where on each run they ski and how
 // fast. They keep clear of the ride's own path, the trees, the lodges and the lift towers.
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, cameraPosition, clamp, float, max, positionGeometry, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { attribute } from 'three/tsl';
 import { sightOf } from './lifts.js';
 import { painted } from './painted.js';
 import { Ride, blur, curveThrough, resample, wrap } from './path.js';
@@ -179,49 +179,15 @@ export class Skiers {
   }
 
   build(light) {
-    const { toSun, around, throughAir, lightAt, groundHeight, shade, snow, curve, clearness } = light;
     const group = new THREE.Group();
     const [g, planks] = [figure().geometry(), boarder().geometry()];
-    this.place = new THREE.InstancedBufferAttribute(new Float32Array((CROWD + 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
     const at = attribute('place', 'vec4'); // x, y, z, heading
     [this.figures, this.boarders] = [[g, 'Skier'], [planks, 'Boarder']].map(([body, name]) => {
       for (const label of ['place', 'stance', 'style']) body.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 4), 4).setUsage(THREE.DynamicDrawUsage));
       return new THREE.Mesh(body, painted(name, standing(name, at, attribute('stance', 'vec4'), attribute('style', 'vec4')), light));
     });
 
-    // Each one's shadow: a soft strip laid along the snow, away from the sun.
-    const strip = new THREE.InstancedBufferGeometry();
-    const cuts = 8;
-    const [spots, index] = [[], []];
-    for (let k = 0; k <= cuts; k++) {
-      spots.push(-1, 0, k / cuts, 1, 0, k / cuts);
-      if (k) index.push(k * 2 - 2, k * 2 - 1, k * 2, k * 2 - 1, k * 2 + 1, k * 2);
-    }
-    strip.setAttribute('position', new THREE.Float32BufferAttribute(spots, 3));
-    strip.setIndex(index);
-    strip.setAttribute('place', this.place);
-    const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false });
-    const level = shade.sunward;
-    const long = clamp(float(1.6).div(shade.climb), 0.6, 14);
-    const down = positionGeometry.z.mul(long.add(0.5)).sub(0.25);
-    const xz = at.xz.add(vec2(level.y, level.x.negate()).mul(positionGeometry.x.mul(0.36))).sub(level.mul(down));
-    const flat = xz.sub(cameraPosition.xz);
-    const far = flat.length();
-    m.positionNode = vec3(xz.x, groundHeight(xz).add(0.04).add(far.mul(0.002)).sub(flat.dot(flat).mul(curve)), xz.y);
-    const point = varying(m.positionNode, 'vSkierShade');
-    const across = varying(vec2(positionGeometry.x, down), 'vSkierStrip');
-    const reach = varying(long, 'vSkierLong');
-    const share = varying(lightAt(at.xz), 'vSkierLight');
-    const strength = varying(smoothstep(320, 220, far).mul(clearness), 'vSkierShown');
-    m.colorNode = Fn(() => {
-      const soft = smoothstep(1, 0.35, across.x.abs()).mul(smoothstep(-0.25, 0.1, across.y)).mul(smoothstep(reach.add(0.25), reach.mul(0.7), across.y));
-      const lit = shade.onSnow(point.xz).x.mul(share.x); // no second shadow where a tree's already falls
-      const ambient = vec3(...snow).mul(max(around(vec3(0, 1, 0)), 0)).mul(share.y).div(Math.PI);
-      return vec4(throughAir(ambient, point), soft.mul(lit).mul(0.8).mul(strength).mul(smoothstep(0, 0.05, toSun.y)));
-    })();
-    this.shadows = new THREE.Mesh(strip, m);
-    this.shadows.renderOrder = 1;
-    for (const mesh of [this.figures, this.boarders, this.shadows]) {
+    for (const mesh of [this.figures, this.boarders]) {
       mesh.frustumCulled = false;
       group.add(mesh);
     }
@@ -231,9 +197,9 @@ export class Skiers {
   /**
    * Move everyone on by dt seconds. eye: where the rider is, so that nobody comes or goes in plain view. rider, when
    * on skis: {x, z, heading, speed}, for the others to stop behind. tall: the picture's height in pixels; anyone too
-   * far off to be seen on it isn't drawn.
+   * far off to be seen on it isn't drawn. shadows, optional: where to put everyone's.
    */
-  step(dt, eye, rider, tall = Infinity) {
+  step(dt, eye, rider, tall = Infinity, shadows = null) {
     const { people, heightAt } = this;
     const all = rider ? [...people, { i: -1, x: rider.x, z: rider.z, dx: Math.sin(rider.heading), dz: -Math.cos(rider.heading), v: rider.speed }] : people;
     const away = ([x, z]) => Math.hypot(x - eye.x, z - eye.z);
@@ -252,19 +218,20 @@ export class Skiers {
       Object.assign(p, { x, z, dx: Math.sin(h), dz: -Math.cos(h), v: p.ride.v, faces: h, edge: on(lean) * 1.6 });
       const [dx, dz] = [p.dx * 0.8, p.dz * 0.8];
       const [front, back] = [heightAt(x + dx, z + dz), heightAt(x - dx, z - dz)];
-      this.place.array.set([x, (front + back) / 2, z, h], i * 4);
       const moving = Math.min(1, p.ride.v / p.speed);
       const [bank, { crouch, wedge, twist }] = [on(lean) * moving, p.manner];
       // How far the skis point off the way down the run, which the shoulders make up for.
       p.off = (p.off ?? 0) + (bank * 1.6 - (p.off ?? 0)) * Math.min(1, dt * 3);
       const { off } = p;
       const body = {
-        place: this.place.array.subarray(i * 4, i * 4 + 4),
+        place: [x, (front + back) / 2, z, h],
         stance: [Math.atan2(front - back, 1.6), bank, p.own, p.tall],
         // Lower through the turn, taller between turns, and upright when standing at the bottom.
         style: [crouch * (0.35 + 0.65 * moving) + Math.abs(bank) * 0.7 * moving, wedge * (p.board ? 0 : 1), twist * off, p.board ? 0 : moving * Math.max(-1, Math.min(1, off * 2.2))],
       };
+      Object.assign(p, { body });
       if (Math.hypot(x - eye.x, z - eye.z) > sightOf(tall, p.own)) return;
+      shadows?.put(body.place, body.stance, body.style, p);
       const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
       for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
     });
@@ -272,9 +239,5 @@ export class Skiers {
       mesh.geometry.instanceCount = count;
       for (const label of ['place', 'stance', 'style']) mesh.geometry.attributes[label].needsUpdate = true;
     }
-    this.place.needsUpdate = true;
-    // The rider casts a shadow too, though there is no figure to see.
-    if (rider) this.place.array.set([rider.x, heightAt(rider.x, rider.z), rider.z, rider.heading], people.length * 4);
-    this.shadows.geometry.instanceCount = people.length + (rider ? 1 : 0);
   }
 }

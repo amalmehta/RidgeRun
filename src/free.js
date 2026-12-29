@@ -20,6 +20,11 @@ export const MARGIN = 45; // metres inside the edge of the detailed snow at whic
 const BODY = 0.45; // metres round a skier
 const CRASH = 6.5; // metres per second into something solid that knocks one over
 const SLAM = 8.5; // metres per second down onto the snow that does
+const BIG = 0.62; // seconds a flight has to last before there is time to spin
+const SPIN = 7.4; // radians per second, holding the steering all the way over in the air
+const SQUARE = 0.75; // radians off straight, forward or backward, that a landing still holds; past it one goes down
+const ROUND = 0.6; // seconds to come round after landing askew or backward
+const SOAK = 12; // metres per second down that bent legs take after a real flight
 const DOWN = 1.7; // seconds spent in the snow
 const UP = 1.1; // seconds getting up again
 /** How the skis answer: turning force, quickest turn, and seconds to get onto an edge. A relaxed skier never falls. */
@@ -41,7 +46,7 @@ export function solids(trees, posts, boxes) {
   for (let t = 0; t < trees.count; t++) if (trees.tall[t] > 2) add({ x: trees.x[t], z: trees.z[t], room: 0.12 + trees.tall[t] * 0.012 + BODY, tree: t }, 1.5);
   for (const p of posts) add({ x: p.x, z: p.z, room: p.room + BODY }, p.room + 1);
   for (const b of boxes) add({ ...b, c: Math.cos(b.angle), s: Math.sin(b.angle) }, Math.hypot(b.long, b.wide) / 2 + 1);
-  /** What (x, z) is inside of: how deep, and the way out. */
+  /** What (x, z) is inside of: how deep, the way out, and which tree if it is one. */
   return (x, z) => {
     const out = [];
     for (const o of cells.get(key(Math.floor(x / size), Math.floor(z / size))) ?? []) {
@@ -49,7 +54,7 @@ export function solids(trees, posts, boxes) {
       if (o.room) {
         if (o.tree !== undefined && trees.hidden?.[o.tree]) continue;
         const far = Math.hypot(dx, dz);
-        if (far < o.room) out.push({ deep: o.room - far, nx: far ? dx / far : 1, nz: far ? dz / far : 0 });
+        if (far < o.room) out.push({ deep: o.room - far, nx: far ? dx / far : 1, nz: far ? dz / far : 0, tree: o.tree });
         continue;
       }
       const [u, v] = [dx * o.c + dz * o.s, dz * o.c - dx * o.s];
@@ -72,7 +77,7 @@ export class FreeSki {
   /** Stand at (x, z) facing `heading` (clockwise from north), already moving at `speed`. */
   start(x, z, heading, speed = 0) {
     const y = this.heightAt(x, z);
-    Object.assign(this, { x, z, y, heading, vx: Math.sin(heading) * speed, vz: -Math.cos(heading) * speed, vy: 0, edge: 0, skid: 0, air: 0, hit: 0, thump: 0, fallen: 0, side: 1, atEdge: false, left: 0 });
+    Object.assign(this, { x, z, y, heading, vx: Math.sin(heading) * speed, vz: -Math.cos(heading) * speed, vy: 0, edge: 0, skid: 0, air: 0, hit: 0, thump: 0, fallen: 0, side: 1, atEdge: false, left: 0, flight: null, landed: null, grab: 0, round: 0 });
     this.vy = this.climb(this.vx, this.vz);
     this.eye = y + EYE;
     this.eyeSpeed = this.sinking = this.vy;
@@ -95,6 +100,7 @@ export class FreeSki {
   fall(away) {
     if (this.fallen || !this.feel.falls) return;
     this.fallen = DOWN + UP;
+    this.flight = null;
     this.side = this.edge < 0 ? -1 : 1;
     this.away = away;
   }
@@ -125,15 +131,29 @@ export class FreeSki {
     return gx * vx + gz * vz;
   }
 
-  /** The slope the way one is facing, as an angle. */
+  /** The way one is moving, whichever way one faces. */
+  get going() {
+    return this.speed > 0.5 ? Math.atan2(this.vx, -this.vz) : this.heading;
+  }
+
+  /** Seconds until the snow, from here, at this speed. */
+  hang() {
+    const { x, z, y, vx, vz, vy } = this;
+    for (let t = 0.1; t < 5; t += 0.1) if (y + vy * t - (GRAVITY / 2) * t * t <= this.heightAt(x + vx * t, z + vz * t)) return t;
+    return 5;
+  }
+
+  /** The slope the way one is facing, as an angle; in a spin, the way one is flying. */
   ahead() {
-    const [dx, dz] = [Math.sin(this.heading), -Math.cos(this.heading)];
+    const way = this.flight || this.round ? this.going : this.heading;
+    const [dx, dz] = [Math.sin(way), -Math.cos(way)];
     return Math.atan2(this.heightAt(this.x + dx * 16, this.z + dz * 16) - this.heightAt(this.x - dx * 4, this.z - dz * 4), 20);
   }
 
   /** steer: -1 left to 1 right. brake: 0 to 1. push: poling when slow, a tuck when fast. people: others to bump into. */
   step(dt, { steer = 0, brake = 0, push = false } = {}, people = []) {
     this.hit = this.thump = 0;
+    this.landed = null;
     this.left += Math.min(dt, 0.1);
     while (this.left >= STEP) {
       this.left -= STEP;
@@ -153,7 +173,14 @@ export class FreeSki {
     this.edge += (steer - this.edge) * (1 - Math.exp(-dt / lag));
     const flying = this.air > 0;
     const quick = this.speed;
-    this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve) / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (flying ? 0.5 : 1) * dt);
+    const { flight } = this;
+    if (flight) this.fly(dt, steer, brake);
+    else this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve) / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (flying ? 0.5 : 1) * dt);
+    this.grab += ((flight && brake > 0.5 ? 1 : 0) - this.grab) * (1 - Math.exp(-dt / 0.1));
+    if (this.round > 0) {
+      this.round = Math.max(0, this.round - dt);
+      if (!flying) this.heading = wrap(this.heading + wrap(this.going - this.heading) * (1 - Math.exp(-dt / 0.13)));
+    }
     const [dx, dz] = [Math.sin(this.heading), -Math.cos(this.heading)];
     if (!flying) {
       const [gx, gz] = this.slope();
@@ -163,12 +190,12 @@ export class FreeSki {
       let along = this.vx * dx + this.vz * dz;
       let across = this.vz * dx - this.vx * dz; // to the right
       // The edges stop the skis sliding sideways, as far as they hold.
-      const held = GRIP * (1 - 0.45 * brake) * dt;
+      const held = GRIP * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * dt; // coming round, the skis lie flat
       across = Math.sign(across) * Math.max(0, Math.abs(across) - held);
       if (push && along < POLING) along += POLE * dt;
       const fast = Math.hypot(along, across);
       let slowing = GLIDE * GRAVITY + (push && fast > POLING ? TUCKED : DRAG) * fast * fast + brake * BRAKE;
-      if (along < 0) slowing += 6; // nobody means to slide backwards
+      if (along < 0 && !this.round) slowing += 6; // nobody means to slide backwards
       const keep = fast > 0 ? Math.max(0, 1 - (slowing * dt) / fast) : 0;
       along *= keep;
       across *= keep;
@@ -187,19 +214,27 @@ export class FreeSki {
     const ground = this.heightAt(this.x, this.z);
     if (this.y <= ground) {
       this.y = ground;
+      if (flight) this.land();
       const climb = this.climb(this.vx, this.vz);
       if (climb > this.vy) {
         // Snow can push up, never pull down, and being thrown about costs speed.
         const knock = climb - this.vy;
         const keep = 1 - Math.min(0.3, Math.max(0, knock - SOFT) * THUMP);
         this.thump = Math.max(this.thump, knock);
-        if (knock > SLAM) this.fall();
+        if (knock > (flight ? SOAK : SLAM)) this.fall();
         this.vx *= keep;
         this.vz *= keep;
         this.vy = climb;
       }
     }
     this.air = this.y <= ground + (flying ? 0 : ABSORB) ? 0 : this.air + dt;
+    if (this.air > 0 && !flying && !this.fallen && this.speed > 4) {
+      const long = this.hang();
+      if (long > BIG) {
+        const built = Boolean(this.onJump?.(this.x, this.z)); // off one of the jumps, not a bump
+        this.flight = { time: 0, turned: 0, held: 0, high: 0, spin: 0, built, free: built || Math.abs(steer) < 0.3 };
+      }
+    }
 
     // The head rides on bent legs: a spring that follows the slope but not every bump.
     this.sinking += (this.vy - this.sinking) * (1 - Math.exp(-dt / 0.25));
@@ -212,6 +247,42 @@ export class FreeSki {
       this.eye = Math.min(Math.max(this.eye, low), Math.max(low, high));
       this.eyeSpeed = this.sinking;
     }
+  }
+
+  /**
+   * In the air with time to spare: steering spins one round, and letting go squares up for the landing. A turn one was
+   * already in when a bump threw one up is not a spin, unless off a built jump.
+   */
+  fly(dt, way, brake) {
+    const { flight } = this;
+    flight.free ||= Math.abs(way) < 0.3;
+    const steer = flight.free ? way : 0;
+    const off = wrap(this.heading - this.going);
+    // The nearer of straight ahead and straight back, going the way one is already turning.
+    const on = off + flight.spin * 0.16;
+    const square = Math.round(on / Math.PI) * Math.PI;
+    const want = steer ? steer * SPIN : Math.max(-SPIN, Math.min(SPIN, (square - off) * 7));
+    flight.spin += (want - flight.spin) * (1 - Math.exp(-dt / (steer ? 0.14 : 0.07)));
+    this.heading = wrap(this.heading + flight.spin * dt);
+    flight.turned += flight.spin * dt;
+    flight.time += dt;
+    if (brake > 0.5 && this.grab > 0.6) flight.held += dt;
+    flight.high = Math.max(flight.high, this.y - this.heightAt(this.x, this.z));
+  }
+
+  /** Down again. A landing too far from square puts one in the snow; a backward one comes round by itself. */
+  land() {
+    const { flight } = this;
+    this.flight = null;
+    const off = Math.abs(wrap(this.heading - this.going));
+    const askew = Math.min(off, Math.PI - off);
+    if (off > 0.2) this.round = ROUND;
+    if (askew > SQUARE) {
+      this.fall();
+      this.vx *= 0.6;
+      this.vz *= 0.6;
+    }
+    this.landed = { ...flight, askew };
   }
 
   /** Out of anything solid, losing the speed into it and most of the rest. */
@@ -234,7 +305,8 @@ export class FreeSki {
     for (const p of people) {
       const [dx, dz] = [this.x - p.x, this.z - p.z];
       const far = dx * dx + dz * dz;
-      if (far < 0.81 && far > 0) away(dx / Math.sqrt(far), dz / Math.sqrt(far), 0.9 - Math.sqrt(far));
+      const room = p.room ?? 0.9;
+      if (far < room * room && far > 0 && this.y - (p.y ?? this.y) < 2.5) away(dx / Math.sqrt(far), dz / Math.sqrt(far), room - Math.sqrt(far));
     }
     const inside = this.inset(this.x, this.z);
     this.atEdge = inside < MARGIN + 1;

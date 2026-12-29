@@ -1,6 +1,7 @@
 // Turns one tier's packed files into what the page needs: heights, light, and the slopes for the graphics card.
 // It is seconds of plain arithmetic on a phone, so it runs away from the page, in unpack-worker.js.
 import { hollowMoguls, raiseMoguls } from './moguls.js';
+import { layJumps, raiseJumps } from './jumps.js';
 import { Tier, gunzip, unpackHeights, unpackLight } from './terrain-data.js';
 import { loadTown } from './town-data.js';
 
@@ -59,6 +60,7 @@ export async function unpackTier({ base, info, moguls = false }, onBytes) {
   if (moguls) {
     raiseMoguls(tier, trails.runs, town.buildings);
     hollowMoguls(tier);
+    raiseJumps(tier, layJumps(trails.ridgeRun).jumps);
   }
-  return { heights: tier.heights, light: tier.light, sunny, slopes: slopesOf(tier), bumpy: tier.bumpy };
+  return { heights: tier.heights, light: tier.light, sunny, slopes: slopesOf(tier), bumpy: tier.bumpy, jumps: tier.jumps };
 }

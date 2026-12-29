@@ -2,8 +2,8 @@
 import { blur, wrap } from './path.js';
 
 const STORE = 'ridge-run-ghosts';
-const EVERY = 0.2; // seconds between the places kept
-const LONGEST = 1200; // seconds; a slower go than this isn't kept
+export const EVERY = 0.2; // seconds between the places kept
+export const LONGEST = 1200; // seconds; a slower go than this isn't kept
 const MOST = 30; // courses remembered, the newest first to stay
 const GRAVITY = 9.81;
 const STRAY = 45; // metres a ghost may start or end from the course's own start and finish
@@ -81,10 +81,16 @@ export function ghostAt({ trace, heading, speed, edge }, time, out = {}) {
   return out;
 }
 
-/** "0.8 s ahead of your best", for the clock with penalties at a gate against the ghost's there. */
-export function compare(mine, ghosts) {
+/** "0.8 s ahead of your ghost", for the clock with penalties at a gate against the ghost's there. */
+export function compare(mine, ghosts, whose = 'your ghost') {
   const by = Math.round((mine - ghosts) * 10) / 10;
-  return by === 0 ? 'level with your ghost' : `${Math.abs(by).toFixed(1)} s ${by < 0 ? 'ahead of' : 'behind'} your ghost`;
+  return by === 0 ? `level with ${whose}` : `${Math.abs(by).toFixed(1)} s ${by < 0 ? 'ahead of' : 'behind'} ${whose}`;
+}
+
+/** Whether a ghost was skied on this very course. */
+export function fits(ghost, course) {
+  const near = ([x, z], g) => Math.hypot(x - g.x, z - g.z) < STRAY;
+  return Boolean(ghost && course.length && ghost.splits.length === course.length && near(ghost.trace[0], course[0]) && near(ghost.trace.at(-1), course.at(-1)));
 }
 
 /** Every ghost kept in this browser, by course. */
@@ -103,9 +109,7 @@ export class Ghosts {
   /** The ghost for a course, or null when there is none or the course has moved since. */
   of(name, course) {
     const ghost = Object.hasOwn(this.kept, name) ? unpack(this.kept[name]) : null;
-    if (!ghost || ghost.splits.length !== course.length) return null;
-    const near = ([x, z], g) => Math.hypot(x - g.x, z - g.z) < STRAY;
-    return near(ghost.trace[0], course[0]) && near(ghost.trace.at(-1), course.at(-1)) ? ghost : null;
+    return fits(ghost, course) ? ghost : null;
   }
 
   /** A go too long to have been written down to its end isn't kept, and leaves what was there alone. */
