@@ -6,7 +6,11 @@ Glide down Ridge Run at Heavenly, Lake Tahoe, on ground rebuilt from real lidar,
 
 ![The view from Ridge Run over Lake Tahoe](docs/images/ride.jpg)
 
-You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Chairlifts turn overhead, and other people are out skiing. Settings has a steady glide instead, falling snow, morning and sunset light, and wind and ski sounds. Drag to look around, or press M to click out your own path on the map. On a phone, drag and tap instead.
+You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Chairlifts turn overhead, and other people are out skiing. Press **Ski it yourself** to take over: steer, brake and pick your own line with the arrow keys, or with one finger on a phone. Settings has a steady glide instead, falling snow, morning and sunset light, and wind and ski sounds. The steep black runs beside it have moguls. Drag to look around, or press M to click out your own path on the map. On a phone, drag and tap instead.
+
+![Skiing it yourself, with the lake ahead](docs/images/steer.jpg)
+
+![Guests on a lodge's deck, beside a lift station](docs/images/deck.jpg)
 
 ![The same place at 16:50, with long shadows across the groomed snow](docs/images/sunset.jpg)
 
@@ -18,7 +22,7 @@ You swing down the run in linked turns, faster where it is steep, and turn gentl
 
 **Real:** the ground (USGS lidar, one height per metre near the run), the peaks, the shoreline, the February sun at each time of day, where each of the 133,000 trees nearest the run stands, how tall it is and how wide, and where the lift towers stand.
 **Approximate:** sky colour, haze and shadows, and the forest beyond 500 m from the run, which follows a map of tree cover rather than single trees.
-**Invented:** the snow's surface (groomer lines, ski tracks, drifts, grain and sparkle), the kind and shape of each tree and the snow on it, the ride's turns and changes of speed, the sounds, the snowy weather, everyone skiing or riding the lifts, and the look of the lodges and lifts. The town's buildings are plain boxes: their outlines are mapped, and the hotels at Stateline have measured heights, but most other heights are guesses. There are no moguls yet.
+**Invented:** the snow's surface (groomer lines, ski tracks, drifts, grain and sparkle), the kind and shape of each tree and the snow on it, the ride's turns and changes of speed, the sounds, the snowy weather, the moguls, everyone on the mountain, the decks and signs, and the look of the lodges and lifts. The town's buildings are plain boxes: their outlines are mapped, and the hotels at Stateline have measured heights, but most other heights are guesses. Skiing it yourself uses real slopes and gravity, with grip and drag set by feel.
 
 Shipped heights differ from USGS's own point service by 0.05 m (RMS) at 24 points along the run.
 

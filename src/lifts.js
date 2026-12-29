@@ -76,6 +76,7 @@ export function ropeAt({ posts, length }, s, out = {}) {
   out.x = a.x + (b.x - a.x) * t;
   out.z = a.z + (b.z - a.z) * t;
   out.y = a.rope + (b.rope - a.rope) * t - b.sag * 4 * t * (1 - t);
+  out.past = Math.min(at - a.at, b.at - at); // metres from the nearer tower
   out.dx = (b.x - a.x) / span;
   out.dz = (b.z - a.z) / span;
   return out;
@@ -202,10 +203,16 @@ export class Lifts {
       g.instanceCount = count;
       const at = attribute('place', 'vec4');
       const [s, c] = [at.w.sin(), at.w.cos()];
+      // A chair hangs from its grip, which is the origin, so it swings about it. Its own number is how far.
+      const hung = (v) => {
+        if (tinted) return v;
+        const a = attribute('own', 'float');
+        return vec3(v.x, v.y.mul(a.cos()).sub(v.z.mul(a.sin())), v.y.mul(a.sin()).add(v.z.mul(a.cos())));
+      };
       const turned = (v) => vec3(v.x.mul(c).sub(v.z.mul(s)), v.y, v.x.mul(s).add(v.z.mul(c)));
       const paint = varying(attribute('paint', 'vec4'), `v${name}Paint`);
       const colour = tinted ? mix(paint.rgb, varying(jacketOf(attribute('own', 'float')), `v${name}Jacket`), paint.w) : paint.rgb;
-      const mesh = new THREE.Mesh(g, painted(name, { place: turned(positionGeometry).add(at.xyz), facing: turned(normalLocal), colour }, light));
+      const mesh = new THREE.Mesh(g, painted(name, { place: turned(hung(positionGeometry)).add(at.xyz), facing: turned(hung(normalLocal)), colour }, light));
       mesh.frustumCulled = false;
       group.add(mesh);
       return { mesh, place, own };
@@ -267,26 +274,36 @@ export class Lifts {
     return mesh;
   }
 
+  /** How loud the nearest tower's wheels are at a spot, 0 to 1. */
+  loudness({ x, z }) {
+    let near = Infinity;
+    for (const { posts } of this.lifts) for (const p of posts) near = Math.min(near, (p.x - x) ** 2 + (p.z - z) ** 2);
+    return Math.exp(-Math.sqrt(near) / 24);
+  }
+
   /** Put every chair where it is `seconds` after the start. eye, optional: riders too far from it to see on a picture `tall` pixels high are left out. */
   move(seconds, eye, tall = 1000) {
     const p = {};
     let r = 0;
     const { riders } = this;
-    for (const { chairs, place } of this.sets) {
+    for (const { chairs, place, own: swings } of this.sets) {
       chairs.forEach((c, i) => {
         chairAt(c.lift, c.start + seconds * SPEED, p);
         place.array.set([p.x, p.y, p.z, p.yaw], i * 4);
+        // Set rocking by each tower's wheels, then settling; the wind keeps it from ever hanging still.
+        const swing = (0.016 + 0.05 * Math.exp(-p.past / 14)) * Math.sin(seconds * 1.85 + c.start * 1.7);
+        swings.array[i] = swing;
         if (!p.up) return;
         const away = eye ? Math.sqrt((p.x - eye.x) ** 2 + (p.z - eye.z) ** 2) : 0;
         const [sin, cos] = [Math.sin(p.yaw), Math.cos(p.yaw)];
         for (const { side, own } of c.riders) {
           if (away > SEEN * tall * (0.85 + 0.3 * own)) continue; // one at a time, so a full chair never blinks out
-          const back = -0.02;
-          riders.place.array.set([p.x + side * cos - back * sin, p.y - 2.87, p.z + side * sin + back * cos, p.yaw], r * 4);
+          const back = -0.02 - 2.87 * Math.sin(swing);
+          riders.place.array.set([p.x + side * cos - back * sin, p.y - 2.87 * Math.cos(swing), p.z + side * sin + back * cos, p.yaw], r * 4);
           riders.own.array[r++] = own;
         }
       });
-      place.needsUpdate = true;
+      place.needsUpdate = swings.needsUpdate = true;
     }
     riders.mesh.geometry.instanceCount = r;
     riders.place.needsUpdate = riders.own.needsUpdate = true;

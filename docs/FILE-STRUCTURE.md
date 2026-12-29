@@ -12,6 +12,10 @@ src/
   lodge.js            the buildings beside the run, as timber lodges
   lifts.js            chairlifts: towers, ropes, moving chairs, stations
   skiers.js           other people skiing, clear of the ride
+  free.js             skiing it yourself: slope, grip, air, collisions
+  marks.js            fresh tracks, snow spray, your own skis
+  moguls.js           bumps on the steep black runs
+  life.js             decks, signs, ski racks, guests, lift lines
   painted.js          boxes and bars for lifts and people, and their paint
   weather.js          grey sky and falling snow
   trees.js            tree shapes, snow and shadows on the graphics card

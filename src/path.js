@@ -10,6 +10,8 @@ export const CRUISE = 17.1; // metres per second, about 60 km/h
 const SWAY = 1.3; // metres to each side, at most
 export const FARTHEST = 2.9; // metres; turns never carry the camera further than this from the points clicked
 const TURN = [58, 84]; // metres for one left and one right, shortest and longest
+const FELT = 0.45; // share of each mogul's height that reaches the camera
+const SLOWED = 0.5; // share of the speed lost in the biggest moguls
 const QUIET = 45; // metres at each end without turns
 const PACE = [0.68, 1.35]; // slowest and fastest, as shares of the chosen speed
 const ACCELERATION = 3; // m/s^2, easing in and out of the ride
@@ -146,8 +148,9 @@ export class RidePath {
    * points: [[x, z], ...] clicked on the map. heightAt(x, z): the snow.
    * lakeAt(x, y, z), optional: {bearing, share} of the lake as seen from there, or null.
    * skied: turn to either side of the path, and vary the speed with the slope.
+   * bumpyAt(x, z), optional: how tall moguls are there, 0 to 1. The ride slows for them, and legs can't hide them.
    */
-  constructor(points, heightAt, lakeAt, skied = false) {
+  constructor(points, heightAt, lakeAt, skied = false, bumpyAt = null) {
     let { points: line, length, step } = resample(curveThrough(points), 1);
     this.traced = line;
     if (skied && length > 2 * QUIET) ({ points: line, length, step } = resample(weave(line, step, points), 1));
@@ -162,6 +165,11 @@ export class RidePath {
     const lift = Float64Array.from(soft, (g, i) => Math.max(0, this.ground[i] + MIN_CLEARANCE - (g + EYE)));
     const eased = blur(spread(lift, Math.round(8 / step)), 2 / step);
     this.eye = Float64Array.from(soft, (g, i) => g + EYE + eased[i]);
+    const bumpy = bumpyAt && blur(line.map(([x, z]) => bumpyAt(x, z)), 4 / step);
+    if (bumpy?.some((b) => b > 0.01)) {
+      const felt = blur(this.ground, 1.1 / step);
+      this.eye.forEach((y, i) => (this.eye[i] = Math.max(y + bumpy[i] * FELT * (felt[i] - soft[i]), this.ground[i] + MIN_CLEARANCE)));
+    }
 
     // Heading looks 12 m ahead, unwrapped so blurring never crosses the +-180 degree seam.
     const heading = new Float64Array(n);
@@ -188,6 +196,7 @@ export class RidePath {
       8 / step,
     );
     this.pace = skied ? paceOf(soft, step) : new Float64Array(n).fill(1);
+    if (bumpy) this.pace = this.pace.map((p, i) => p * (1 - SLOWED * bumpy[i]));
     this.lakeYaw = this.gaze(lakeAt);
   }
 

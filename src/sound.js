@@ -21,10 +21,13 @@ function filter(context, type, frequency, Q = 0.7) {
   return f;
 }
 
-/** What to play: speed in metres per second, how hard the skis are turning, 0 to 1, and whether it is snowing. */
-export function mix(speed, edge, snowing = false) {
+/**
+ * What to play: speed in metres per second, how hard the skis are turning, 0 to 1, whether it is snowing, how near a
+ * lift tower is, 0 to 1, and whether the skis are on the snow.
+ */
+export function mix(speed, edge, snowing = false, lift = 0, touching = true) {
   const v = Math.min(1, Math.max(0, speed / LOUDEST));
-  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) };
+  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) : 0, lift: 0.09 * Math.min(1, Math.max(0, lift)) };
 }
 
 /** The sounds, wired up. Returns a function that sets them for a speed and turn. */
@@ -45,12 +48,34 @@ export function play(context, out) {
   }
   noise(context, 5.3).connect(filter(context, 'lowpass', 900)).connect(whistle).connect(gusts).connect(wind).connect(out);
   noise(context, 3.7).connect(filter(context, 'highpass', 1500)).connect(filter(context, 'lowpass', 5200)).connect(skis).connect(out);
-  return (speed, edge, snowing) => {
-    const to = mix(speed, edge, snowing);
+  // A lift tower: a low motor hum, and wheels rattling as the rope runs over them.
+  const lift = context.createGain();
+  lift.gain.value = 0;
+  for (const [pitch, loud] of [[58, 0.5], [116.6, 0.3], [233, 0.1]]) {
+    const hum = context.createOscillator();
+    const level = context.createGain();
+    hum.frequency.value = pitch;
+    level.gain.value = loud;
+    hum.connect(level).connect(lift);
+    hum.start();
+  }
+  const rattle = context.createGain();
+  const wheels = context.createOscillator();
+  const depth = context.createGain();
+  rattle.gain.value = 0.5;
+  wheels.frequency.value = 9;
+  depth.gain.value = 0.35;
+  wheels.connect(depth).connect(rattle.gain);
+  wheels.start();
+  noise(context, 2.9).connect(filter(context, 'bandpass', 420, 1.6)).connect(rattle).connect(lift);
+  lift.connect(out);
+  return (...heard) => {
+    const to = mix(...heard);
     const now = context.currentTime;
     wind.gain.setTargetAtTime(to.wind, now, 0.25);
     whistle.frequency.setTargetAtTime(to.pitch, now, 0.25);
     skis.gain.setTargetAtTime(to.skis, now, 0.08);
+    lift.gain.setTargetAtTime(to.lift, now, 0.2);
   };
 }
 
@@ -78,7 +103,8 @@ export class Sound {
     if (this.on) this.context[hidden ? 'suspend' : 'resume']();
   }
 
-  follow(speed, edge, snowing) {
-    if (this.on && this.context) this.set(speed, edge, snowing);
+  /** Takes what mix() does. */
+  follow(...heard) {
+    if (this.on && this.context) this.set(...heard);
   }
 }

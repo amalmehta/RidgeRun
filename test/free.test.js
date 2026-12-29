@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { FreeSki, MARGIN, solids } from '../src/free.js';
+
+const nothing = () => [];
+const wide = () => 1e6;
+const south = Math.PI;
+const down = (steep) => (x, z) => -z * steep; // falls away to the south
+const ride = (skier, seconds, controls, people) => {
+  for (let t = 0; t < seconds; t += 1 / 60) skier.step(1 / 60, controls, people);
+  return skier;
+};
+const on = (steep, heading = south, speed = 0) => {
+  const s = new FreeSki(down(steep), nothing, wide);
+  s.start(0, 0, heading, speed);
+  return s;
+};
+
+test('left alone on a slope, a skier settles at a believable speed, faster where it is steeper', () => {
+  const [easy, blue, black] = [0.12, 0.25, 0.5].map((g) => ride(on(g), 60).speed * 3.6);
+  assert.ok(easy > 40 && easy < 60, `${easy}`);
+  assert.ok(blue > 70 && blue < 90, `${blue}`);
+  assert.ok(black > 100 && black < 130, `${black}`);
+  assert.ok(ride(on(0.25), 60, { push: true }).speed * 3.6 > blue + 10, 'a tuck is faster');
+});
+
+test('steering turns the way it says, and a carved turn keeps most of its speed', () => {
+  const right = ride(on(0.0, south, 15), 1, { steer: 1 });
+  assert.ok(right.x < -1, 'facing south, right is west');
+  assert.ok(right.speed > 13.5);
+  assert.ok(ride(on(0.0, south, 15), 1, { steer: -1 }).x > 1);
+});
+
+test('turning across the slope and braking both stop a skier, who then stays put', () => {
+  const across = ride(on(0.25, south, 15), 25, {});
+  across.heading = Math.PI / 2;
+  assert.ok(ride(across, 25).speed < 0.05);
+  assert.ok(Math.abs(across.x) < 1e3);
+  const z = across.z;
+  assert.ok(Math.abs(ride(across, 10).z - z) < 0.2, 'edges hold');
+  assert.ok(ride(on(0.25, south, 15), 6, { brake: 1 }).speed < 0.05);
+});
+
+test('nobody slides away backwards, and poles get one going on the flat', () => {
+  assert.ok(ride(on(0.3, 0), 5).speed < 0.6);
+  const poled = ride(on(0), 8, { push: true }).speed;
+  assert.ok(poled > 2 && poled <= 4.1, `${poled}`);
+});
+
+test('a drop throws the skier into the air, and they land on the snow', () => {
+  const s = new FreeSki((x, z) => (z > 20 ? -3 : 0), nothing, wide);
+  s.start(0, 0, south, 14);
+  let flew = 0;
+  for (let k = 0; k < 240; k++) {
+    s.step(1 / 60);
+    flew = Math.max(flew, s.air);
+    assert.ok(s.y >= s.heightAt(s.x, s.z) - 1e-9 && s.eye > s.heightAt(s.x, s.z) + 0.9);
+  }
+  assert.ok(flew > 0.6 && flew < 1, `${flew}`);
+  assert.equal(s.air, 0);
+});
+
+test('trees, walls, people and the edge of the snow all stop a skier, and hidden trees do not', () => {
+  const trees = { count: 1, x: [0], z: [20], tall: [12], hidden: [0] };
+  const hit = (touching, people, inset = wide) => {
+    const s = new FreeSki(() => 0, touching, inset);
+    s.start(0.05, 0, south, 14);
+    let most = 0;
+    for (let k = 0; k < 300; k++) {
+      s.step(1 / 60, {}, people);
+      most = Math.max(most, s.hit);
+      assert.deepEqual(touching(s.x, s.z).filter((c) => c.deep > 0.05), []);
+    }
+    return { most, z: s.z };
+  };
+  assert.ok(hit(solids(trees, [], [])).most > 5);
+  assert.equal(hit(solids({ ...trees, hidden: [1] }, [], [])).most, 0);
+  assert.ok(hit(solids({ count: 0 }, [], [{ x: 0, z: 30, angle: 0.4, long: 12, wide: 8 }])).most > 5);
+  assert.ok(hit(solids({ count: 0 }, [{ x: 0, z: 12, room: 0.4 }], [])).most > 5);
+  assert.ok(hit(nothing, [{ x: 0, z: 15 }]).most > 5);
+  assert.ok(hit(nothing, [], (x, z) => 60 - z).z <= 60 - MARGIN + 0.01);
+});
+
+test('the result does not depend on how fast the screen draws', () => {
+  const end = (hz) => {
+    const s = on(0.3, south, 5);
+    for (let k = 0; k < hz * 4; k++) s.step(1 / hz, { steer: k / hz < 2 ? 0.6 : -0.6 });
+    return s;
+  };
+  const [a, b] = [end(30), end(120)];
+  assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 0.6, `${Math.hypot(a.x - b.x, a.z - b.z)}`);
+});

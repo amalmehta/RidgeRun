@@ -25,6 +25,13 @@ flowchart TD
   lodge --> lifts
   path --> skiers[skiers.js: other people] --> scene
   forest --> skiers
+  terrain --> moguls[moguls.js: bumps on black runs] --> terrain
+  terrain --> free[free.js: steering] --> main
+  forest --> free
+  free --> marks[marks.js: tracks, spray, own skis] --> scene
+  skiers --> marks
+  lodge --> life[life.js: decks, guests, lift lines] --> scene
+  lifts --> life
   weather[weather.js: cloud and snowfall] --> scene
   terrain --> scene[scene.js: ground, lake, sky]
   terrain --> path[path.js: camera move]
@@ -55,6 +62,10 @@ flowchart TD
 | `src/lodge.js` | Shapes and draws the buildings by the run, and their shadows |
 | `src/lifts.js` | Where each chair is; draws towers, ropes, chairs, riders and stations |
 | `src/skiers.js` | Picks routes for other people and moves them down |
+| `src/free.js` | Skiing it yourself: slope, grip, air and collisions |
+| `src/marks.js` | Fresh tracks, snow spray and one's own skis |
+| `src/moguls.js` | Adds bumps to the heights of steep black runs |
+| `src/life.js` | Decks, signs, ski racks, guests and lift lines |
 | `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
@@ -66,7 +77,7 @@ flowchart TD
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
-`lod.js`, `path.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
+`lod.js`, `path.js`, `free.js`, `moguls.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
 
 ## From a grid of heights to a slope you can see
 
@@ -94,6 +105,23 @@ The turn toward the lake is worked out along the whole path when it loads. From 
 
 The turns and the speeds are invented: nobody's skiing was measured. Trees are cleared for both the woven and the straight line, so switching between them changes only the camera. A computer set to reduce motion starts with the steady glide.
 
+## Skiing it yourself
+
+1. 120 times a second, gravity pulls the skier down the slope under their skis. Rubbing and air slow them: left alone they settle near 50 km/h on a green slope and 80 on a blue.
+2. Skis slide freely forward but resist going sideways, up to a limit. Steering turns the skis; past the limit they skid. Turning across the slope therefore slows you, as it should.
+3. Where the snow drops away faster than gravity, the skier leaves it, and lands. The head rides on a spring, as if on bent legs.
+4. Trees, towers, station legs, lodges, decks and people push back and take most of the speed. Skiing stops 45 m inside the edge of the detailed snow. Branches part around the camera, so that a skier in a tree can still see out.
+
+Gravity and the slopes are real. Grip, drag, turning and braking are set by feel. The other skiers stop behind you, but you can still ski into them.
+
+## Tracks, spray and your own skis
+
+Every 1.3 m of skiing lays one piece of track: 3,000 for you, about 3.9 km, and 150 for each other skier. The oldest is replaced. A piece is a strip on the snow, shaded as two grooves, deeper the harder the skis were on edge. Up to 1,800 puffs of snow fly off the outside of turns, for just under a second each. Your skis are drawn 2.9 m ahead of the camera, further than real ones, or they would never be in view.
+
+## Moguls
+
+Steep runs that are never groomed (black, not through trees, and at least 15 m from a groomed run) get rounded heaps about 4.4 m apart and up to 0.95 m tall. They are added to the 1 m height grid while the page loads, before trees are placed, so the picture, the camera, the physics and everyone's feet agree. About 22 hectares have them. The average height of each slope stays as measured. A guided ride over them slows by up to half, and the camera feels part of each bump. The baked shadows don't know about them.
+
 ## Time of day
 
 There are three suns, all on 10 February: 8:30 (15° high), 12:15 (37°) and 16:50 (7°). Each needs its own shadow map of the land and its own sky, worked out ahead of time. Midday's come with the page. The others are 0.37 MB each, fetched when picked. The trees' and lodges' shadows are redrawn in the browser.
@@ -104,17 +132,20 @@ The camera's colour correction stays at its midday setting, so morning and eveni
 
 Of the 18 buildings in or within 300 m of the lidar area, 7 stand on the ends of chairlifts and are drawn as their stations. The other 11 are drawn as timber lodges. Where each stands, its size and its direction are mapped. The roof, windows, door, chimney, colours and 7 m height are invented. Each lodge's shadow goes into the same map as the trees' shadows, so it falls across snow, trees and other lodges.
 
+Where the ground and trees leave room, a lodge has a deck with rails, stairs, tables, a ski rack and a few guests. A handful of trees that would stand in a deck are left out. The sign over each door shows a mountain and no name, because none is known. All of this is invented.
+
 ## Chairlifts
 
 1. OpenStreetMap gives four lifts near the run: their lines, every tower and the seats per chair. The highest lidar echo within 1.5 m of a tower gives its height. That worked for 34 of 56 towers (11 to 17 m). The rest lie outside the lidar or were missed, and use the usual height of their own lift.
 2. The rope hangs from tower to tower with a small sag, pulled tighter on long spans so that riders' skis clear the snow. A chair's place is one number: how far it has gone round the loop. It goes up on the right, round the end wheel and down the other side.
-3. Chairs run at 5 m/s, 29 m apart. Riders so far off that they would be about two pixels wide are left out.
+3. A chair swings from its grip, most just after a tower. Towers hum as you pass, if sound is on. People wait in line at each bottom station.
+4. Chairs run at 5 m/s, 29 m apart. Riders so far off that they would be about two pixels wide are left out.
 
 No lift passes over the mapped run. The nearest tower stands 29 m from it, though the top station of Sky Express is 12 m from its start. Chairs cast no shadow; towers and stations do.
 
 ## Other skiers
 
-There are 44, all invented. When a path is chosen, each is given a mapped green or blue run, a line to one side of its middle, and turns of their own. The route is then cut wherever it would pass within 3.6 m of anywhere the ride can go, or through a tree, building or tower. The longest piece left is what they ski. So nobody has to dodge you: their routes never meet yours. Among themselves, each slows for anyone ahead. Someone who reaches the bottom waits there, and starts again only when both ends of their route are over 350 m from you.
+There are 44, all invented. When a path is chosen, each is given a mapped green or blue run, a line to one side of its middle, and turns of their own. The route is then cut wherever it would pass within 3.6 m of anywhere the ride can go, or through a tree, building or tower. The longest piece left is what they ski. So on the guided ride nobody has to dodge you: their routes never meet yours. When you steer, they stop behind you. Among themselves, each slows for anyone ahead. Someone who reaches the bottom waits there, and starts again only when both ends of their route are over 350 m from you.
 
 ## Snowy weather
 
@@ -222,7 +253,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** moguls; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
@@ -232,8 +263,10 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Download: about 12.1 MB, and 0.37 MB for each other time of day picked.
 - Turns, lodges and new light: no slowdown that stands out from the noise. In turns with the version before, a typical frame took 10 to 14 ms against 10 to 17 ms, on a very busy Mac.
 - Lifts, skiers and snowfall add about 1 ms per frame, timed by switching them on and off in turn: 13.7 ms without, 14.7 with, 14.8 in snowfall (1300 × 975, window hidden, busy Mac).
+- Steering, tracks, spray, decks and queues add about 0.4 ms to a typical frame (17.2 to 17.6 ms) and 2 ms to the slowest tenth (22.0 to 24.3), switched on and off in turn at 1540 × 1150 on a busy Mac. The steering itself takes about 0.01 ms.
+- A scripted skier steering down Ridge Run took 212 s, at 43 km/h on average, and hit one thing.
 - On the mapped run, no other skier's route comes within 3.6 m of the ride. In five simulated minutes, two skiers passed through each other once, 926 m from the camera.
-- Safari on a simulated iPhone 17 Pro (iOS 26.5): loads, rides, turns sideways, and settings, snowfall, pinch, tracing and a saved path all work by touch.
+- Safari on a simulated iPhone 17 Pro (iOS 26.5): loads, rides, turns sideways, and settings, snowfall, pinch, tracing and a saved path all work by touch. Steering with one finger works too.
 - Sound at 60 km/h peaks at about a quarter of full scale, and is silent standing still.
 - Tree shadow map: within 0.13 m of the tested formula, including at the edges of the area.
 - Turn toward the lake with trees: 7.7° on average, against 7.2° from exact tree shapes; at most 3° apart.
@@ -248,7 +281,5 @@ There are no accounts, no personal data, no analytics and no third-party request
 
 ## Later steps, and what they would change
 
-- **Moguls:** change `groundHeight`, in both `terrain-data.js` and `scene.js`.
-- **Carving physics:** replaces `Ride`, `weave` and `paceOf` in `path.js`. The physics can use `heightAt` directly.
 - **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. A sun that moves freely would need live shadows.
 - **More runs:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

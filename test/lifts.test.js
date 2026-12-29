@@ -76,3 +76,10 @@ test('a building at a lift end becomes its station, and the rest stay lodges', (
   assert.equal(found.stations[0].x, 5);
   assert.equal(found.stations[1].x, 300);
 });
+
+test('a lift is loudest right by a tower', () => {
+  const lifts = Object.create(Lifts.prototype);
+  lifts.lifts = [stringLift(example, slope)];
+  const [by, off, far] = [0, 25, 400].map((z) => lifts.loudness({ x: 60, z }));
+  assert.ok(by > 0.95 && off < 0.5 && off > 0.2 && far < 0.001);
+});

@@ -93,3 +93,17 @@
 3. The first snowfall was flat and dull, with hard edges between groomer passes. It is now brighter, with a little light from one side.
 
 **What still gives it away.** Chairs hang perfectly still, everyone skis alike, and falling snow never settles on anything.
+
+## 2026-12-28: skis, tracks, moguls, decks
+
+![Skiing it yourself, with skis and poles in view](images/steer.jpg)
+
+**What it adds.** You are now in the scene: skis ahead, tracks behind. Moguls make a black run look like one from far away.
+
+**What changed after looking.**
+
+1. The first gloves filled a sixth of the picture. They are now smaller and lower, and tilt with the view.
+2. Spray vanished against white snow. There is now more of it, thrown higher and lit brighter.
+3. Decks stood on air. They gained posts, side beams and stairs that reach the snow.
+
+**What still gives it away.** Guests are plain figures with no faces or hands to speak of, moguls cast no shadows, and snow never settles.

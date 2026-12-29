@@ -292,7 +292,10 @@ export class Trees {
       return vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)));
     };
     material.positionNode = Fn(() => {
-      const p = turned(positionGeometry).mul(vec3(build.x, place.w, build.x)).add(place.xyz).toVar();
+      // Branches part round someone skiing through them, or there would be nothing else to see. The trunk stays.
+      const parted = min(build.x, max(place.xz.sub(cameraPosition.xz).length().sub(0.5), 0.3));
+      const reach = select(part.z.greaterThan(0.5), build.x, parted);
+      const p = turned(positionGeometry).mul(vec3(reach, place.w, reach)).add(place.xyz).toVar();
       const away = p.xz.sub(cameraPosition.xz);
       p.y.subAssign(dot(away, away).mul(curve));
       return p;

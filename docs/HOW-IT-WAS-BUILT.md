@@ -17,6 +17,7 @@ flowchart TD
   H --> I[28 Dec 2026: groomed snow, kinds of tree, the town, steadier frames]
   I --> J[28 Dec 2026: skied ride, lodges, times of day, sound]
   J --> K[28 Dec 2026: chairlifts, other skiers, snowfall, phones]
+  K --> L[28 Dec 2026: skiing it yourself, tracks, moguls, decks and lift lines]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -30,6 +31,7 @@ flowchart TD
 - **Finer detail.** Groomer lines and ski tracks follow the mapped runs, trees come in four kinds, and South Lake Tahoe has its buildings and roads. The hotel towers' heights come from the lidar.
 - **Skiing it.** The ride swings through turns and follows the slope's steepness, with wind and ski sounds made from noise. Buildings by the run became lodges, and morning and near-sunset light joined midday.
 - **Company, weather, phones.** Four chairlifts run on their mapped towers, 44 invented skiers keep clear of the ride, and it can snow. The page gained touch controls and was tried in Safari on a simulated iPhone.
+- **Taking over.** You can steer, with speed worked out from the slope. Skis leave tracks and throw snow, black runs have invented moguls, and lodges and lifts have people at them.
 
 ## Code map
 
@@ -40,6 +42,8 @@ flowchart TD
   H --> S[Scene]
   H --> P[Camera path]
   M[Trail map] --> P
+  H --> F[Steering]
+  F --> S
   P --> S
 ```
 
@@ -55,6 +59,10 @@ flowchart TD
 | Lodges | `src/lodge.js` | The buildings by the run, and their shadows |
 | Lifts | `src/lifts.js`, `tools/build_lifts.py` | Towers, ropes, moving chairs and stations |
 | Skiers | `src/skiers.js` | Other people, on routes that miss the ride |
+| Steering | `src/free.js` | Slope, grip, air and collisions |
+| Skis | `src/marks.js` | Fresh tracks, spray and your own skis |
+| Moguls | `src/moguls.js` | Bumps added to the height grid |
+| Decks and queues | `src/life.js` | Decks, signs, racks and people standing about |
 | Weather | `src/weather.js` | Grey sky and falling flakes |
 | Sound | `src/sound.js` | Wind and skis from filtered noise |
 | Level of detail | `src/lod.js` | Chooses which squares of ground to draw |

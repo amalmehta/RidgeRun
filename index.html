@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <canvas id="view" tabindex="0" aria-label="3D view of the ride down Ridge Run. Drag to look around."></canvas>
+    <canvas id="view" tabindex="0" aria-label="3D view of the ride down Ridge Run. Drag to look around. When you ski it yourself, steer with the arrow keys, or by holding and sliding a finger."></canvas>
 
     <div id="ui" hidden>
       <header>
@@ -33,6 +33,8 @@
         </button>
       </nav>
 
+      <button id="steer" type="button">Ski it yourself</button>
+
       <section id="ride" aria-label="Ride controls">
         <button id="play" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" aria-hidden="true"><path /></svg></button>
         <div id="profile" role="slider" tabindex="0" aria-label="Place on the run" aria-valuemin="0">
@@ -44,10 +46,15 @@
       </section>
     </div>
 
+    <div id="gauge" hidden>
+      <div id="speed-now"></div>
+      <p id="coach" role="status"></p>
+    </div>
+
     <aside id="settings" hidden aria-label="Settings">
       <h2>Settings</h2>
-      <label>Speed <output id="speed-value"></output><input id="speed" type="range" min="20" max="90" step="5" /></label>
-      <label class="check"><input id="ski" type="checkbox" /> Ski it: swing through turns, faster on steep snow</label>
+      <label>Guided speed <output id="speed-value"></output><input id="speed" type="range" min="20" max="90" step="5" /></label>
+      <label class="check"><input id="ski" type="checkbox" /> Guided ride swings through turns, faster on steep snow</label>
       <label class="check"><input id="sound" type="checkbox" /> Wind and ski sounds</label>
       <label>Time of day <output id="time-says" role="status"></output>
         <select id="time">
@@ -75,7 +82,7 @@
         <summary>What's real here</summary>
         <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, where each tree near the run stood in 2022 with its height and width, the height of most of the lift towers, and where the sun stands at each time of day on 10 February.</p>
         <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics. Beyond about 500 m from the run, the forest follows a 2021 map of tree cover: the right amount of forest in each place, but not the actual trees. South Lake Tahoe's buildings are plain boxes on their mapped outlines. The hotels at Stateline have measured heights; most other heights are guesses.</p>
-        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow and everyone you see skiing or riding a lift. Other skiers keep out of your way. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the lodges' decks and signs, and everyone you see. When you ski it yourself, the slopes and gravity are real, but grip and drag are set by feel. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
         <p>Elevation and trees: U.S. Geological Survey, 3D Elevation Program. Distant forest: USDA Forest Service and the National Land Cover Database. Runs, lifts, buildings and roads: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
       </details>
       <details>

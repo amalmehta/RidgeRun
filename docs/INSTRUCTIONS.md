@@ -22,11 +22,23 @@ Open the address it prints in Chrome, Edge or Safari.
 | Open the map | M |
 | Open settings | ⌘, |
 
+### Skiing it yourself
+
+Press **Ski it yourself**, above the play button. The same button gives the ride back.
+
+| To | Keys | Touch |
+| --- | --- | --- |
+| Steer | ← → or A D | Hold, and slide sideways |
+| Brake | ↓ or S | Pull down |
+| Push off, or tuck when fast | ↑ or W | Push up |
+
+Turning across the slope slows you down too. Drag with a mouse to look around. You can ski anywhere in the detailed snow, about 2.5 × 2.1 km; trees, towers, lodges and people are solid. Clicking the slope profile puts you back on the run.
+
 On a phone or tablet, use the buttons instead of keys. Drag with one finger to look around. On the map, pinch to zoom and tap to place points. The screen stays on while the ride is moving.
 
 In Settings you can also choose:
 
-- **Ski it:** turns and changes of speed, or a steady glide when off.
+- **Guided ride swings through turns:** turns and changes of speed, or a steady glide when off.
 - **Wind and ski sounds:** off until you turn them on.
 - **Time of day:** morning, midday or near sunset.
 - **Weather:** clear, or snowing with grey light and short views.
@@ -45,6 +57,6 @@ The path is kept in your browser. **Use the mapped Ridge Run** goes back to the 
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests the ride, ground, trees, lodges, lifts, other skiers, town, sky, times of day, weather and sound |
+| `npm test` | Tests the ride, ground, trees, lodges, lifts, other skiers, steering, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

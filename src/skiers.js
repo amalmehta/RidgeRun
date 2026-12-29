@@ -57,7 +57,7 @@ export function behindOthers(me, others, cruise) {
 }
 
 /** Answers whether any point of a line is within `reach` metres. */
-function nearLine(points, reach) {
+export function nearLine(points, reach) {
   const cells = new Map();
   const key = (i, j) => i * 100003 + j;
   for (const p of points) {
@@ -116,12 +116,12 @@ function ready(line, speed) {
   return { line, heading: smooth, lean };
 }
 
-/** A standing skier on skis, 1.75 m tall, feet at the origin, facing -z, knees bent. */
-const figure = () => {
+/** A standing skier, 1.75 m tall, feet at the origin, facing -z, knees bent. skis: false for someone who has left theirs, and their poles, outside. */
+export const figure = (skis = true) => {
   const [jacket, trousers, dark, ski] = [[1, 1, 1, 1], [0.05, 0.055, 0.07], [0.03, 0.03, 0.035], [0.4, 0.09, 0.05]];
   const s = new Shape();
   for (const x of [-0.14, 0.14]) {
-    s.box([x, 0.03, -0.08], [0.09, 0.025, 1.66], ski).box([x, 0.07, -0.95], [0.085, 0.02, 0.16], ski, new THREE.Matrix4().makeRotationX(0.45));
+    if (skis) s.box([x, 0.03, -0.08], [0.09, 0.025, 1.66], ski).box([x, 0.07, -0.95], [0.085, 0.02, 0.16], ski, new THREE.Matrix4().makeRotationX(0.45));
     s.box([x, 0.17, 0.02], [0.11, 0.26, 0.3], dark);
     s.bar([x, 0.28, 0], [x, 0.55, -0.17], 0.075, trousers, 6, 0.085).bar([x, 0.55, -0.17], [x * 0.75, 0.88, 0.1], 0.088, trousers, 6, 0.105);
   }
@@ -129,7 +129,8 @@ const figure = () => {
   s.ball([0, 1.61, -0.16], 0.135, dark).box([0, 1.61, -0.28], [0.17, 0.075, 0.05], [0.25, 0.13, 0.03]);
   for (const x of [-1, 1]) {
     s.bar([x * 0.23, 1.36, -0.1], [x * 0.34, 1.1, -0.2], 0.06, jacket, 6).bar([x * 0.34, 1.1, -0.2], [x * 0.3, 1.02, -0.47], 0.052, jacket, 6);
-    s.ball([x * 0.3, 1.02, -0.5], 0.065, dark).bar([x * 0.3, 1.06, -0.5], [x * 0.42, 0.42, 0.42], 0.012, dark, 4);
+    s.ball([x * 0.3, 1.02, -0.5], 0.065, dark);
+    if (skis) s.bar([x * 0.3, 1.06, -0.5], [x * 0.42, 0.42, 0.42], 0.012, dark, 4);
   }
   return s;
 };
@@ -181,8 +182,8 @@ export class Skiers {
     const { toSun, around, throughAir, lightAt, groundHeight, trees, snow, curve, clearness } = light;
     const group = new THREE.Group();
     const g = figure().geometry();
-    this.place = new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 4), 4).setUsage(THREE.DynamicDrawUsage);
-    this.pose = new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    this.place = new THREE.InstancedBufferAttribute(new Float32Array((CROWD + 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    this.pose = new THREE.InstancedBufferAttribute(new Float32Array((CROWD + 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('place', this.place);
     g.setAttribute('stance', this.pose);
     const at = attribute('place', 'vec4'); // x, y, z, heading
@@ -235,28 +236,35 @@ export class Skiers {
     return group;
   }
 
-  /** Move everyone on by dt seconds. eye: where the rider is, so that nobody comes or goes in plain view. */
-  step(dt, eye) {
+  /**
+   * Move everyone on by dt seconds. eye: where the rider is, so that nobody comes or goes in plain view. rider, when
+   * on skis: {x, z, heading, speed}, for the others to stop behind.
+   */
+  step(dt, eye, rider) {
     const { people, heightAt } = this;
+    const all = rider ? [...people, { i: -1, x: rider.x, z: rider.z, dx: Math.sin(rider.heading), dz: -Math.cos(rider.heading), v: rider.speed }] : people;
     const away = ([x, z]) => Math.hypot(x - eye.x, z - eye.z);
     people.forEach((p, i) => {
       const { line, heading, lean, ride } = p;
       if (ride.done && away(line.at(-1)) > OUT_OF_SIGHT && away(line[0]) > OUT_OF_SIGHT &&
         people.every((o) => o === p || Math.hypot(o.x - line[0][0], o.z - line[0][1]) > 6)) p.ride = new Ride(ride.length);
-      p.ride.step(dt, behindOthers(p, people, p.speed));
+      p.ride.step(dt, behindOthers(p, all, p.speed));
       const k = Math.min(line.length - 2, Math.floor(p.ride.s));
       const f = p.ride.s - k;
       const on = (list) => list[k] + (list[k + 1] - list[k]) * f;
       const x = line[k][0] + (line[k + 1][0] - line[k][0]) * f;
       const z = line[k][1] + (line[k + 1][1] - line[k][1]) * f;
       const h = on(heading);
-      Object.assign(p, { x, z, dx: Math.sin(h), dz: -Math.cos(h), v: p.ride.v });
+      Object.assign(p, { x, z, dx: Math.sin(h), dz: -Math.cos(h), v: p.ride.v, faces: h, edge: on(lean) * 1.6 });
       const [dx, dz] = [p.dx * 0.8, p.dz * 0.8];
       const [front, back] = [heightAt(x + dx, z + dz), heightAt(x - dx, z - dz)];
       this.place.array.set([x, (front + back) / 2, z, h], i * 4);
       this.pose.array.set([Math.atan2(front - back, 1.6), on(lean) * Math.min(1, p.ride.v / p.speed), p.own, p.tall], i * 4);
     });
     this.place.needsUpdate = this.pose.needsUpdate = true;
-    this.figures.geometry.instanceCount = this.shadows.geometry.instanceCount = people.length;
+    this.figures.geometry.instanceCount = people.length;
+    // The rider casts a shadow too, though there is no figure to see.
+    if (rider) this.place.array.set([rider.x, heightAt(rider.x, rider.z), rider.z, rider.heading], people.length * 4);
+    this.shadows.geometry.instanceCount = people.length + (rider ? 1 : 0);
   }
 }

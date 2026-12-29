@@ -10,3 +10,9 @@ test('it is silent standing still, louder with speed, and the skis bite in turns
   const most = mix(100, 9);
   assert.ok(most.wind + most.skis < 1, 'never loud enough to distort');
 });
+
+test('skis make no sound in the air, and a tower hums only nearby', () => {
+  assert.equal(mix(15, 1, false, 0, false).skis, 0);
+  assert.equal(mix(15, 1).lift, 0);
+  assert.ok(mix(0, 0, false, 1).lift > 0);
+});

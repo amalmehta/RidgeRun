@@ -11,7 +11,9 @@ import { Lifts, findStations, liftShades } from './lifts.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
 import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
-import { Skiers, openGround } from './skiers.js';
+import { CLEAR, CROWD, Skiers, figure, nearLine, openGround } from './skiers.js';
+import { Life } from './life.js';
+import { Marks } from './marks.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
 import { Trees } from './trees.js';
@@ -129,7 +131,10 @@ export class RidgeScene {
     Object.assign(this, { stations, lodges });
     const shades = [...stations, ...liftShades(this.lifts.lifts)];
     this.trees = new Trees(forest, [...this.lodges, ...shades], small ? 0.6 : 1);
-    const open = openGround(forest, [...this.lodges, ...shades]);
+    const built = [...this.lodges, ...shades];
+    this.life = new Life(this.lodges, this.lifts.lifts, heightAt, forest);
+    this.marks = new Marks(CROWD, heightAt);
+    const open = openGround(forest, [...built, ...this.life.solids]);
     this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, open);
     this.snowfall = new Snowfall(small ? 4000 : 9000);
     this.snowing = false;
@@ -469,7 +474,7 @@ export class RidgeScene {
     this.scene.add(this.trees.build(shared));
     this.scene.add(buildTown(this.town, this.near, (x, z) => this.terrain.heightAt(x, z), shared));
     if (this.lodges.length) this.scene.add(buildLodges(this.lodges, shared));
-    this.scene.add(this.lifts.build(shared, this.stations), this.skiers.build(shared), this.snowfall.build(shared));
+    this.scene.add(this.lifts.build(shared, this.stations), this.skiers.build(shared), this.marks.build(shared), this.life.build(shared, figure), this.snowfall.build(shared));
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
@@ -554,6 +559,17 @@ export class RidgeScene {
     this.pisteMap.image.data = clearPistes(this.pistes, this.trees.forest, this.town.buildings);
     this.pisteMap.needsUpdate = true;
     this.skiers.setOut(path);
+    const taken = nearLine(path, CLEAR);
+    this.life.show((x, z) => !taken(x, z));
+    for (let who = 0; who <= CROWD; who++) this.marks.lift(who);
+  }
+
+  /** Everything but trees that a skier can run into: round things, and boxes. */
+  get obstacles() {
+    const legs = this.stations.flatMap(({ x, z, angle, long }) => [-0.27, 0.27].map((k) => ({ x: x + Math.cos(angle) * long * k, z: z + Math.sin(angle) * long * k, room: 0.7 })));
+    const towers = this.lifts.lifts.flatMap(({ posts }) => posts.slice(1, -1).map(({ x, z }) => ({ x, z, room: 0.6 })));
+    const { decks, stairs, racks, people } = this.life;
+    return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks], waiting: people.filter((p) => p.skis) };
   }
 
   resize() {
@@ -578,12 +594,15 @@ export class RidgeScene {
     rows.sort((a, b) => a.away - b.away).forEach((row, i) => list.set(row, i * 4));
   }
 
-  /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. dt: seconds since the last picture. */
-  render(pose, dt = 0) {
+  /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. dt: seconds since the last picture.
+   * rider, optional: how one's own skis are moving, for marks.js. */
+  render(pose, dt = 0, rider = null) {
     const { camera, frustum, box } = this;
     this.clock = (this.clock ?? 0) + dt;
     this.lifts.move(this.clock, pose, this.canvas.height);
-    this.skiers.step(dt, pose);
+    this.skiers.step(dt, pose, rider);
+    this.marks.step(dt, pose, this.skiers.people, rider);
+    this.life.step(dt);
     this.snowfall.step(dt, pose);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.rotation.set(pose.pitch, -pose.yaw, -pose.roll);
