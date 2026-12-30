@@ -22,6 +22,8 @@ flowchart TD
   N --> O[29 Dec 2026: ghosts, chairlift rides, replays, jumps, race links]
   O --> Q[29 Dec 2026: one switch, one-piece clothes, tilt and controllers, sooner start]
   Q --> R[29 Dec 2026: fuller trees, powder and ice, medals, course of the day]
+  R --> S[30 Dec 2026: worn snow, snowboard, night]
+  S --> T[30 Dec 2026: smaller download, headlamp, park, computer racers]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -41,6 +43,7 @@ flowchart TD
 - **Calmer and closer.** One switch and one card replaced a row of buttons. Clothes became single folded pieces that flap. You can steer by tilting a phone or with a controller.
 - **Snow with character.** Trees got real branches, and pictures of themselves further off. Snow became packed, deep or icy underfoot. An automatic skier sets medal times, and each day has its own course. Browsers without WebGPU got a shorter way to draw.
 - **Night, a board, worn snow.** Tracks became trenches in powder and scrapes on the hard. You can ride a snowboard, or go out by moonlight with the town lit below. The page now gets the graphics card ready while the data downloads.
+- **Glow, a park, a crowd.** The download is a fifth smaller. A headlamp lights the night and lamps cast shadows. The jumps grew into a park with boxes, a rail, named grabs and combos. Five computer racers can line up beside you.
 
 ## Code map
 
@@ -76,7 +79,9 @@ flowchart TD
 | Loading | `src/load.js`, `src/unpack.js` | Far ground first, unpacked and planted with trees off the main thread |
 | Ghost | `src/ghost.js` | Your best run, kept and raced again |
 | Race link | `src/share.js` | Your run packed into an address |
-| Jumps | `src/jumps.js`, `src/park.js`, `src/tricks.js` | Four jumps, their flags, and scores |
+| The park | `src/jumps.js`, `src/park.js`, `src/tricks.js` | Jumps, boxes and rails, and scores |
+| Computer racers | `src/rivals.js`, `src/medals.js` | Who they are, how they steer, and your place |
+
 | Shadows of people | `src/shadows.js` | Drawn from how each one stands |
 | Life | `src/wild.js`, `src/groomer.js` | Ravens, blowing snow, the groomer |
 | Outside view | `src/watch.js`, `src/you.js` | The camera behind you, replays, and how you look |

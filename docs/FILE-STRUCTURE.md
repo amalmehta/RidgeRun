@@ -21,10 +21,11 @@ src/
   cloth.js            one-piece jackets and trousers round a body
   runs.js             which mapped runs can be ridden
   gates.js            the timed slalom course and its clock
-  medals.js           times to beat, and the course of the day
+  medals.js           times to beat, the automatic skier, and the course of the day
+  rivals.js           computer racers
   ghost.js            your best run, kept and raced again
   share.js            a run packed into a link, and read back
-  jumps.js            the four jumps, added to the ground
+  jumps.js            the park's jumps and ramps, added to the ground; where its rails stand
   park.js             their dye lines and flags
   tricks.js           names and scores each landing
   watch.js            the camera behind you, and filming a replay
@@ -35,11 +36,11 @@ src/
   snow.js             where it is packed, deep or icy, and wears
   moguls.js           bumps on the steep black runs, and their shadows
   life.js             decks, signs, ski racks, guests, lift lines
-  shadows.js          people's shadows, from how each one stands
+  shadows.js          people's shadows, by the sun and by lamps
   groomer.js          the snow groomer, near sunset and at night
   wild.js             ravens, and snow blowing off the ridges
   painted.js          boxes and bars for lifts and people, and their paint
-  night.js            moonlight, stars, lamps and the town's lights
+  night.js            moonlight, stars, lamps, your headlamp and the town's lights and glow
   weather.js          grey sky and falling snow
   foliage.js          branches, needles and the snow on them
   trees.js            draws trees: whole close by, as pictures further off

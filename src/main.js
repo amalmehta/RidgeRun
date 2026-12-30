@@ -21,6 +21,7 @@ import { loadTown } from './town-data.js';
 import { HOME, PUSH } from './jumps.js';
 import { Tally } from './tricks.js';
 import { fromHash, holdsRace, toHash } from './share.js';
+import { Rivals } from './rivals.js';
 import { Film, Follower, filmRun, track } from './watch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,7 +30,7 @@ const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
 const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gear: 'skis', gates: false, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gear: 'skis', gates: false, crowd: false, headlamp: true, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
@@ -55,7 +56,7 @@ function readStore(tier, runs) {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['ski', 'lean', 'grain', 'sound', 'tilt', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'lean', 'grain', 'sound', 'tilt', 'crowd', 'headlamp', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset', 'night'].includes(saved.time)) settings.time = saved.time;
     if (['clear', 'snow'].includes(saved.weather)) settings.weather = saved.weather;
@@ -350,6 +351,7 @@ async function main() {
   ghosts.kept = withoutOldDays(ghosts.kept, courseOfTheDay(new Date(), runs).key);
   let ghost = null; // the best go at this course so far, skied again beside this one
   let tracer = null; // writes this one down
+  let rivals = null; // computer racers in this race, or null
   let rival = null; // a friend's go, from a link: {course: its name, ghost}
   let friendly = false; // whether the ghost is theirs
   let course = [];
@@ -382,7 +384,7 @@ async function main() {
   }
   /** Work out gates for the path, or none when they aren't wanted. They run straight down it, whichever way the guided ride goes. */
   function planCourse() {
-    race = null;
+    race = rivals = null;
     course = [];
     if (!settings.gates) rival = null; // taking the gates down ends a friend's race
     else {
@@ -407,14 +409,22 @@ async function main() {
     friendly = Boolean(race && rival && rival.course === courseName(false)); // whichever each of them rides
     ghost = race && (friendly ? rival.ghost : ghosts.of(courseName(), course));
     if (ghost && !friendly) ghost.board = boarding();
+    rivals = race && settings.crowd ? new Rivals(course, courseLine, { heightAt: height, touching: hits, inset: (x, z) => terrain.near.inset(x, z), snowAt: (x, z) => scene.snow.at(x, z, true) }, open) : null;
+    scene.marks.liftRacers();
   }
+  /** Anything solid, once it can be seen: lodges and lifts are drawn a little after the ride starts. */
+  const hits = (x, z) => {
+    const all = solid()(x, z);
+    return scene.furnished ? all : all.filter((t) => t.tree !== undefined);
+  };
+  const nth = (n) => `${n}${['th', 'st', 'nd', 'rd'][n] ?? 'th'}`;
   let tally = new Tally(); // of this run's jumps
   /** Down from a jump: count it, and say what it was worth. */
   function landed() {
-    const { turned, held, built } = free.landed;
+    const { turned, held, built, slide } = free.landed;
     // Bumps throw one up all the time; only the jumps and real tricks count, and not in a race.
-    if (race || !(built || Math.abs(turned) > 1.6 || held > 0.3)) return;
-    const { says, points } = tally.add(free.landed, free.fallen > 0);
+    if (race || !(built || slide || Math.abs(turned) > 1.6 || held > 0.3)) return;
+    const { says, points } = tally.add(free.landed, free.fallen > 0, free.clock);
     [flash, flashing] = [says, 5];
     if (points > 0) sound.chime('passed');
     if (tally.total > tricks) {
@@ -430,7 +440,7 @@ async function main() {
     $('race').hidden = !race && !(steering && tally.count && !replay);
     if (!race) {
       if ($('race').hidden) return;
-      const [points, facts] = [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'jumps' : 'jump'}${tricks ? ` · best ${tricks.toLocaleString('en-US')}` : ''}`];
+      const [points, facts] = [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'tricks' : 'trick'}${tally.combo > 1 && tally.linked(free.clock) ? ` · ${tally.combo} in a row` : ''}${tricks ? ` · best ${tricks.toLocaleString('en-US')}` : ''}`];
       if ($('clock').textContent !== points) $('clock').textContent = points;
       if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
       return;
@@ -442,8 +452,15 @@ async function main() {
     const between = course.length - 2;
     const passed = Math.max(0, Math.min(between, race.next - 1));
     const next = aims.findLast((a) => !record || medalFor(record, [a]) === null); // the easiest one still to win
-    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed], friendly ? 'your friend' : undefined) : first && friendly ? `your friend's time ${clock(ghost.total)}` : record && `best ${clock(record)}`, first && !friendly && next && `${next.medal} ${clock(next.time)}`].filter(Boolean).join(' · ');
+    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, rivals?.people.length && race.state === 'racing' && `${nth(rivals.place(race, free))} of ${rivals.people.length + 1}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed], friendly ? 'your friend' : undefined) : first && friendly ? `your friend's time ${clock(ghost.total)}` : record && `best ${clock(record)}`, first && !friendly && next && `${next.medal} ${clock(next.time)}`].filter(Boolean).join(' · ');
     if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
+  }
+  /** Your place among the racers, once you have finished. With seconds added for gates, it can still change while some are on the course. */
+  function placed() {
+    if (!rivals?.people.length || race?.state !== 'finished') return '';
+    const place = rivals.place(race, free);
+    const going = rivals.clock < rivals.mine && rivals.people.some((p) => p.done === null && !p.out);
+    return `${place > 1 ? nth(place) : going ? 'First' : 'You won! First'} of ${rivals.people.length + 1}${going ? ' so far' : ''}. `;
   }
   function judge(dt, x, z) {
     if (!race) return;
@@ -470,6 +487,7 @@ async function main() {
       const won = medalFor(total, aims);
       const above = aims.findLast((a) => a.time * 10 < Math.floor(total * 10 + 1e-6)); // the next one up
       const medal = `${won ? `${won[0].toUpperCase()}${won.slice(1)} medal! ` : ''}${above ? `${clock(above.time)} wins ${above.medal}. ` : ''}`;
+      rivals?.finish(race.missed);
       result = [clock(total), `${medal}${missed}${friendly ? (by < 0 ? `You beat your friend by ${-by.toFixed(1)} s!` : by > 0 ? `Your friend was ${by.toFixed(1)} s quicker.` : 'Level with your friend!') : first ? 'That is your first time here.' : total < before ? `Your best yet${before - total < 0.05 ? '' : `, by ${(before - total).toFixed(1)} s`}.` : `Your best is ${clock(before)}.`}`];
       flash = '';
       if (friendly && total < ghost.total) rival = null; // beaten, so next time it is one's own best again
@@ -619,10 +637,10 @@ async function main() {
   };
   /** What to do, in the words for whatever one steers with. */
   const ADVICE = {
-    keys: { how: '← → to steer, ↓ to brake, ↑ to push off or tuck', stuck: 'Turn downhill with ← →, then ↑ to push off.', fell: 'Up you get. ← → to turn, then ↑ to push off.', air: 'Hold ← or → to spin, ↓ to grab. Let go to land straight.', jumps: 'Hold ← or → in the air to spin.' },
-    touch: { how: 'Hold and slide sideways to steer. Pull down to brake, push up to go.', stuck: 'Slide sideways to turn downhill, then push up to go.', fell: 'Up you get. Slide sideways to turn, then push up to go.', air: 'Slide sideways to spin, pull down to grab. Let go to land straight.', jumps: 'Slide sideways in the air to spin.' },
-    tilt: { how: 'Tilt to steer. Hold and pull down to brake, push up to go.', stuck: 'Tilt to turn downhill, then hold and push up to go.', fell: 'Up you get. Tilt to turn, then hold and push up to go.', air: 'Tilt to spin, hold and pull down to grab. Level out to land straight.', jumps: 'Tilt in the air to spin.' },
-    pad: { how: 'Left stick to steer, B to brake, A to push off or tuck', stuck: 'Turn downhill with the left stick, then A to push off.', fell: 'Up you get. Left stick to turn, then A to push off.', air: 'Hold the left stick over to spin, B to grab. Let go to land straight.', jumps: 'Hold the left stick over in the air to spin.' },
+    keys: { how: '← → to steer, ↓ to brake, ↑ to push off or tuck', stuck: 'Turn downhill with ← →, then ↑ to push off.', fell: 'Up you get. ← → to turn, then ↑ to push off.', air: 'Hold ← or → to spin, ↓ or ↑ or both to grab. Let go to land straight.', rail: 'Hold ← or → to turn sideways. Let go before the end.', jumps: 'Hold ← or → in the air to spin.' },
+    touch: { how: 'Hold and slide sideways to steer. Pull down to brake, push up to go.', stuck: 'Slide sideways to turn downhill, then push up to go.', fell: 'Up you get. Slide sideways to turn, then push up to go.', air: 'Slide sideways to spin, pull down or push up to grab. Let go to land straight.', rail: 'Slide sideways to turn across it. Let go before the end.', jumps: 'Slide sideways in the air to spin.' },
+    tilt: { how: 'Tilt to steer. Hold and pull down to brake, push up to go.', stuck: 'Tilt to turn downhill, then hold and push up to go.', fell: 'Up you get. Tilt to turn, then hold and push up to go.', air: 'Tilt to spin, hold and pull down or push up to grab. Level out to land straight.', rail: 'Tilt to turn across it. Level out before the end.', jumps: 'Tilt in the air to spin.' },
+    pad: { how: 'Left stick to steer, B to brake, A to push off or tuck', stuck: 'Turn downhill with the left stick, then A to push off.', fell: 'Up you get. Left stick to turn, then A to push off.', air: 'Hold the left stick over to spin, A or B or both to grab. Let go to land straight.', rail: 'Hold the left stick over to turn sideways. Let go before the end.', jumps: 'Hold the left stick over in the air to spin.' },
   };
   const advise = (about) => ADVICE[sensor.on && using === 'touch' ? 'tilt' : using][about];
   const EDGE = 'This is as far as the detailed snow goes. Turn back, or return to the guided ride.';
@@ -644,14 +662,14 @@ async function main() {
     const { x, z, heading } = scene.park.entry;
     standOn(0);
     free.start(x, z, heading, PUSH);
-    race = null; // it starts again from the top
+    race = rivals = null; // it starts again from the top
     tally = new Tally();
     showRace();
     ride.s = alongPath();
     handBack = 0;
     playing = true;
     look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
-    [hint, begun, flash, flashing] = [0, false, `Straight at the jumps between the orange flags. ${advise('jumps')}`, 6];
+    [hint, begun, flash, flashing] = [0, false, `Straight on between the orange flags: jumps, then two boxes and a rail. ${advise('jumps')}`, 7];
     showButton();
     view.focus({ preventScroll: true });
   }
@@ -659,11 +677,10 @@ async function main() {
     putAway();
     if (!free) {
       const { waiting } = scene.obstacles;
-      const all = solid();
-      // Lodges and lifts are drawn a little after the ride starts; until then only the trees are in the way.
-      free = new FreeSki(height, (x, z) => (scene.furnished ? all(x, z) : all(x, z).filter((t) => t.tree !== undefined)), (x, z) => terrain.near.inset(x, z), (x, z) => scene.snow.at(x, z, Boolean(race))); // every race is on groomed snow, whatever has fallen since
+      free = new FreeSki(height, hits, (x, z) => terrain.near.inset(x, z), (x, z) => scene.snow.at(x, z, Boolean(race))); // every race is on groomed snow, whatever has fallen since
       free.waiting = waiting;
       free.onJump = (x, z) => scene.inPark(x, z);
+      free.rails = scene.rails;
     }
     steering = true;
     handBack = 0;
@@ -687,7 +704,7 @@ async function main() {
   function stopSteering() {
     if (!steering) return;
     steering = false;
-    race = ghost = null;
+    race = ghost = rivals = null;
     showRace();
     letGo();
     Object.assign(from, { zoom: 1 }, seen, { takes: GLIDE_BACK });
@@ -739,7 +756,9 @@ async function main() {
     if (playing && !scrubbing && dt > 0) {
       const { people } = scene.skiers;
       const [x, z, up] = [free.x, free.z, !free.fallen];
-      free.step(dt, wanted, scene.furnished ? [...people, ...free.waiting.filter((p) => !p.gone), ...scene.groomer.solids] : []); // not those yet to be seen
+      rivals?.step(dt, free);
+      const racing = rivals?.people.filter((p) => !rivals.gone(p)) ?? [];
+      free.step(dt, wanted, scene.furnished ? [...people, ...free.waiting.filter((p) => !p.gone), ...scene.groomer.solids, ...racing] : []); // not those yet to be seen
       if (!free.air) scene.snow.wear(free.x, free.z);
       tellSnow();
       ride.s = alongPath();
@@ -751,6 +770,7 @@ async function main() {
       if (up && free.fallen) sound.slide();
       judge(dt, x, z);
       if (free.landed) landed();
+      else if (!race && tally.combo > 1) showRace(); // so that a combo that has run out goes
       if (flashing > 0) flashing -= dt;
       film.add(dt, body());
     }
@@ -760,7 +780,7 @@ async function main() {
     begun ||= held.size > 0 || stick.finger !== null || Math.abs(wanted.steer) > 0.2;
     if (begun) hint -= dt;
     stuck = playing && free.speed < 0.4 && !wanted.brake && !free.fallen && path.length - ride.s > AT_THE_BOTTOM ? stuck + dt : 0;
-    coach(!race && free.flight?.built && tally.count < 2 ? advise('air') : free.fallen && !(flashing > 0 && free.fallen > 1) ? advise('fell') : flashing > 0 ? flash : stuck > 1.5 ? advise('stuck') : free.atEdge ? EDGE : hint > 0 ? advise('how') : '');
+    coach(!race && free.slide && tally.count < 8 ? advise('rail') : !race && free.flight?.built && tally.count < 2 ? advise('air') : free.fallen && !(flashing > 0 && free.fallen > 1) ? advise('fell') : flashing > 0 ? flash : stuck > 1.5 ? advise('stuck') : free.atEdge ? EDGE : hint > 0 ? advise('how') : '');
   }
 
   // ---- Seen from outside ----
@@ -772,7 +792,7 @@ async function main() {
   function body() {
     if (!steering) return { x: pose.x, z: pose.z, feet: height(pose.x, pose.z), heading: pose.heading, going: pose.heading, board: boarding(), speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) * (skied ? 0.7 : 0.3) };
     const { x, z, y, heading, speed, edge, skid, air, lying, side, vx, vz } = free;
-    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, board: boarding(), s: ride.s, ...free.under };
+    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, holds: free.holds, board: boarding(), s: ride.s, ...free.under };
   }
 
   // ---- The replay ----
@@ -949,6 +969,12 @@ async function main() {
   });
   $('again').addEventListener('click', () => (mode === 'ride' ? startAgain() : veil(startAgain)));
   $('another').addEventListener('click', () => openMap());
+  $('crowd-race').addEventListener('click', () => {
+    settings.crowd = !settings.crowd;
+    applySettings();
+    save();
+    veil(startAgain);
+  });
   $('stay').addEventListener('click', () => {
     stayed = true;
     showButton();
@@ -969,7 +995,7 @@ async function main() {
   liftButtons.forEach((button, i) => button.addEventListener('click', () => offered[i] && takeLift(offered[i])));
   let stayed = false; // whether the card at the bottom was put away
   let ended = 0; // when the bottom was reached, or 0
-  const AGAIN = { ride: 'Ride again', ski: 'Ski again', race: 'Race again', jumps: 'Jump again' };
+  const AGAIN = { ride: 'Ride again', ski: 'Ski again', race: 'Race again', jumps: 'Through the park again' };
   const say = (button, text) => {
     if (button.hidden === Boolean(text)) button.hidden = !text;
     if (text && button.textContent !== text) button.textContent = text;
@@ -992,13 +1018,14 @@ async function main() {
       liftButtons.forEach((button, i) => say(button, offered[i] && `Take ${offered[i].name} back up`));
       say($('replay'), toWatch() ? 'Watch your run' : '');
       say($('send'), steering && linkToMine() ? 'Challenge a friend' : '');
+      say($('crowd-race'), mode === 'race' && course.length ? (settings.crowd ? 'Race on your own' : 'Race a crowd') : '');
     }
     if ($('finish').hidden !== card) return;
     $('finish').hidden = !card;
     $('ui').classList.toggle('done', card);
     if (!card) return;
     const drop = metres(Math.abs(path.ground[0] - path.ground.at(-1)));
-    const [says, more] = (mode === 'race' && result) || (mode === 'jumps' && tally.count ? [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'jumps' : 'jump'}. ${tally.total >= tricks ? 'Your best yet.' : `Your best is ${tricks.toLocaleString('en-US')}.`}`] : [`The bottom of ${traced ? 'your path' : run.name}`, `${km(path.length)} long, ${drop} down.`]);
+    const [says, more] = (mode === 'race' && result && [result[0], placed() + result[1]]) || (mode === 'jumps' && tally.count ? [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'tricks' : 'trick'}${tally.longest > 1 ? `, up to ${tally.longest} in a row` : ''}. ${tally.total >= tricks ? 'Your best yet.' : `Your best is ${tricks.toLocaleString('en-US')}.`}`] : [`The bottom of ${traced ? 'your path' : run.name}`, `${km(path.length)} long, ${drop} down.`]);
     $('finish-says').textContent = says;
     $('finish-more').textContent = more;
     closeSettings();
@@ -1027,7 +1054,7 @@ async function main() {
     nudge *= Math.exp(-dt * 0.8);
     const toLake = (p.lakeYaw + nudge) * lean;
     // Where motion is to be kept calm, the view looks the way one is going while the body spins.
-    const spins = calmMotion && steering && (free.flight || free.round > 0);
+    const spins = calmMotion && steering && (free.flight || free.slide || free.round > 0);
     steady += ((spins ? 1 : 0) - steady) * (1 - Math.exp(-dt / 0.05));
     if (steady > 0.01) p.heading += wrap(free.going - p.heading) * steady;
     p.yaw = p.heading + toLake + look.yaw;
@@ -1063,10 +1090,21 @@ async function main() {
     if (aloft) return null;
     if (replay) return { ...replay.now, outside: true };
     if (outside > 0.3) return { ...body(), outside: true };
-    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab, brake: free.fallen || free.air ? 0 : controls().brake, board: boarding(), ...free.under };
+    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab, holds: free.holds, brake: free.fallen || free.air ? 0 : controls().brake, board: boarding(), ...free.under };
     if (!skied || handBack > 0) return null;
     return { x: pose.x, z: pose.z, heading: pose.heading, faces: pose.yaw - look.yaw, board: boarding(), speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) };
   };
+
+  /** Where the lamp on one's helmet is and which way it shines, for the scene, or null while it is off. */
+  function headlamp() {
+    if (!settings.headlamp || hour !== 'night' || aloft?.top) return null;
+    const from = replay ? { ...replay.now, y: replay.now.feet + 1.7 } : steering ? { x: free.x, z: free.z, y: free.eye, heading: free.heading, lying: free.lying } : { x: seen.x, z: seen.z, y: seen.y, heading: aloft ? seen.yaw : pose.heading };
+    // It turns with the head: with the view, through one's own eyes.
+    const way = replay || outside > 0.5 ? from.heading : steering || !aloft ? from.heading + (seen.yaw - pose.heading) * 0.8 : from.heading;
+    return { x: from.x, y: from.y, z: from.z, way, tip: replay || outside > 0.5 ? pitchAt(from) : seen.pitch - 0.16, own: replay || outside > 0.5 };
+  }
+  /** How the snow falls away ahead of a spot, as an angle, for a lamp that points along it. */
+  const pitchAt = ({ x, z, heading }) => Math.atan2(height(x + 14 * Math.sin(heading), z - 14 * Math.cos(heading)) - height(x, z), 14) - 0.1;
 
   /** The ghost, for the scene, while there is a race for it to be in. */
   const haunting = () => (ghost && race && race.state !== 'finished' && !replay ? Object.assign(ghostAt(ghost, race.time, shade), { board: Boolean(ghost.board) }) : null);
@@ -1489,6 +1527,8 @@ async function main() {
       free.gear = GEAR[settings.gear];
       if (race && race.state !== 'finished') veil(startAgain); // half a race on each would be neither
     }
+    $('crowd').checked = settings.crowd;
+    $('headlamp').checked = settings.headlamp;
     $('weather').value = settings.weather;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
@@ -1519,9 +1559,10 @@ async function main() {
   });
   for (const kind of ['touchend', 'click']) addEventListener(kind, () => canTilt && settings.tilt && !sensor.listening && !sensor.asking && listen());
   $('settings').addEventListener('input', () => {
-    settings = { ...settings, steering: $('steering').value, gear: $('gear').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
+    settings = { ...settings, steering: $('steering').value, gear: $('gear').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, crowd: $('crowd').checked, headlamp: $('headlamp').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
     save();
+    if (race && race.state !== 'finished' && settings.crowd !== Boolean(rivals)) veil(startAgain); // the others can't join halfway
   });
   $('forget').addEventListener('click', () => {
     try {
@@ -1594,6 +1635,11 @@ async function main() {
     else if (e.key.toLowerCase() === 'r') startAgain();
     else if ('1234'.includes(e.key) && !replay && !aloft) setMode(modeButtons[e.key - 1].dataset.mode);
     else if (e.key.toLowerCase() === 'v') setOutside();
+    else if (e.key.toLowerCase() === 'l' && hour === 'night') {
+      settings.headlamp = !settings.headlamp;
+      applySettings();
+      save();
+    }
     else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
       e.preventDefault();
       togglePlay();
@@ -1654,7 +1700,8 @@ async function main() {
       scene.resize();
     }
     scene.raced.value = race ? 1 : 0;
-    scene.render(seen, still ? 0 : dt, own(), haunting());
+    scene.headlamp = headlamp();
+    scene.render(seen, still ? 0 : dt, own(), haunting(), rivals && !replay ? rivals.bodies(height, playing ? dt : 0) : []);
     const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
     const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
     sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0, (replay ? replay.now : steering ? free.under : 0).deep, (replay ? replay.now : steering ? free.under : 0).ice);
@@ -1672,7 +1719,7 @@ async function main() {
   dropEarly();
   wake();
   if (checking)
-    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
   await breathe();

@@ -9,7 +9,11 @@ import {
 export const DIMMER = 0.55; // how much darker the picture is left than the camera would make it. Set by eye.
 const MOON = 0.02; // the moon's light as a share of the sun's: far more than real, as the camera makes up for it anyway
 const [ON_SNOW, IN_SKY] = [[0.74, 0.9, 1.22], [0.42, 0.56, 0.82]]; // how moonlight looks to the eye next to sunlight
-export const LAMPS = 8; // the most that light the snow at once
+export const LAMPS = 8; // the most that light the snow at once; the last is the one on your helmet
+const HEADLAMP = 230; // how strong that is, next to a lodge's lamp at 62. Set by eye.
+const GLOWS = 10; // patches of town whose light is added up
+const PATCH = 1100; // metres across each
+const [SPREADS, GLOW] = [900, 0.7]; // metres within which a patch's light mostly falls, and how bright it is on snow. Set by eye.
 const FADES = [180, 260]; // metres from the eye at which a lamp's pool of light fades away
 const [WARM, WHITE] = [[1, 0.66, 0.34], [1, 0.93, 0.8]];
 const TOWN = [[1, 0.6, 0.27], [1, 0.8, 0.55], [0.82, 0.92, 1]]; // sodium, warm and cold lamps
@@ -31,23 +35,38 @@ export class Night {
     const list = () => Array.from({ length: LAMPS }, () => new THREE.Vector4());
     this.at = uniformArray(list(), 'vec4'); // x, y, z, how strong
     this.way = uniformArray(list(), 'vec4'); // which way it points, and 1 for a beam or 0 for light all round
-    /** Light from the lamps on a surface at `p` facing `n`, ready to be multiplied by its colour. */
+    /** Light from one lamp, as `at` and `way` have it, on a surface at `p` facing `n`. */
+    this.lampOn = Fn(([at, way, p, n]) => {
+      const to = at.xyz.sub(p).toVar();
+      const far = to.length().toVar();
+      const ray = to.div(max(far, 0.01)).toVar();
+      const beam = max(way.w.oneMinus(), smoothstep(0.62, 0.93, dot(ray, way.xyz).negate()));
+      const reaches = smoothstep(70, 8, far).div(far.mul(far).add(way.w.mul(60)).add(5));
+      return vec3(...WARM).mul(way.w.oneMinus()).add(vec3(...WHITE).mul(way.w)).mul(max(dot(n, ray), 0).mul(0.85).add(0.15)).mul(at.w).mul(beam).mul(reaches).mul(this.lamp);
+    });
+    /** Light from all the lamps there, ready to be multiplied by the surface's colour. */
     this.lampsOn = Fn(([p, n]) => {
       const sum = vec3(0).toVar();
       If(this.on.greaterThan(0), () => {
         Loop(LAMPS, ({ i }) => {
           const [at, way] = [this.at.element(i).toVar(), this.way.element(i).toVar()];
           If(at.w.greaterThan(0), () => {
-            const to = at.xyz.sub(p).toVar();
-            const far = to.length().toVar();
-            const ray = to.div(max(far, 0.01)).toVar();
-            const beam = max(way.w.oneMinus(), smoothstep(0.62, 0.93, dot(ray, way.xyz).negate()));
-            const reaches = smoothstep(70, 8, far).div(far.mul(far).add(way.w.mul(60)).add(5));
-            sum.addAssign(vec3(...WARM).mul(way.w.oneMinus()).add(vec3(...WHITE).mul(way.w)).mul(max(dot(n, ray), 0).mul(0.85).add(0.15)).mul(at.w).mul(beam).mul(reaches));
+            sum.addAssign(this.lampOn(at, way, p, n));
           });
         });
       });
-      return sum.mul(this.lamp);
+      return sum;
+    });
+    this.town = uniformArray(Array.from({ length: GLOWS }, () => new THREE.Vector4()), 'vec4'); // x, z, how bright
+    /** The town's light, spread through the air above it, on level ground or water at `xz`. */
+    this.townOn = Fn(([xz]) => {
+      const sum = float(0).toVar();
+      Loop(GLOWS, ({ i }) => {
+        const patch = this.town.element(i).toVar();
+        const off = xz.sub(patch.xy).div(SPREADS).toVar();
+        sum.addAssign(patch.z.div(dot(off, off).add(1).pow(1.25)));
+      });
+      return vec3(...TOWN[0]).add(vec3(...TOWN[1])).mul(0.5).mul(sum).mul(this.lamp).mul(GLOW);
     });
     /** Stars in a direction. */
     this.stars = Fn(([d]) => {
@@ -80,8 +99,22 @@ export class Night {
     }));
   }
 
-  /** Light the lamps nearest the eye. groomer, optional: {x, y, z, heading} of one at work. */
-  step(eye, groomer) {
+  /** Where the town is brightest. lights: from townLights(). */
+  gather(lights) {
+    const patches = new Map();
+    for (let i = 0; i < lights.length; i += 7) {
+      const [x, z, bright] = [lights[i], lights[i + 2], lights[i + 6]];
+      const key = `${Math.floor(x / PATCH)} ${Math.floor(z / PATCH)}`;
+      const p = patches.get(key) ?? [0, 0, 0];
+      patches.set(key, [p[0] + x * bright, p[1] + z * bright, p[2] + bright]);
+    }
+    const most = [...patches.values()].sort((a, b) => b[2] - a[2]).slice(0, GLOWS);
+    most.forEach(([x, z, all], k) => this.town.array[k].set(x / all, z / all, all / most[0][2], 0));
+  }
+
+  /** Light the lamps nearest the eye. groomer, optional: {x, y, z, heading} of one at work. head, optional: {x, y, z, way, tip}, the lamp on your helmet. */
+  step(eye, groomer, head = null) {
+    this.lit = []; // those lighting anything, for the shadows they cast
     if (!this.on.value) return;
     const lamps = [];
     if (groomer) {
@@ -91,12 +124,18 @@ export class Night {
     for (const l of this.hung ?? []) lamps.push({ ...l, strong: 62 });
     for (const l of lamps) l.away = Math.hypot(l.x - eye.x, l.z - eye.z);
     lamps.sort((a, b) => a.away - b.away);
+    lamps.length = Math.min(lamps.length, LAMPS - 1);
+    if (head) {
+      const level = Math.cos(head.tip);
+      lamps[LAMPS - 1] = { ...head, strong: HEADLAMP, away: 0, way: [Math.sin(head.way) * level, Math.sin(head.tip), -Math.cos(head.way) * level], head: true };
+    }
     for (let k = 0; k < LAMPS; k++) {
       const l = lamps[k];
       const near = l ? Math.min(1, Math.max(0, (FADES[1] - l.away) / (FADES[1] - FADES[0]))) : 0;
       if (l) this.at.array[k].set(l.x, l.y, l.z, l.strong * near);
       else this.at.array[k].w = 0;
       if (l) this.way.array[k].set(...(l.way ?? [0, 0, 0]), l.way ? 1 : 0);
+      if (l && near) this.lit.push({ ...l, k });
     }
   }
 }

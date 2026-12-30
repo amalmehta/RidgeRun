@@ -21,7 +21,7 @@ One switch at the bottom picks what you do. Moving it starts that at once.
 | **Ride** | 1 | Sit back while it skis itself |
 | **Ski** | 2 | Ski it yourself, from where you are |
 | **Race** | 3 | Ski through timed gates |
-| **Jumps** | 4 | Ski over four built jumps |
+| **Park** | 4 | Ski a line of jumps, boxes and a rail |
 
 | To | Do |
 | --- | --- |
@@ -30,6 +30,7 @@ One switch at the bottom picks what you do. Moving it starts that at once.
 | Jump along the run | Click or drag the slope profile at the bottom |
 | Start again | R, or the circular arrow |
 | See yourself from behind, or go back to your own eyes | V, or the eye |
+| Turn your headlamp on or off, at night | L |
 | Open the map | M |
 | Open settings | ⌘, |
 
@@ -72,6 +73,12 @@ On the map, press **Course of the day**. Everyone with the same date on their ca
 
 Races are always on freshly groomed snow, even while it snows, so times can be compared.
 
+### Racing a crowd
+
+On the card after a race, press **Race a crowd**, or turn it on in Settings. Up to five others, on skis and snowboards, line up near you and go when you do. They race the same gates, get in each other's way, and sometimes fall. The clock shows your place. Misses cost them 3 seconds too.
+
+How good they are is set by judgement: roughly from gold pace to a little slower than bronze. Your medals, best times and ghost work as before. A narrow start has room for fewer.
+
 ### Racing a friend
 
 1. Finish a race. On the card at the bottom, press **Challenge a friend**. The link holds your best run on that course.
@@ -80,17 +87,27 @@ Races are always on freshly groomed snow, even while it snows, so times can be c
 
 The link holds the whole run, so it is about 1,100 characters long. It works for named runs, not for a path of your own. If the course has changed since, the page says so.
 
-### Jumps
+### The park
 
-Four jumps stand beside Ridge Run, each bigger than the last.
+Nine things stand in a line beside Ridge Run: four jumps, each bigger than the last, then two boxes, a rail and two more jumps.
 
 | To | Do |
 | --- | --- |
 | Go further | Tuck on the way in |
 | Spin | Steer left or right in the air. Let go to straighten up |
-| Grab your skis | Hold brake in the air |
+| Grab your skis or board | In the air, hold brake, push, or both. Each is a different grab |
+| Slide a box or a rail | Ski straight at it, up its ramp. You get on by yourself |
+| Slide it sideways | Steer while on it. Let go before the end to straighten up |
 
-Land straight, forward or backward. Land sideways and you fall, unless steering is relaxed. A full turn needs one of the two biggest jumps. Doing the same trick again earns half. Your best total stays in your browser.
+| Grab | On skis | On a snowboard |
+| --- | --- | --- |
+| Brake | Safety | Indy |
+| Push (let go of a tuck first) | Tail | Nose |
+| Both | Japan | Method |
+
+Land straight, forward or backward. Land sideways and you fall, unless steering is relaxed. A full turn needs one of the bigger jumps.
+
+**Combos:** take off within seven seconds of your last landing and the next trick counts for more: 1.25 times, then 1.5, up to 3. A fall ends it. Doing the same trick again earns half. Your best total stays in your browser.
 
 ### At the bottom of a run
 
@@ -132,6 +149,8 @@ In Settings you can also choose:
 - **Steering, when you ski it yourself:** relaxed (gentle, and you never fall), balanced or lively.
 - **Wind and ski sounds:** off until you turn them on. Includes landings, falls, scraping skis and the gates.
 - **Time of day:** morning, midday, near sunset, or night by moonlight.
+- **Headlamp at night:** on until you turn it off.
+- **Race against five others:** off until you turn it on.
 - **Weather:** clear, or snowing with grey light and short views. Snow builds up on roofs, decks, stairs and branches over about two minutes.
 
 The controls fade after four seconds. Move the mouse, or tap, to bring them back.
@@ -152,6 +171,6 @@ The path is kept in your browser. It stays in the list as **A path of your own**
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests loading, clothing, tilt and controllers, ghosts, race links, medals, the course of the day, powder and ice, jumps and tricks, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
+| `npm test` | Tests loading, clothing, tilt and controllers, ghosts, race links, medals, the course of the day, powder and ice, the park, tricks and combos, computer racers, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

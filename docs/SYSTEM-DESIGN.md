@@ -41,7 +41,10 @@ flowchart TD
   map[map.js: clicked points] --> path
   path --> main[main.js: ride and controls] --> scene
   main --> sound[sound.js: wind and skis]
-  terrain --> jumps[jumps.js: built jumps] --> terrain
+  terrain --> jumps[jumps.js: the park] --> terrain
+  jumps --> free
+  medals --> rivals[rivals.js: computer racers] --> main
+  rivals --> skiers
   free --> tricks[tricks.js: scores] --> main
   ghost --> share[share.js: a run in a link] --> main
   skiers --> shadows[shadows.js: people's shadows] --> scene
@@ -86,9 +89,10 @@ flowchart TD
 | `src/gates.js` | Sets a slalom course down a path; times it; draws it |
 | `src/ghost.js` | Writes down a timed run, keeps the best, and says who is ahead |
 | `src/share.js` | Packs a run into a link, and checks one that arrives |
-| `src/jumps.js` | Adds the four jumps to the heights |
-| `src/park.js` | Their dye lines and flags |
-| `src/tricks.js` | Names and scores each landing |
+| `src/jumps.js` | Adds the park's jumps and ramps to the heights; says where its rails stand |
+| `src/park.js` | Draws its boxes, rails, dye lines and flags |
+| `src/tricks.js` | Names and scores each landing, and counts combos |
+| `src/rivals.js` | Computer racers: their skill, mistakes, places at the start and in the race |
 | `src/watch.js` | The camera behind you; films a run and picks where to replay it from |
 | `src/you.js` | You from outside, and the see-through ghost |
 | `src/free.js` | Skiing it yourself: slope, grip, air, collisions and falls |
@@ -96,11 +100,11 @@ flowchart TD
 | `src/marks.js` | Fresh tracks, snow spray and one's own skis |
 | `src/moguls.js` | Adds bumps to the heights of steep black runs; their shadows |
 | `src/life.js` | Decks, signs, ski racks, guests and lift lines |
-| `src/shadows.js` | People's shadows, from how each one stands |
+| `src/shadows.js` | People's shadows, by the sun and by lamps, from how each one stands |
 | `src/groomer.js` | The snow groomer's lane, driving and shape |
 | `src/wild.js` | Ravens, and snow blowing off the ridges |
 | `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
-| `src/night.js` | Moonlight, stars, lamps on the snow and the town's lights |
+| `src/night.js` | Moonlight, stars, lamps, the headlamp, and the town's lights and glow |
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
@@ -176,7 +180,7 @@ You stand sideways, left foot first, and leave one line in the snow instead of t
 
 ## The switch and the card
 
-What you are doing is one word: ride, ski, race or jumps. Starting again, picking a run, taking a lift and finishing all look at that word, so each carries on with the same thing. Jumps stand only beside Ridge Run, so on any other run it becomes ski. At the bottom, one card shows the result, one main button, and only the choices that work there.
+What you are doing is one word: ride, ski, race or jumps (shown as Park). Starting again, picking a run, taking a lift and finishing all look at that word, so each carries on with the same thing. The park stands only beside Ridge Run, so on any other run it becomes ski. At the bottom, one card shows the result, one main button, and only the choices that work there.
 
 ## Clothes
 
@@ -206,6 +210,15 @@ Best times are kept by run and number of gates, so a changed course starts afres
 
 Times from before there was powder and ice are kept, though the snow they were set on was slightly different.
 
+## Racing a crowd
+
+1. Up to five racers line up around you at the top of the run, so everyone has the same way to go to the starting line. They run on the skier's own physics, steered by the automatic skier that sets the medals. Each trusts their edges by a different amount, dares a different share of the speed, keeps a different distance from the poles, and is on skis or a snowboard.
+2. They look 1.6 seconds ahead for trees and take the clear way nearest the one they want. They steer round anyone just ahead.
+3. Now and then one makes a mistake: a late turn, or a fall. One who stops among the trees walks back to the run, straight through any branches. One who gets no nearer a gate in 45 seconds gives up.
+4. Places go by time and penalties. While people are still on the way, the distance left counts at 12 m/s for everyone, so a place can change late. If your card shows a place that could still change, it says "so far".
+
+They never touch your best time, medals or ghost, though you can bump into each other.
+
 ## Racing your ghost
 
 1. During a race, where you are is written down five times a second, to the decimetre. A finish faster than the ghost's replaces it. A first finish is always kept. Goes over 20 minutes are not.
@@ -223,19 +236,22 @@ A six-minute run takes about 10 kB. Up to 30 courses are kept, the oldest droppe
 
 The time in a link is what its sender says it is. Nothing stops someone from making one up.
 
-## Jumps and tricks
+## The park
 
-1. Four ramps, 1.5 to 3.2 m tall, are added to the 1 m heights 16 m to the right of Ridge Run's middle, before trees are placed. They stand clear of the guided ride, the gates and every tree.
-2. In the air the skier is a thrown ball: gravity only. Steering turns the body at up to 7.4 radians a second. Let go and it finishes the nearest half turn. Brake is a grab.
+1. Six jumps, 1.5 to 3.2 m tall, and three low ramps that lead onto boxes and a rail are added to the 1 m heights 16 to 22 m to the right of Ridge Run's middle, before trees are placed. They stand clear of the guided ride, of every tree, and of the gates of every run that passes near, so no course changed when the park grew.
+2. In the air the skier is a thrown ball: gravity only. Steering turns the body at up to 7.4 radians a second. Let go and it finishes the nearest half turn. Brake, push and both together are three grabs.
 3. A landing is judged by how far off straight the skis point. Forward or backward both count as straight. More than about 43° off is a fall, except with relaxed steering.
 4. A turn begun before a natural bump does not become a spin: away from the jumps, steering has to be let go first.
-5. Points come from half turns, grabs, time in the air and how clean the landing was. A repeated trick earns half.
+5. A box or rail is a line in space. Anyone who comes within 0.75 m to its side, close to its top and going its way is on it: they follow the line, lose speed to gravity and a little friction, and leave its end as a jump. From below, it is solid.
+6. Points come from half turns, grabs, time in the air, time on a rail (more when sideways) and how clean the landing was. A repeated trick earns half. Tricks that follow within seven seconds multiply, by 0.25 more each time, up to 3.
 
-The jumps, the spin speed and the points are invented.
+The park, the spin speed and the points are invented.
 
 ## Shadows of people
 
 Each person is thirteen sticks between joints, posed the same way as the figure: skiing, turning, spinning, fallen, walking or standing. A strip of snow behind them asks, for each pixel, how close the line to the sun passes to any stick. They fade out between 220 and 320 m away.
+
+At night the two brightest lamps on each person cast shadows the same way, up to 40 in all. A lamp is close, so the snow and the joints are both seen in perspective from it, and the shadow widens as it goes. It takes away that lamp's share of the light, whatever it falls on.
 
 ## Life on the mountain
 
@@ -272,8 +288,9 @@ The camera's colour correction stays at its midday setting, so morning and eveni
 
 1. The moon stands where the sun does at midday, so the midday shadow maps serve again and nothing more is downloaded. Its light is a fiftieth of the sun's, far more than a real moon's. The camera makes up for most of that.
 2. About 13,000 lights stand on the town's mapped buildings and roads. Which are lit, and their colours, are invented. Each is never smaller than about a pixel.
-3. Up to eight lamps light the snow, people and buildings at once: the nearest of two on each lodge, and the groomer's front and back lights. Nothing blocks a lamp's light, so they cast no shadows.
-4. Stars are scattered at random. They are not the real sky.
+3. Up to eight lamps light the snow, people, trees, buildings, spray and falling flakes at once: the nearest of two on each lodge, the groomer's front and back lights, and the one on your helmet, which turns with your head. Only people block their light: buildings and trees cast no lamp shadows.
+4. The town's lights are gathered into ten patches. Each adds a soft warm glow to the lake and the snow around it. How bright it is and how far it reaches are set by eye. There is no mirrored streak on the water, because from the run the town is in front of the lake, not behind it.
+5. Stars are scattered at random. They are not the real sky.
 
 ## Lodges
 
@@ -391,7 +408,11 @@ OpenStreetMap gives about 9,300 buildings and the main roads. It has gaps, so so
 | mid | 8 m | 12 × 12 km | USGS 3DEP 1/3 arc-second |
 | far | 40 m | 84 × 76 km | The same, reduced |
 
-Finer tiers fade into coarser ones over their last 80 m and 400 m. Heights are stored as misses from a flat-plane guess and gzipped. Positions are NAD83 / UTM zone 11N metres from a fixed origin.
+Finer tiers fade into coarser ones over their last 80 m and 400 m.
+
+Heights are stored as misses from a flat-plane guess and gzipped. They are rounded to steps of 0.01 m near the run, 0.08 m in the middle and 0.4 m far off, and sky light to 128 steps. That tilts the ground by about a fifth of a percent, too little to see, and brings the data from 12.6 to 10.0 MB.
+
+Positions are NAD83 / UTM zone 11N metres from a fixed origin.
 
 Town: OpenStreetMap, December 2026, with USGS lidar heights at Stateline.
 
@@ -428,7 +449,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** the moon, the stars and which lights are on at night; how a snowboard handles; where powder and ice lie and how they ski; medal times; moguls; the jumps and what tricks earn; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** the moon, the stars and which lights are on at night; how a snowboard handles; where powder and ice lie and how they ski; medal times; moguls; the park and what tricks earn; the computer racers; the headlamp and how far lamps and the town's glow reach; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
@@ -443,7 +464,12 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - With the files on the same Mac, the ride started 3.4 s after the first half of the data arrived with WebGL 2 and 3.2 s with WebGPU. One run each; not yet measured on the live site.
 - The automatic skier finishes all 22 courses, and the course worked out for each run in the list matched the one it gets when picked, on all 24. The list of bests filled in 4 to 8 s on a busy Mac.
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
-- Download: about 12.1 MB, and 0.37 MB for each other time of day picked.
+- Download: the data files came to 12.6 MB and are now 10.0 MB. A packer written for the purpose (rANS coding) brought them to 8.4 MB, but unpacking took over three times as long and the ride started no sooner, so it was dropped.
+- Start, on a line held to 25 Mbit/s and a very busy Mac, with the version before opened at the same moment. First visit, four pairs: 17.9, 17.2, 14.7 and 8.6 s, against 17.0, 15.9, 14.6 and 8.4 before. Return visit: 12.6, 5.0, 3.9 and 3.4 s, against 6.5, 5.6, 3.9 and 4.8. So the smaller download has not been shown to start the ride sooner; the Mac's other work decides it here.
+- Frames at 1280 × 657 with WebGPU, in turns with the version before, at three places, twice: 10.7 to 13.4 ms by day against 10.3 to 12.7, and 12.0 to 14.0 at night against 11.3 to 13.2. That is about 0.4 ms more by day and 0.7 at night.
+- Racers: with a rider going about gold pace among them, all five finished each of the five runs tried from the final line-up, roughly from gold to a little slower than bronze; on the shortest run, Milky Way Bowl, they were slower. All five together take 0.2 to 0.5 ms a frame.
+- The park: a scripted skier reached all nine parts and slid both boxes and the rail without a fall, on skis and on a snowboard, at every steering setting.
+- Download in the version before that: about 12.1 MB, and 0.37 MB for each other time of day picked.
 - Turns, lodges and new light: no slowdown that stands out from the noise. In turns with the version before, a typical frame took 10 to 14 ms against 10 to 17 ms, on a very busy Mac.
 - Lifts, skiers and snowfall add about 1 ms per frame, timed by switching them on and off in turn: 13.7 ms without, 14.7 with, 14.8 in snowfall (1300 × 975, window hidden, busy Mac).
 - Steering, tracks, spray, decks and queues add about 0.4 ms to a typical frame (17.2 to 17.6 ms) and 2 ms to the slowest tenth (22.0 to 24.3), switched on and off in turn at 1540 × 1150 on a busy Mac. The steering itself takes about 0.01 ms.

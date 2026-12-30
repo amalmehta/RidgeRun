@@ -13,7 +13,7 @@ const THICK = 0.62; // how solid a ghost looks
 export class You {
   /** ghost: see-through, all one colour. */
   constructor(heightAt, ghost = false) {
-    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0, bank: 0, brake: 0, sway: 0, landed: 1, board: false });
+    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0, bank: 0, brake: 0, sway: 0, up: 0, over: 0, landed: 1, board: false });
   }
 
   build(light) {
@@ -49,7 +49,7 @@ export class You {
   }
 
   /**
-   * body: {x, z, heading, speed, edge}, and optionally feet (their height), air, lying (signed, by side), brake, grab and board;
+   * body: {x, z, heading, speed, edge}, and optionally feet (their height), air, lying (signed, by side), brake, grab, holds (which grab, as in free.js) and board;
    * null for nobody. seen: whether to draw the figure. shadows, optional: where to put its shadow, seen or not.
    */
   show(body, dt, { seen = true, shadows = null } = {}) {
@@ -57,7 +57,7 @@ export class You {
     this.group.visible = Boolean(body) && seen;
     if (!body) return;
     const { heightAt } = this;
-    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, going = heading, board = false } = body;
+    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, holds = 1, going = heading, board = false } = body;
     this.sorts.forEach((sort, k) => (sort.visible = board === Boolean(k)));
     this.brake += (brake - this.brake) * Math.min(1, dt * 6);
     const slip = board ? this.brake * BROADSIDE : 0;
@@ -80,14 +80,18 @@ export class You {
     this.landed = lofted ? 0 : Math.min(1, this.landed + dt * 4);
     this.pitch = lofted ? this.pitch * Math.exp(-dt * 1.5) : toward(this.pitch, Math.atan2(front - back, 1.6), this.landed === 1 ? Infinity : 14 + 30 * this.landed);
     const [nose, tilt] = [this.pitch * Math.cos(off), this.pitch * Math.sin(off)];
+    // One grab for the tail brings the tips up; the biggest lays one over.
+    this.up = toward(this.up, holds === 2 ? 0.45 * grab : 0, 9);
+    this.over = toward(this.over, holds === 3 ? 0.5 * grab : 0, 9);
+    const { up, over } = this;
     this.sway = toward(this.sway, Math.max(-1, Math.min(1, this.off * 2.2)) * moving, 8);
     // Fallen, one lies along the snow, whichever way it slopes.
     const across = flat ? Math.atan2(heightAt(x - dz * 1.25, z + dx * 1.25) - heightAt(x + dz * 1.25, z - dx * 1.25), 2) : 0;
     this.pose[0].value.set(x, (air > 0 ? Math.max(feet, (front + back) / 2) : (front + back) / 2) - 0.1 * flat, z, faces);
-    this.pose[1].value.set(nose, (bank + tilt + slip * 0.16 * moving) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
+    this.pose[1].value.set(nose + up, (bank + tilt + over + slip * 0.16 * moving) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
     this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, board ? 0 : this.brake * 0.12 * (1 - Math.abs(edge)) * upright, (board ? slip * 0.45 : this.off * 0.55) * upright, board ? 0 : this.sway);
     this.grab.value = grab * upright;
     const [place, stance, style] = this.pose.map((p) => p.value.toArray());
-    shadows?.put(place, stance, style, { grab: grab * upright, board });
+    shadows?.put(place, stance, style, { grab: grab * upright, board, own: true });
   }
 }

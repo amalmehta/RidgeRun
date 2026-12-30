@@ -1,8 +1,8 @@
 {
  "origin": {
   "crs": "EPSG:26911",
-  "easting": 247640.0,
-  "northing": 4311760.0,
+  "easting": 247640,
+  "northing": 4311760,
   "lon": -119.91076166112617,
   "lat": 38.918487021931355
  },
@@ -25,57 +25,57 @@
  },
  "lake": {
   "level": 1897.9000244140625,
-  "minX": -21200.0,
-  "maxX": -440.0,
-  "minZ": -36840.0,
-  "maxZ": -2360.0,
+  "minX": -21200,
+  "maxX": -440,
+  "minZ": -36840,
+  "maxZ": -2360,
   "areaKm2": 492.6
  },
  "tiers": [
   {
    "name": "near",
-   "cell": 1.0,
+   "cell": 1,
    "width": 2474,
    "height": 2081,
    "x": -1212.5,
    "z": -1040.5,
    "base": 2449,
-   "step": 0.005,
-   "first": 12418,
+   "step": 0.01,
+   "first": 6209,
    "lightWidth": 1237,
    "lightHeight": 1041,
-   "lightCell": 2.0,
-   "bytes": 4405936
+   "lightCell": 2,
+   "bytes": 3582941
   },
   {
    "name": "mid",
-   "cell": 8.0,
+   "cell": 8,
    "width": 1501,
    "height": 1501,
-   "x": -6000.0,
-   "z": -6000.0,
+   "x": -6000,
+   "z": -6000,
    "base": 1440,
-   "step": 0.02,
-   "first": 22295,
+   "step": 0.08,
+   "first": 5574,
    "lightWidth": 1501,
    "lightHeight": 1501,
-   "lightCell": 8.0,
-   "bytes": 2414349
+   "lightCell": 8,
+   "bytes": 1653274
   },
   {
    "name": "far",
-   "cell": 40.0,
+   "cell": 40,
    "width": 2101,
    "height": 1901,
-   "x": -35000.0,
-   "z": -44000.0,
+   "x": -35000,
+   "z": -44000,
    "base": 1218,
-   "step": 0.1,
-   "first": 9152,
+   "step": 0.4,
+   "first": 2288,
    "lightWidth": 1051,
    "lightHeight": 951,
-   "lightCell": 80.0,
-   "bytes": 3277198
+   "lightCell": 80,
+   "bytes": 2290829
   }
  ]
 }

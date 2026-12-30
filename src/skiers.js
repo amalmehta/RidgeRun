@@ -6,6 +6,7 @@ import { sightOf } from './lifts.js';
 import { painted } from './painted.js';
 import { Ride, blur, curveThrough, resample, wrap } from './path.js';
 import { boarder, figure, standing } from './people.js';
+import { RIVALS } from './rivals.js';
 
 export const CROWD = 44; // how many skiers there are
 const ON_THE_RUN = 16; // of them, how many ski alongside the rider
@@ -183,7 +184,7 @@ export class Skiers {
     const [g, planks] = [figure().geometry(), boarder().geometry()];
     const at = attribute('place', 'vec4'); // x, y, z, heading
     [this.figures, this.boarders] = [[g, 'Skier'], [planks, 'Boarder']].map(([body, name]) => {
-      for (const label of ['place', 'stance', 'style']) body.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(CROWD * 4), 4).setUsage(THREE.DynamicDrawUsage));
+      for (const label of ['place', 'stance', 'style']) body.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array((CROWD + RIVALS) * 4), 4).setUsage(THREE.DynamicDrawUsage));
       return new THREE.Mesh(body, painted(name, standing(name, at, attribute('stance', 'vec4'), attribute('style', 'vec4')), light));
     });
 
@@ -197,13 +198,21 @@ export class Skiers {
   /**
    * Move everyone on by dt seconds. eye: where the rider is, so that nobody comes or goes in plain view. rider, when
    * on skis: {x, z, heading, speed}, for the others to stop behind. tall: the picture's height in pixels; anyone too
-   * far off to be seen on it isn't drawn. shadows, optional: where to put everyone's.
+   * far off to be seen on it isn't drawn. shadows, optional: where to put everyone's. racers: from Rivals.bodies(), to draw as well.
    */
-  step(dt, eye, rider, tall = Infinity, shadows = null) {
+  step(dt, eye, rider, tall = Infinity, shadows = null, racers = []) {
     const { people, heightAt } = this;
     const all = rider ? [...people, { i: -1, x: rider.x, z: rider.z, dx: Math.sin(rider.heading), dz: -Math.cos(rider.heading), v: rider.speed }] : people;
     const away = ([x, z]) => Math.hypot(x - eye.x, z - eye.z);
     let [skis, boards] = [0, 0];
+    const draw = (p) => {
+      const { body } = p;
+      if (!this.figures || Math.hypot(p.x - eye.x, p.z - eye.z) > sightOf(tall, p.own)) return;
+      shadows?.put(body.place, body.stance, body.style, p);
+      const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
+      for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
+    };
+    racers.forEach(draw);
     people.forEach((p, i) => {
       const { line, heading, lean, ride } = p;
       if (ride.done && away(line.at(-1)) > OUT_OF_SIGHT && away(line[0]) > OUT_OF_SIGHT &&
@@ -230,10 +239,7 @@ export class Skiers {
         style: [crouch * (0.35 + 0.65 * moving) + Math.abs(bank) * 0.7 * moving, wedge * (p.board ? 0 : 1), twist * off, p.board ? 0 : moving * Math.max(-1, Math.min(1, off * 2.2))],
       };
       Object.assign(p, { body });
-      if (!this.figures || Math.hypot(x - eye.x, z - eye.z) > sightOf(tall, p.own)) return;
-      shadows?.put(body.place, body.stance, body.style, p);
-      const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
-      for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
+      draw(p);
     });
     for (const [mesh, count] of this.figures ? [[this.figures, skis], [this.boarders, boards]] : []) {
       mesh.geometry.instanceCount = count;

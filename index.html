@@ -39,7 +39,7 @@
           <button type="button" data-mode="ride" title="Sit back while it skis itself (1)">Ride</button>
           <button type="button" data-mode="ski" title="Ski it yourself (2)">Ski</button>
           <button type="button" data-mode="race" title="Ski through timed gates (3)">Race</button>
-          <button type="button" data-mode="jumps" title="Four jumps beside Ridge Run (4)">Jumps</button>
+          <button type="button" data-mode="jumps" title="Jumps, boxes and a rail beside Ridge Run (4)">Park</button>
         </div>
         <button id="outside" class="icon" type="button" aria-label="See yourself" title="See yourself (V)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z" /><circle cx="12" cy="12" r="2.800" /></svg></button>
         <button id="top" class="icon" type="button" aria-label="Start again" title="Start again (R)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.500 8.500A8 8 0 1 1 4 13M5 3.500v5h5" /></svg></button>
@@ -64,6 +64,7 @@
       <button id="again" class="main" type="button"></button>
       <button id="replay" type="button">Watch your run</button>
       <button id="send" type="button">Challenge a friend</button>
+      <button id="crowd-race" type="button">Race a crowd</button>
       <button class="lift" type="button"></button>
       <button class="lift" type="button"></button>
       <button id="another" type="button">Pick another run</button>
@@ -99,7 +100,7 @@
       <label>You ride
         <select id="gear">
           <option value="skis">Skis</option>
-          <option value="board">A snowboard: slower from edge to edge, floats in powder</option>
+          <option value="board">A snowboard: turns slower, floats in powder</option>
         </select>
       </label>
       <label>Steering, when you ski it yourself
@@ -109,6 +110,7 @@
           <option value="lively">Lively: quick, tight turns</option>
         </select>
       </label>
+      <label class="check"><input id="crowd" type="checkbox" /> Race against five others, on skis and snowboards</label>
       <label class="check" id="tilts" hidden><input id="tilt" type="checkbox" /> <span>Steer by tilting the phone <output id="tilt-says" role="status"></output></span></label>
       <label class="check"><input id="sound" type="checkbox" /> Wind and ski sounds</label>
       <label>Time of day <output id="time-says" role="status"></output>
@@ -119,6 +121,7 @@
           <option value="night">Night, by moonlight</option>
         </select>
       </label>
+      <label class="check"><input id="headlamp" type="checkbox" /> Headlamp at night (L)</label>
       <label>Weather
         <select id="weather">
           <option value="clear">Clear</option>
@@ -138,12 +141,12 @@
         <summary>What's real here</summary>
         <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, where each tree near the run stood in 2022 with its height and width, the height of most of the lift towers, and where the sun stands at each time of day on 10 February. At night the town's lights stand on its mapped buildings and roads.</p>
         <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics. Beyond about 500 m from the run, the forest follows a 2021 map of tree cover: the right amount of forest in each place, but not the actual trees. South Lake Tahoe's buildings are plain boxes on their mapped outlines. The hotels at Stateline have measured heights; most other heights are guesses.</p>
-        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the timed gates, the jumps beside Ridge Run and what a trick is worth, where the powder and ice lie and how they ski, the lodges' decks and signs, the moon, the stars, which lights are on at night, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (jumps and moguls aside) and gravity are real, but grip and drag are set by feel. So is how a snowboard differs from skis. The medal times come from an automatic skier or snowboarder racing the same gates on the same snow. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the timed gates, the park beside Ridge Run and what a trick is worth, the computer racers, where the powder and ice lie and how they ski, the lodges' decks and signs, the moon, the stars, which lights are on at night and how far they reach, your headlamp, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (the park and moguls aside) and gravity are real, but grip and drag are set by feel. So is how a snowboard differs from skis. The medal times come from an automatic skier or snowboarder racing the same gates on the same snow. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
         <p>Elevation and trees: U.S. Geological Survey, 3D Elevation Program. Distant forest: USDA Forest Service and the National Land Cover Database. Runs, lifts, buildings and roads: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
       </details>
       <details>
         <summary>What's stored</summary>
-        <p>Your path, chosen run, settings, best times, medals (which follow from them), best score on the jumps, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
+        <p>Your path, chosen run, settings, best times, medals (which follow from them), best score in the park, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
         <p>A link you copy for a friend holds only that run: its name, the time at each gate, the line you took and whether you were on skis or a snowboard. It goes where you send it and nowhere else.</p>
         <button id="forget" type="button">Delete my path, times and settings</button>
       </details>

@@ -43,11 +43,12 @@ OTHER_TIMES = {  # the same day; the browser fetches these only when someone pic
 }
 LAKE_BED_SLOPE, LAKE_BED_DROP = 0.05, 12.0  # invented: a lake floor that deepens gently from the shore, then stays flat
 
-# name, cell size in metres, box in UTM (xmin, ymin, xmax, ymax), step the heights are stored in
+# name, cell size in metres, box in UTM (xmin, ymin, xmax, ymax), step the heights are stored in: rounding to it tilts
+# the ground by about a fifth of a percent, which can't be seen, and makes the download a fifth smaller
 TIERS = [
-    ("near", 1.0, (246427.5, 4310720.5, 248900.5, 4312800.5), 0.005),
-    ("mid", 8.0, (241640.0, 4305760.0, 253640.0, 4317760.0), 0.02),
-    ("far", 40.0, (212640.0, 4279760.0, 296640.0, 4355760.0), 0.1),
+    ("near", 1.0, (246427.5, 4310720.5, 248900.5, 4312800.5), 0.01),
+    ("mid", 8.0, (241640.0, 4305760.0, 253640.0, 4317760.0), 0.08),
+    ("far", 40.0, (212640.0, 4279760.0, 296640.0, 4355760.0), 0.4),
 ]
 
 to_lonlat = Transformer.from_crs(CRS, 4326, always_xy=True)
@@ -231,8 +232,8 @@ def pack(ints):
 
 def pack_light(*shares):
     planes = []
-    for v in shares:
-        q = np.round(np.clip(v, 0, 1) * 255).astype("i2")
+    for step, v in zip((1, 2), shares):  # the sun's share, then the sky's, which is smooth enough for half the steps
+        q = np.minimum(step * np.round(np.clip(v, 0, 1) * 255 / step), 255).astype("i2")
         planes.append(np.diff(q, axis=1, prepend=0).astype("u1").tobytes())
     return gzip.compress(b"".join(planes), 7, mtime=0)
 

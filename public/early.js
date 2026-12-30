@@ -6,7 +6,7 @@
   /** after: what to wait for before asking. */
   const ask = (name, priority, after = Promise.resolve()) => {
     const piece = (pieces[name] = { got: 0 });
-    piece.bytes = after.then(() => fetch(base + name, { priority })).then(async (r) => {
+    piece.bytes = after.then(() => fetch(`${base}${name}?v=2`, { priority })).then(async (r) => {
       if (!r.ok) throw new Error(`Could not load ${name} (${r.status})`);
       const parts = [];
       for (const from = r.body.getReader(); ; ) {

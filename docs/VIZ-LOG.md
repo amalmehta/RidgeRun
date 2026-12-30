@@ -199,3 +199,21 @@
 3. The first night was a flat blue with hardly a star. The sky is darker now and the snow brighter.
 
 **What still gives it away.** Lamps cast no shadows, and the edge of a trench is flat when seen from ground level.
+
+## 2026-12-30: a night that glows, the park, racers
+
+![A headlamp at night](images/headlamp.jpg)
+
+![Across a rail in the park](images/rail.jpg)
+
+![Racing a crowd](images/crowd.jpg)
+
+**What it adds.** A headlamp makes the night something to ski in rather than look at. The park gives the slope beside the run a purpose, and other racers give a race people in it.
+
+**What changed after looking.**
+
+1. The first headlamp could hardly be told from moonlight. It is now more than twice as strong and tipped further down.
+2. Lamp shadows came out white on wooden decks, as they were painted in the colour of shaded snow. They now take light away from whatever they fall on. The moon's shadows on decks had the same fault and got the same cure.
+3. The town's glow first turned the lake maroon: warm light over deep blue. It is now closer to grey.
+
+**What still gives it away.** Trees and buildings cast no lamp shadows, so a headlamp shines straight through a trunk.

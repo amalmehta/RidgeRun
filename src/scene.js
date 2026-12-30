@@ -14,11 +14,12 @@ import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLi
 import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
 import { Gates } from './gates.js';
 import { Life } from './life.js';
-import { inPark, layJumps } from './jumps.js';
+import { inPark, layJumps, layRails } from './jumps.js';
 import { Marks } from './marks.js';
 import { shadeMoguls } from './moguls.js';
 import { Park } from './park.js';
 import { Groomer, KEEP_OFF } from './groomer.js';
+import { RIVALS } from './rivals.js';
 import { Shadows } from './shadows.js';
 import { Snow } from './snow.js';
 import { Wild } from './wild.js';
@@ -33,6 +34,7 @@ const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue lig
 const ICE = [0.71, 0.78, 0.84]; // approximate: old, scraped snow ice
 const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
 const ROAD = [0.13, 0.13, 0.135]; // approximate: ploughed, wet, partly snowed over
+const LAKE_GLOW = [0.34, 0.47, 0.42]; // share of the town's light that comes back off the lake. Set by eye.
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
 const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps its shape
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
@@ -255,19 +257,20 @@ export class RidgeScene {
     this.pistes = layPistes(trails.runs, terrain.near);
     await breathe();
     this.life = new Life(lodges, this.lifts.lifts, heightAt, forest);
-    this.marks = new Marks(CROWD, heightAt);
+    this.marks = new Marks(CROWD + RIVALS, heightAt);
     const bare = openGround(forest, [...built, ...this.life.solids]);
     const open = (x, z) => bare(x, z) && !this.inPark(x, z, 1.5); // the jumps are yours
     this.skiers = new Skiers(trails.runs, trails.ridgeRun, terrain.near, heightAt, open);
     this.groomer = new Groomer(trails.ridgeRun, heightAt, terrain.near, open);
     this.wild = new Wild(heightAt, WIND);
-    this.shadows = new Shadows(CROWD + 1 + this.life.people.length);
+    this.shadows = new Shadows(CROWD + RIVALS + 1 + this.life.people.length);
     this.gates = new Gates(heightAt);
     const slopeAt = (x, z) => Math.hypot(heightAt(x + 8, z) - heightAt(x - 8, z), heightAt(x, z + 8) - heightAt(x, z - 8)) / 16;
     this.snow = new Snow(this.pistes, { bumpyAt: terrain.near.bumpyAt, slopeAt, flattened: [...lodges, ...stations].map(({ x, z, long = 6 }) => ({ x, z, room: long / 2 + 10 })), packedAt: (x, z) => this.inPark(x, z, 1) });
     Object.assign(this.iceMap.image, { width: this.snow.width, height: this.snow.height });
     fill(this.iceMap, this.snow.map);
     this.park = new Park(layJumps(trails.ridgeRun), heightAt);
+    this.rails = layRails(this.park.jumps, heightAt);
     [this.you, this.ghost] = [new You(heightAt), new You(heightAt, true)];
     await breathe();
     const woods = this.trees.build(shared);    await breathe();
@@ -624,8 +627,12 @@ export class RidgeScene {
       const open = light.y.div(light.y.oneMinus().mul(0.93).oneMinus());
       const lit = mix(vec3(...SNOW), vec3(...ICE), bare).mul(tone).mul(direct.add(max(around(n), 0).mul(open))).div(Math.PI).toVar();
 
-      If(this.night.on.greaterThan(0).and(distance.lessThan(400)), () => {
-        lit.addAssign(mix(vec3(...SNOW), vec3(...ICE), bare).mul(this.night.lampsOn(point, n)).div(Math.PI));
+      If(this.night.on.greaterThan(0), () => {
+        If(distance.lessThan(400), () => {
+          lit.addAssign(mix(vec3(...SNOW), vec3(...ICE), bare).mul(this.night.lampsOn(point, n)).div(Math.PI));
+        }).Else(() => {
+          lit.addAssign(vec3(...SNOW).mul(this.night.townOn(xz)).mul(smoothstep(400, 1200, distance)).div(Math.PI));
+        });
       });
 
       // Ice mirrors the sky, and the sun in a soft streak.
@@ -709,7 +716,11 @@ export class RidgeScene {
       const facing = max(abs(ray.y), 0.12);
       const mirror = pow(facing.oneMinus(), 5).mul(0.98).add(0.02);
       const overhead = skyColour(ray, facing.asin().add(0.25));
-      const body = vec3(...DEEP_WATER).mul(daylight);
+      const body = vec3(...DEEP_WATER).mul(daylight).toVar();
+      // The town lights the air above it, and the water passes some of that on.
+      If(this.night.on.greaterThan(0), () => {
+        body.addAssign(this.night.townOn(surface.xz).mul(vec3(...LAKE_GLOW)));
+      });
       return waterAir(mix(body, overhead, mirror));
     })();
     this.lake = new THREE.Mesh(plane, water);
@@ -747,6 +758,7 @@ export class RidgeScene {
   lightUp() {
     if (this.lights) return;
     const lights = townLights(this.town, new Set(this.lodges.map((l) => l.number)), (x, z) => this.terrain.heightAt(x, z));
+    this.night.gather(lights);
     this.lights = this.onScreen(buildLights(lights, this.shared));
     this.scene.add(this.lights);
   }
@@ -797,7 +809,7 @@ export class RidgeScene {
     Object.assign(this.pisteMap.image, { width: this.pistes.width, height: this.pistes.height });
     fill(this.pisteMap, clearPistes(this.pistes, this.trees.forest, this.town.buildings));
     this.setGates(gates, true);
-    this.marks.lift(CROWD);
+    this.marks.lift(this.marks.crowd);
   }
 
   /** Put a slalom course up, or take it down with an empty list. Everyone else keeps off it. afresh: send all the skiers out anew. */
@@ -833,7 +845,8 @@ export class RidgeScene {
     const legs = this.stations.flatMap(({ x, z, angle, long }) => [-0.27, 0.27].map((k) => ({ x: x + Math.cos(angle) * long * k, z: z + Math.sin(angle) * long * k, room: 0.7 })));
     const towers = this.lifts.lifts.flatMap(({ posts }) => posts.slice(1, -1).map(({ x, z }) => ({ x, z, room: 0.6 })));
     const { decks, stairs, racks, people } = this.life;
-    return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks], waiting: people.filter((p) => p.skis || p.walks) };
+    const rails = this.rails.map((r) => ({ x: r.x + (r.dx * r.long) / 2, z: r.z + (r.dz * r.long) / 2, angle: Math.atan2(r.dz, r.dx), long: r.long, wide: r.wide, top: r.from + (r.climb * r.long) / 2, climb: r.climb }));
+    return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks, ...rails], waiting: people.filter((p) => p.skis || p.walks) };
   }
 
   /** Leave out far-off detail, for a device that is still too slow with few pixels. level: 0 for none, up to 2. */
@@ -867,24 +880,26 @@ export class RidgeScene {
 
   /** pose: x, y, z, yaw (clockwise from north), pitch, roll in radians. dt: seconds since the last picture.
    * zoom, in pose, optional: how many times nearer things look.
-   * rider, optional: how one's own skis are moving, for marks.js and you.js. ghost, optional: the same for the ghost. */
-  render(pose, dt = 0, rider = null, ghost = null) {
+   * rider, optional: how one's own skis are moving, for marks.js and you.js. ghost, optional: the same for the ghost.
+   * racers: from Rivals.bodies(). */
+  render(pose, dt = 0, rider = null, ghost = null, racers = []) {
     const { camera, frustum, box } = this;
     this.clock = (this.clock ?? 0) + dt;
     if (this.grown) {
       const tall = this.canvas.height * (pose.zoom ?? 1); // zooming in is as good as a bigger picture
       this.lifts.move(this.clock, pose, tall);
       const { shadows } = this;
+      this.groomer.working = Boolean(this.dusk);
+      this.groomer.step(dt, rider);
+      this.night.step(pose, this.groomer.out && this.furnished ? { ...xyz(this.groomer.at.value), heading: this.groomer.heading } : null, this.headlamp);
       shadows.clear();
-      this.skiers.step(dt, pose, rider, tall, shadows);
-      this.marks.step(dt, pose, this.skiers.people, rider);
+      this.skiers.step(dt, pose, rider, tall, shadows, racers);
+      this.marks.step(dt, pose, [...this.skiers.people, ...racers.map((r) => ({ ...r, who: CROWD + r.who }))], rider);
       this.you.show(rider, dt, { seen: Boolean(rider?.outside), shadows });
       this.ghost.show(ghost, dt);
       this.life.step(dt, pose, tall, shadows);
+      shadows.byLamps(this.night.lit ?? []);
       shadows.show();
-      this.groomer.working = Boolean(this.dusk);
-      this.groomer.step(dt, rider);
-      this.night.step(pose, this.groomer.out && this.furnished ? { ...xyz(this.groomer.at.value), heading: this.groomer.heading } : null);
       this.wild.step(dt, pose, this.snowing);
       this.gates.step(dt, this.brushed);
       this.brushed = -1;

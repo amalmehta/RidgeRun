@@ -1,5 +1,8 @@
 // Data files, from public/early.js if it already asked for them, or else from the network.
 
+/** Goes up, here and in early.js, whenever the files in public/data change, so that a browser never mixes kept old ones with new. */
+export const VERSION = 2;
+
 const early = (url) => {
   const { base, pieces } = globalThis.early ?? {};
   return base && url.startsWith(base) ? pieces[url.slice(base.length)] : undefined;
@@ -25,7 +28,7 @@ export const counted = (url) => Boolean(globalThis.early?.counted && early(url))
 /** A file as a Response. */
 export async function fetched(url) {
   const bytes = await Promise.resolve(early(url)?.bytes).catch(() => null);
-  return bytes ? new Response(bytes) : fetch(url);
+  return bytes ? new Response(bytes) : fetch(`${url}?v=${VERSION}`);
 }
 
 /** The early files are all in use; let the memory go. */

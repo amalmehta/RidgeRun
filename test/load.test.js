@@ -61,5 +61,11 @@ test('files asked for early are used once, counted once, and fetched again only 
   assert.deepEqual(await Promise.all(['a', 'b', 'c'].map(async (n) => (await fetched(`http://test/${n}`)).text())), ['early', 'new', 'new']);
   globalThis.early = early; // as the worker has it
   assert.ok(counted('http://test/a') && !counted('http://test/b'));
-  assert.deepEqual([...asked].sort(), ['http://test/b', 'http://test/c']);
+  assert.deepEqual([...asked].sort(), ['http://test/b?v=2', 'http://test/c?v=2']);
+});
+
+test('the early requests ask for the same version of the data as the rest', async () => {
+  const { VERSION } = await import('../src/fetched.js');
+  const { readFileSync } = await import('node:fs');
+  assert.ok(readFileSync(new URL('../public/early.js', import.meta.url), 'utf8').includes(`?v=${VERSION}\``));
 });

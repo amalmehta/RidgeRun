@@ -315,21 +315,21 @@ export class Trees {
     const beside = raw.x.add(0.8);
     const uv = this.shade.shadeUv(place.xz.add(sunward.mul(beside)));
     const reach = this.shade.shadeHeight(uv).sub(climb.mul(beside));
-    const shaded = varying(reach, 'vTreeShade');
+    const about = varying(vec4(reach, raw.y, select(raw.z.equal(DEAD), float(1), float(0)), select(raw.z.equal(1), float(1), float(0))), 'vTreeAbout');
     return {
-      place, raw, away, distance, thinned: listed.sub(number.mul(THINNED)), air: airTo(place.xyz, 'Tree'), shaded,
-      own: varying(raw.y, 'vOwn'), dead: varying(select(raw.z.equal(DEAD), float(1), float(0)), 'vBare'), pine: varying(select(raw.z.equal(1), float(1), float(0)), 'vPine'),
+      place, raw, away, distance, thinned: listed.sub(number.mul(THINNED)), air: airTo(place.xyz, 'Tree'),
+      shaded: about.x, own: about.y, dead: about.z, pine: about.w,
       flatLight: varying(lightAt(place.xz), 'vTreeLight'),
     };
   }
 
-  /** The light a spot on a tree sends to the eye. above: metres over the foot. */
-  lit({ white, needles, open, bark, n }, { own, dead, pine, shaded, flatLight, air }, above, { toSun, sunlight, around, snow }) {
+  /** The light a spot on a tree sends to the eye. above: metres over the foot. lamps: what falls on it from those at night. */
+  lit({ white, needles, open, bark, n }, { own, dead, pine, shaded, flatLight, air }, above, lamps, { toSun, sunlight, around, snow }) {
     const green = mix(vec3(...NEEDLES), vec3(...PINE), pine).mul(own.mul(0.5).add(0.75)).mul(needles.mul(1.5).add(0.25));
     const colour = mix(mix(green, vec3(...snow).mul(0.92), white), mix(vec3(...BARK), vec3(...GREY), dead), bark);
     const sun = smoothstep(-0.6, 2, shaded.sub(above)).mul(0.93).oneMinus();
     const towards = max(dot(n, toSun).mul(0.78).add(0.22), 0);
-    const light = sunlight.mul(towards).mul(sun).mul(open.mul(0.7).add(0.3)).mul(flatLight.x).add(max(around(n), 0).mul(open).mul(flatLight.y));
+    const light = sunlight.mul(towards).mul(sun).mul(open.mul(0.7).add(0.3)).mul(flatLight.x).add(max(around(n), 0).mul(open).mul(flatLight.y)).add(lamps.mul(open.mul(0.6).add(0.4)));
     return air(colour.mul(light).div(Math.PI));
   }
 
@@ -351,9 +351,10 @@ export class Trees {
     const there = varying(smoothstep(1, 1 - FADE / 2, distance), 'vThere');
     const facing = varying(turned(attribute('normal', 'vec3')), 'vFacing');
     const flat = varying(turned(attribute('topside', 'vec3')), 'vFlat');
+    const lamps = varying(light.night.lampsOn(material.positionNode, normalize(turned(attribute('normal', 'vec3')))), 'vTreeLamps');
     material.colorNode = Fn(() => {
       const leaf = this.leaf(facing, flat, normalize(cameraPosition.sub(point)), settled);
-      return vec4(this.lit(leaf, tree, above, light), leaf.cover.mul(there));
+      return vec4(this.lit(leaf, tree, above, lamps, light), leaf.cover.mul(there));
     })();
     return material;
   }
@@ -379,6 +380,7 @@ export class Trees {
     const above = varying(y.mul(place.w), 'vBoardAbove');
     const there = varying(smoothstep(1 - FADE, 1 - FADE / 2, distance), 'vBoardThere');
     const look = varying(vec4(right, toward), 'vBoardLook');
+    const lamps = varying(light.night.lampsOn(material.positionNode, vec3(toward.x, 0, toward.y)), 'vBoardLamps');
     material.colorNode = Fn(() => {
       const [made, faces] = this.pictures.map(({ texture: t }) => mix(texture(t, here), texture(t, next), share).toVar());
       const cover = made.a.toVar();
@@ -388,7 +390,7 @@ export class Trees {
       const open = clamp(faces.a.div(cover), 0, 1);
       const world = normalize(vec3(look.x.mul(n.x).add(look.z.mul(n.z)), n.y, look.y.mul(n.x).add(look.w.mul(n.z))));
       const leaf = { white: of.r.add(settled.mul(0.4).mul(open).mul(of.b.oneMinus())).min(1), needles: of.g, bark: of.b, open, n: world };
-      return vec4(this.lit(leaf, tree, above, light), cover.mul(1.2).min(1).mul(there));
+      return vec4(this.lit(leaf, tree, above, lamps, light), cover.mul(1.2).min(1).mul(there));
     })();
     return material;
   }

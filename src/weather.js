@@ -41,7 +41,7 @@ export class Snowfall {
     this.was = null;
   }
 
-  build({ around }) {
+  build({ around, night }) {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -68,7 +68,8 @@ export class Snowfall {
     const spot = varying(positionGeometry.xy, 'vFlake');
     // Spread over its streak, a flake is fainter; near the eye and at the edge of the box it fades away.
     const strength = varying(size.div(wide).mul(wide.div(wide.add(stretch)).sqrt()).mul(smoothstep(0.5, 1.6, away)).mul(smoothstep(BOX * 0.5, BOX * 0.36, away)), 'vFlakeStrength');
-    m.colorNode = Fn(() => vec4(around(vec3(0, 1, 0)).max(0).mul(1.3).div(Math.PI), smoothstep(1, 0.2, spot.length()).mul(strength)))();
+    const lamps = varying(night.lampsOn(cameraPosition.add(middle), normalize(middle).negate()), 'vFlakeLamps');
+    m.colorNode = Fn(() => vec4(around(vec3(0, 1, 0)).max(0).mul(1.3).add(lamps).div(Math.PI), smoothstep(1, 0.2, spot.length()).mul(strength)))();
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 3;

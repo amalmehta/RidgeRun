@@ -10,6 +10,7 @@ const BRAKES = 3.5; // and its brakes
 const CLOSE = 1.2; // metres it keeps from the inside pole of a gate
 const FAR = 45; // metres to a gate beyond which it follows the run instead
 const AHEAD = 28; // metres along the run it looks then
+const [FEELS, STEPS] = [1.6, 1.5]; // seconds ahead it looks for trees, and metres from one look to the next
 const LONGEST = 420; // seconds before it gives up
 const STEP = 1 / 60;
 
@@ -23,35 +24,58 @@ export function pace(course, line, heightAt, snowAt, gear = GEAR.skis) {
   return null;
 }
 
-function ski(course, line, heightAt, snowAt, holds, gear) {
-  const skier = Object.assign(new FreeSki(heightAt, () => [], () => 1e6, snowAt), { gear });
-  const race = new Race(course);
-  const [start] = course;
-  // The way through each gate that turns least: near the pole on the side the others are.
-  const aims = course.map((g) => {
-    const across = g.side * Math.max(0, g.half - CLOSE);
-    return { x: g.x + g.dz * across, z: g.z - g.dx * across };
-  });
-  skier.start(start.x - start.dx * 20, start.z - start.dz * 20, Math.atan2(start.dx, -start.dz), 3);
-  let along = 0; // which point of the line it is beside
-  const beside = (k) => (line[k][0] - skier.x) ** 2 + (line[k][1] - skier.z) ** 2;
-  let stuck = 0; // seconds spent against a bank
-  let round = 0; // seconds left of turning downhill to get past it
-  for (let t = 0; t < LONGEST && race.state !== 'finished'; t += STEP) {
+/** Steers a skier down a course by itself. */
+export class Pilot {
+  along = 0; // which point of the line it is beside
+  stuck = 0; // seconds spent against a bank
+  round = 0; // seconds left of turning downhill to get past it
+
+  /** skier: a FreeSki. line: the middle of the run. holds: metres per second squared it trusts its edges with. close: metres it keeps from the inside pole of a gate. clear(x, z): whether a spot is free, to steer round what isn't. */
+  constructor(skier, course, line, holds, close = CLOSE, clear = null) {
+    Object.assign(this, { skier, line, holds, clear, race: new Race(course) });
+    // The way through each gate that turns least: near the pole on the side the others are.
+    this.aims = course.map((g) => {
+      const across = g.side * Math.max(0, g.half - close);
+      return { x: g.x + g.dz * across, z: g.z - g.dx * across };
+    });
+  }
+
+  /** The heading nearest the one wanted that has nothing in the way. */
+  clearWay(toward, far) {
+    const { skier, clear } = this;
+    const reach = Math.min(far, 6 + skier.speed * FEELS);
+    let [best, longest] = [toward, -1];
+    for (const aside of [0, 0.12, -0.12, 0.26, -0.26, 0.45, -0.45, 0.7, -0.7, 1, -1]) {
+      const [dx, dz] = [Math.sin(toward + aside), -Math.cos(toward + aside)];
+      let gone = STEPS;
+      while (gone < reach && clear(skier.x + dx * gone, skier.z + dz * gone)) gone += STEPS;
+      if (gone >= reach) return toward + aside;
+      if (gone > longest) [best, longest] = [toward + aside, gone];
+    }
+    return best;
+  }
+
+  /** What to do now: {steer, brake, push}, as FreeSki.step() takes them, and the speed it would go no faster than. */
+  think(dt) {
+    const { skier, line, race, aims, holds } = this;
+    const beside = (k) => (line[k][0] - skier.x) ** 2 + (line[k][1] - skier.z) ** 2;
+    let { along } = this;
     const [gate, after] = [aims[race.next], aims[race.next + 1]];
     const [x, z] = [gate.x - skier.x, gate.z - skier.z];
     const far = Math.max(1, Math.hypot(x, z));
-    stuck = skier.speed < 1 ? stuck + STEP : 0;
-    if (stuck > 1) [stuck, round] = [0, 2];
-    round -= STEP;
+    this.stuck = skier.speed < 1 ? this.stuck + dt : 0;
+    if (this.stuck > 1) [this.stuck, this.round] = [0, 2];
+    this.round -= dt;
     while (along + 1 < line.length && (beside(along + 1) <= beside(along) || beside(Math.min(line.length - 1, along + 12)) < beside(along))) along++;
+    this.along = along;
     let toward = Math.atan2(x, -z);
     if (far > FAR) {
       let k = along;
       for (let gone = 0; k + 1 < line.length && gone < AHEAD; k++) gone += Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
       toward = Math.atan2(line[k][0] - skier.x, -(line[k][1] - skier.z));
     }
-    const off = wrap((round > 0 ? skier.rise() : toward) - (skier.speed > 2 ? skier.going : skier.heading));
+    if (this.clear) toward = this.clearWay(toward, far);
+    const off = wrap((this.round > 0 ? skier.rise() : toward) - (skier.speed > 2 ? skier.going : skier.heading));
     let most = Math.sqrt((holds * far) / (2 * Math.max(0.02, Math.abs(Math.sin(off)))));
     if (after) {
       const [ax, az] = [after.x - gate.x, after.z - gate.z];
@@ -59,8 +83,19 @@ function ski(course, line, heightAt, snowAt, holds, gear) {
       const there = Math.sqrt((holds * Math.hypot(ax, az)) / (2 * Math.max(0.02, Math.sin(Math.min(Math.PI / 2, turn)))));
       most = Math.min(most, Math.sqrt(there * there + 2 * BRAKES * far));
     }
+    return { steer: Math.max(-1, Math.min(1, off * 5)), brake: skier.speed > most ? 1 : 0, push: skier.speed < most - 2, most };
+  }
+}
+
+function ski(course, line, heightAt, snowAt, holds, gear) {
+  const skier = Object.assign(new FreeSki(heightAt, () => [], () => 1e6, snowAt), { gear });
+  const pilot = new Pilot(skier, course, line, holds);
+  const { race } = pilot;
+  const [start] = course;
+  skier.start(start.x - start.dx * 20, start.z - start.dz * 20, Math.atan2(start.dx, -start.dz), 3);
+  for (let t = 0; t < LONGEST && race.state !== 'finished'; t += STEP) {
     const [fromX, fromZ] = [skier.x, skier.z];
-    skier.step(STEP, { steer: Math.max(-1, Math.min(1, off * 5)), brake: skier.speed > most ? 1 : 0, push: skier.speed < most - 2 });
+    skier.step(STEP, pilot.think(STEP));
     race.step(STEP, fromX, fromZ, skier.x, skier.z);
   }
   return race.state === 'finished' ? race.total : null;
