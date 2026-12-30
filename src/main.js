@@ -1533,7 +1533,7 @@ async function main() {
 
   // ---- Keys ----
   addEventListener('keydown', (e) => {
-    if (lost) return;
+    if (lost || !rolling) return; // there is nothing to steer, start again or show on the map until the ride is under way
     const command = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape' && !$('bests').hidden) {
       $('bests').hidden = true;
