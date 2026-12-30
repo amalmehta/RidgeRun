@@ -5,7 +5,7 @@ import { attribute, normalLocal, positionGeometry, smoothstep, uniform, varying,
 import { GAUGE, sightOf } from './lifts.js';
 import { Shape, painted } from './painted.js';
 import { wrap } from './path.js';
-import { clothes, figure } from './people.js';
+import { clothes, downArm, figure, folds } from './people.js';
 
 const DEEP = 5; // metres a deck reaches out from the door
 const [TREAD, RISE] = [0.28, 0.2]; // metres along and down for each step
@@ -22,7 +22,7 @@ const LINE = { rows: 5, start: 11.5, apart: 1.9, beside: 0.78 }; // metres: a li
 /** A repeatable stream of numbers from 0 to 1. */
 const stream = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
-/** A deck outside each lodge's door, where the ground leaves room. trees: a few in the way are marked `built`, so they are left out; more than that, and there is no deck. */
+/** A deck outside each lodge's door, where the ground leaves room. trees: a few in the way, found or planted, are marked `built`, so they are left out; more than that, and there is no deck. */
 export function layDecks(lodges, heightAt, trees) {
   const decks = [];
   lodges.forEach((lodge, number) => {
@@ -39,12 +39,13 @@ export function layDecks(lodges, heightAt, trees) {
     if (high > 1) return; // the snow would bury it
     const [x, z] = at(middle, 0);
     const inWay = [];
-    for (let t = 0; t < trees.count; t++) {
-      const [dx, dz] = [trees.x[t] - x, trees.z[t] - z];
-      if (Math.abs(dx * c + dz * s) < DEEP / 2 + 1.5 && Math.abs(dz * c - dx * s) < wide / 2 + 1.5) inWay.push(t);
-    }
+    for (const some of trees.belt?.count ? [trees, trees.belt] : [trees])
+      for (let t = 0; t < some.count; t++) {
+        const [dx, dz] = [some.x[t] - x, some.z[t] - z];
+        if (Math.abs(dx * c + dz * s) < DEEP / 2 + 1.5 && Math.abs(dz * c - dx * s) < wide / 2 + 1.5) inWay.push([some, t]);
+      }
     if (inWay.length > 4) return;
-    for (const t of inWay) trees.built[t] = 1;
+    for (const [some, t] of inWay) some.built[t] = 1;
     const floor = lodge.y + Math.max(0.12, high + 0.1);
     // As many steps as it takes to reach the snow.
     let steps = 0;
@@ -274,15 +275,17 @@ export class Life {
       const leaning = vec3(v.y.mul(sway).mul(0.02), 0, 0);
       // Legs swing from the hip and arms from the shoulder, the other way; those in talk move the raised hand.
       const side = v.x.mul(14).clamp(-1, 1);
-      const arm = smoothstep(0.23, 0.29, v.x.abs()).mul(smoothstep(0.8, 0.86, v.y));
+      const down = downArm();
+      const arm = smoothstep(0, 0.2, down);
       const swing = v.y.sub(0.88).min(0).mul(-0.55).mul(arm.oneMinus()).sub(v.y.sub(1.36).min(0).mul(-0.5).mul(arm)).mul(side).mul(stance.z);
       const talk = this.now.mul(stance.x.mul(1.2).add(1.6)).add(stance.x.mul(90)).sin().mul(this.now.mul(0.4).add(stance.x.mul(50)).sin().max(0));
-      const hand = smoothstep(0.23, 0.3, v.x).mul(smoothstep(-0.02, -0.3, v.z)).mul(stance.w).mul(talk);
+      const hand = smoothstep(0.4, 1, down).mul(smoothstep(0, 0.05, v.x)).mul(stance.w).mul(talk);
       const moved = v.add(leaning).add(vec3(0, hand.mul(0.13), swing.add(hand.mul(-0.05))));
       shared = walks ? shared : painted(name, {
         place: turned(moved.mul(stance.y)).add(at.xyz),
         facing: turned(normalLocal),
         colour: clothes(name, stance.x),
+        crease: folds(name),
         settles: 0.5,
       }, light);
       const mesh = new THREE.Mesh(g, shared);
@@ -304,6 +307,7 @@ export class Life {
   step(dt, eye, tall, shadows = null) {
     this.now.value += dt;
     for (const p of this.people) if (p.walks && !p.gone) walk(p, dt, this.heightAt);
+    if (!this.sets) return; // nobody to see yet
     this.look(eye, tall);
     for (const { walks, shown, fill } of this.sets) {
       if (walks) for (const put of fill) put(shown);

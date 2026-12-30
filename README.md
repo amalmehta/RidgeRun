@@ -6,7 +6,7 @@ Glide down Ridge Run at Heavenly, Lake Tahoe, on ground rebuilt from real lidar,
 
 ![The view from Ridge Run over Lake Tahoe](docs/images/ride.jpg)
 
-You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Chairlifts turn overhead, and other people are out skiing. Press **Ski it yourself** to take over: steer, brake and pick your own line with the arrow keys, or with one finger on a phone. Settings has a steady glide instead, falling snow, morning and sunset light, and wind and ski sounds. The steep black runs beside it have moguls. **Set timed gates** puts a slalom course down the run. Your best go comes back as a see-through skier to race. **See yourself** watches from behind, and at the bottom you can replay your run from beside the slope, or ride a chairlift back up. After a timed run, **Challenge a friend** copies a link that holds your run, for them to race. **Go to the jumps** takes you to four built jumps, for spins, grabs and points. The map (M) lists 24 runs to ride, from Maggie's to Pinnacles. Drag to look around, or click out your own path on the map. On a phone, drag and tap instead.
+You swing down the run in linked turns, faster where it is steep, and turn gently toward the lake whenever it is in sight. Chairlifts turn overhead, and other people are out skiing. One switch picks what to do: **Ride**, **Ski**, **Race** or **Jumps**. **Ski** hands you the skis: steer, brake and pick your own line with the arrow keys, a game controller, one finger on a phone, or by tilting it. Settings has a steady glide instead, falling snow, morning and sunset light, and wind and ski sounds. The steep black runs beside it have moguls. **Race** puts a slalom course down the run, and your best go comes back as a see-through skier to beat. **Jumps** takes you to four built jumps, for spins, grabs and points. The eye button watches from behind. At the bottom, a card lets you go again, replay your run from beside the slope, ride a chairlift back up, or copy a link that lets a friend race you. The map (M) lists 24 runs to ride, from Maggie's to Pinnacles. Drag to look around, or click out your own path on the map. On a phone, drag and tap instead.
 
 ![Skiing it yourself, with the lake ahead](docs/images/steer.jpg)
 
@@ -14,13 +14,15 @@ You swing down the run in linked turns, faster where it is steep, and turn gentl
 
 ![Spinning off one of the jumps](docs/images/jumps.jpg)
 
-![Seen from behind, in a turn above the lake](docs/images/outside.jpg)
+![Seen from behind, in a turn](docs/images/outside.jpg)
 
-![Riding Sky Express back up, with the lake behind](docs/images/chair.jpg)
+![Up close, in a turn](docs/images/people.jpg)
 
-![A skier in a tuck](docs/images/skiers.jpg)
+![The card at the bottom of a race](docs/images/card.jpg)
 
-![Guests on a lodge's deck, beside a lift station](docs/images/deck.jpg)
+![Riding a chairlift back up](docs/images/chair.jpg)
+
+![Guests on a lodge's deck](docs/images/deck.jpg)
 
 ![A groomer at work near sunset](docs/images/groomer.jpg)
 

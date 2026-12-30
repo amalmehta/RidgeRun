@@ -34,15 +34,16 @@
       </nav>
 
       <div id="skiing">
-        <button id="steer" type="button">Ski it yourself</button>
-        <button id="gates" type="button">Set timed gates</button>
-        <button id="park" type="button" hidden>Go to the jumps</button>
-        <button id="outside" type="button">See yourself</button>
-        <button id="replay" type="button" hidden>Watch your run</button>
-        <button class="lift" type="button" hidden></button>
-        <button class="lift" type="button" hidden></button>
-        <button id="send" type="button" hidden></button>
-        <button id="top" type="button" hidden>Back to the top</button>
+        <div id="modes" role="group" aria-label="What to do">
+          <button type="button" data-mode="ride" title="Sit back while it skis itself (1)">Ride</button>
+          <button type="button" data-mode="ski" title="Ski it yourself (2)">Ski</button>
+          <button type="button" data-mode="race" title="Ski through timed gates (3)">Race</button>
+          <button type="button" data-mode="jumps" title="Four jumps beside Ridge Run (4)">Jumps</button>
+        </div>
+        <button id="outside" class="icon" type="button" aria-label="See yourself" title="See yourself (V)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z" /><circle cx="12" cy="12" r="2.800" /></svg></button>
+        <button id="top" class="icon" type="button" aria-label="Start again" title="Start again (R)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.500 8.500A8 8 0 1 1 4 13M5 3.500v5h5" /></svg></button>
+        <button id="board" type="button" hidden></button>
+        <button id="stop" type="button" hidden></button>
       </div>
 
       <section id="ride" aria-label="Ride controls">
@@ -55,6 +56,18 @@
         </div>
       </section>
     </div>
+
+    <section id="finish" hidden aria-labelledby="finish-says" aria-describedby="finish-more">
+      <h2 id="finish-says"></h2>
+      <p id="finish-more" role="status"></p>
+      <button id="again" class="main" type="button"></button>
+      <button id="replay" type="button">Watch your run</button>
+      <button id="send" type="button">Challenge a friend</button>
+      <button class="lift" type="button"></button>
+      <button class="lift" type="button"></button>
+      <button id="another" type="button">Pick another run</button>
+      <button id="stay" type="button">Stay and look around</button>
+    </section>
 
     <div id="gauge" hidden>
       <div id="speed-now"></div>
@@ -89,6 +102,7 @@
           <option value="lively">Lively: quick, tight turns</option>
         </select>
       </label>
+      <label class="check" id="tilts" hidden><input id="tilt" type="checkbox" /> <span>Steer by tilting the phone <output id="tilt-says" role="status"></output></span></label>
       <label class="check"><input id="sound" type="checkbox" /> Wind and ski sounds</label>
       <label>Time of day <output id="time-says" role="status"></output>
         <select id="time">
@@ -137,7 +151,7 @@
           <button id="undo" type="button">Undo point</button>
           <button id="use-mapped" type="button">Cancel</button>
           <button id="trace" type="button">Trace a new path</button>
-          <button id="ride-path" class="main" type="button">Ride from the top</button>
+          <button id="ride-path" class="main" type="button">Start from the top</button>
         </div>
       </div>
       <button id="close-map" type="button">Back to the ride</button>

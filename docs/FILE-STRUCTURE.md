@@ -17,6 +17,7 @@ src/
   lifts.js            chairlifts: towers, ropes, moving chairs, stations
   skiers.js           other people skiing, clear of the ride
   people.js           what skiers, snowboarders and guests look like
+  cloth.js            one-piece jackets and trousers round a body
   runs.js             which mapped runs can be ridden
   gates.js            the timed slalom course and its clock
   ghost.js            your best run, kept and raced again
@@ -27,6 +28,7 @@ src/
   watch.js            the camera behind you, and filming a replay
   you.js              yourself from outside, and the ghost
   free.js             skiing it yourself: slope, grip, air, collisions, falls
+  lean.js             steering by tilting a phone or with a controller
   marks.js            fresh tracks, snow spray, your own skis
   moguls.js           bumps on the steep black runs, and their shadows
   life.js             decks, signs, ski racks, guests, lift lines

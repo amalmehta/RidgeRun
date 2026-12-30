@@ -155,3 +155,18 @@
 4. The groomer hovered. It now sits into the snow.
 
 **What still gives it away.** Clothes do not fold or flap, and eyes are always behind goggles.
+
+## 2026-12-29: people up close
+
+![A skier in a turn, up close](images/people.jpg)
+
+**What it adds.** People can now stand near the camera: beside a chair, on a deck, or as yourself from outside.
+
+**What changed after looking.**
+
+1. Jackets and trousers were made of capsules with gaps between. Each is now one surface with the joins filled in.
+2. The first sleeves pulled at the body like wings. Cloth now remembers how far down an arm it is.
+3. Trousers poked through the jacket's hem. The hips are lower and the hem longer.
+4. Trees stood in the decks of two lodges near town, hiding their guests. They are left out now.
+
+**What still gives it away.** Hands are simple shapes, folds are only shading, and everyone has the same build.

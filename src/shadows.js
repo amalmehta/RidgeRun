@@ -94,7 +94,7 @@ export class Shadows {
       const spot = mix(mix(vec3(...p), vec3(...RIDER[k]), more.x), vec3(...GUEST[k]), more.w);
       // On foot, the legs swing instead of the arms alone.
       const stride = k > 1 && k < 6 ? style.w.mul(p[0] > 0 ? 1 : -1).mul(more.w).mul(0.88 - p[1]).mul(0.55) : float(0);
-      return stand(spot.add(vec3(0, 0, stride)), stance, style, at.w, more.z);
+      return stand(spot.add(vec3(0, 0, stride)), stance, style, at.w, more.z, float(k < 11 || k > 14 ? 0 : k < 13 ? 0.5 : 1));
     });
     this.mesh = shadowStrip('Shadow', { at: at.xyz, joints, sticks: STICKS, tall: 2, wide: sin(stance.y).abs().mul(1.1).add(1.2), level: more.y }, light);
     const g = this.mesh.geometry;

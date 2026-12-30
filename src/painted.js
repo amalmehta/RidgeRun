@@ -1,5 +1,6 @@
 // Small solid things made on the fly: boxes and round bars joined into one shape, and the paint they share.
 import * as THREE from 'three/webgpu';
+import { wrapped } from './cloth.js';
 import { Fn, cameraPosition, dot, float, max, mix, normalize, smoothstep, varying, vec3 } from 'three/tsl';
 
 /** Collects faces with a colour each. Curved sides get smooth normals. */
@@ -28,20 +29,54 @@ export class Shape {
     return this.add(g.translate(...a.add(b).multiplyScalar(0.5)), colour);
   }
 
-  ball(middle, radius, colour, squash = [1, 1, 1]) {
-    return this.add(new THREE.SphereGeometry(radius, 8, 6).toNonIndexed().scale(...squash).translate(...middle), colour);
+  ball(middle, radius, colour, squash = [1, 1, 1], sides = 8) {
+    return this.add(new THREE.SphereGeometry(radius, sides, Math.ceil(sides * 0.7)).toNonIndexed().scale(...squash).translate(...middle), colour);
   }
 
+  /** One piece of clothing round some limbs, as for wrapped(). colour: one, or worked out from where a corner is. */
+  cloth(limbs, colour, how) {
+    const { position: p, normal: n } = wrapped(limbs, how);
+    const known = new Map(); // corners are shared by several faces
+    const paint = (i) => {
+      const key = p[i] + p[i + 1] * 7.1 + p[i + 2] * 53.3;
+      if (!known.has(key)) known.set(key, colour(p[i], p[i + 1], p[i + 2]));
+      return known.get(key);
+    };
+    for (let i = 0; i < p.length; i += 3) this.corner(p.slice(i, i + 3), n.slice(i, i + 3), typeof colour === 'function' ? paint(i) : colour);
+    return this;
+  }
+
+  /** colour: one, or worked out from where a corner is. */
   add(g, colour) {
     const [p, n] = [g.getAttribute('position'), g.getAttribute('normal')];
-    for (let i = 0; i < p.count; i++) this.corner([p.getX(i), p.getY(i), p.getZ(i)], [n.getX(i), n.getY(i), n.getZ(i)], colour);
+    for (let i = 0; i < p.count; i++) this.corner([p.getX(i), p.getY(i), p.getZ(i)], [n.getX(i), n.getY(i), n.getZ(i)], typeof colour === 'function' ? colour(p.getX(i), p.getY(i), p.getZ(i)) : colour);
     return this;
   }
 
   geometry(Kind = THREE.InstancedBufferGeometry) {
     const g = new Kind();
-    for (const [name, size] of [['position', 3], ['normal', 3], ['paint', 4]]) g.setAttribute(name, new THREE.Float32BufferAttribute(this[name], size));
+    const { kept, index } = (this.packed ??= this.pack());
+    for (const [name, size] of [['position', 3], ['normal', 3], ['paint', 4]]) g.setAttribute(name, new THREE.Float32BufferAttribute(kept[name], size));
+    g.setIndex(index);
     return g;
+  }
+
+  pack() {
+    // Corners that are the same in every way are kept, and worked out, once.
+    const [seen, index, kept] = [new Map(), [], { position: [], normal: [], paint: [] }];
+    for (let i = 0; i < this.position.length / 3; i++) {
+      const [p, n, c] = [this.position.slice(i * 3, i * 3 + 3), this.normal.slice(i * 3, i * 3 + 3), this.paint.slice(i * 4, i * 4 + 4)];
+      let key = 0;
+      for (const list of [p, n, c]) for (const v of list) key = (key * 31.7 + v * 1000) % 1e9;
+      if (!seen.has(key)) {
+        seen.set(key, seen.size);
+        kept.position.push(...p);
+        kept.normal.push(...n);
+        kept.paint.push(...c);
+      }
+      index.push(seen.get(key));
+    }
+    return { kept, index };
   }
 }
 
@@ -49,9 +84,9 @@ export class Shape {
  * A material lit like the rest of the scene, with the trees' shadows on it. place: where each corner is in scene
  * metres; facing: which way it looks; colour: worked out per pixel. clear: for things that cast into the shadow map
  * themselves, how many metres in front of a wall to read it, so the wall isn't in its own shade. settles: how
- * white falling snow can turn its upper sides, 0 to 1. glow, optional: light it gives off itself. light: the scene's shared shading pieces.
+ * white falling snow can turn its upper sides, 0 to 1. crease, optional: how far a fold tips the surface up or down, per pixel. glow, optional: light it gives off itself. light: the scene's shared shading pieces.
  */
-export function painted(name, { place, facing, colour, clear = 0, settles = 1, glow = null }, { toSun, sunlight, around, throughAir, lightAt, groundHeight, shade, curve, snow, settled }) {
+export function painted(name, { place, facing, colour, clear = 0, settles = 1, crease = null, glow = null }, { toSun, sunlight, around, throughAir, lightAt, groundHeight, shade, curve, snow, settled }) {
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   const away = place.xz.sub(cameraPosition.xz);
   m.positionNode = vec3(place.x, place.y.sub(dot(away, away).mul(curve)), place.z);
@@ -62,7 +97,7 @@ export function painted(name, { place, facing, colour, clear = 0, settles = 1, g
   const flatLight = varying(lightAt(place.xz), `v${name}Light`);
   const above = varying(place.y.sub(groundHeight(front)), `v${name}Above`);
   m.colorNode = Fn(() => {
-    const n = normalize(way);
+    const n = crease ? normalize(normalize(way).add(vec3(0, crease.mul(smoothstep(16, 5, point.sub(cameraPosition).length())), 0))) : normalize(way);
     const reach = shade.shadeHeight(shade.shadeUv(spot));
     const sun = smoothstep(0.4, 1.6, reach.sub(above)).mul(0.94).oneMinus();
     const covered = settles ? mix(colour, vec3(...snow), smoothstep(0.45, 0.85, n.y).mul(settled).mul(settles)) : colour;

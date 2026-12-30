@@ -32,8 +32,9 @@ export class Cover {
     const i = Math.floor(u);
     const j = Math.floor(v);
     const k = j * far.width + i;
-    const mix = (a, b, f) => a + (b - a) * f;
-    return COVER_STEP * mix(mix(steps[k], steps[k + 1], u - i), mix(steps[k + far.width], steps[k + far.width + 1], u - i), v - j);
+    const top = steps[k] + (steps[k + 1] - steps[k]) * (u - i);
+    const bottom = steps[k + far.width] + (steps[k + far.width + 1] - steps[k + far.width]) * (u - i);
+    return COVER_STEP * (top + (bottom - top) * (v - j));
   }
 }
 
@@ -46,22 +47,32 @@ export function planted(near, x, z) {
 
 /** Answers whether a point is under a lift. lifts: [{line: [[x, z], ...]}, ...] */
 export function underLift(lifts) {
-  const size = 1;
-  const key = (x, z) => Math.floor(x / size) * 1000003 + Math.floor(z / size);
-  const cells = new Set();
+  // One mark for each square metre, in tiles made only where there is a lift.
+  const TILE = 128;
+  const tiles = new Map();
+  const tileOf = (i, j) => Math.floor(i / TILE) * 1000003 + Math.floor(j / TILE);
+  const spot = (i, j) => (i & (TILE - 1)) * TILE + (j & (TILE - 1));
+  const around = [];
+  for (let u = -LIFT_CLEARANCE; u <= LIFT_CLEARANCE; u++) for (let v = -LIFT_CLEARANCE; v <= LIFT_CLEARANCE; v++) if (Math.hypot(u, v) <= LIFT_CLEARANCE) around.push([u, v]);
   for (const { line } of lifts)
     for (let k = 1; k < line.length; k++) {
       const [[ax, az], [bx, bz]] = [line[k - 1], line[k]];
-      const steps = Math.ceil(Math.hypot(bx - ax, bz - az) / size) || 1;
+      const steps = Math.ceil(Math.hypot(bx - ax, bz - az)) || 1;
       for (let i = 0; i <= steps; i++) {
-        const x = ax + ((bx - ax) * i) / steps;
-        const z = az + ((bz - az) * i) / steps;
-        for (let u = -LIFT_CLEARANCE; u <= LIFT_CLEARANCE; u += size)
-          for (let v = -LIFT_CLEARANCE; v <= LIFT_CLEARANCE; v += size)
-            if (Math.hypot(u, v) <= LIFT_CLEARANCE) cells.add(key(x + u, z + v));
+        const x = Math.floor(ax + ((bx - ax) * i) / steps);
+        const z = Math.floor(az + ((bz - az) * i) / steps);
+        for (const [u, v] of around) {
+          const key = tileOf(x + u, z + v);
+          let tile = tiles.get(key);
+          if (!tile) tiles.set(key, (tile = new Uint8Array(TILE * TILE)));
+          tile[spot(x + u, z + v)] = 1;
+        }
       }
     }
-  return (x, z) => cells.has(key(x, z));
+  return (x, z) => {
+    const [i, j] = [Math.floor(x), Math.floor(z)];
+    return Boolean(tiles.get(tileOf(i, j))?.[spot(i, j)]);
+  };
 }
 
 /**
@@ -71,7 +82,12 @@ export function underLift(lifts) {
 export function plantBelt(trees, cover, near, lifts = []) {
   const cleared = underLift(lifts);
   let seed = 20270210;
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  // The same as seed * 16807 % 2147483647, which is slow for numbers this large.
+  const random = () => {
+    const next = seed * 16807;
+    seed = next - Math.floor(next / 2147483647) * 2147483647;
+    return seed / 2147483647;
+  };
   const models = [];
   for (let i = 0; i < trees.count; i++) if (trees.tall[i] >= SHORTEST) models.push(i);
   const x = [];
@@ -88,13 +104,15 @@ export function plantBelt(trees, cover, near, lifts = []) {
       let thickest = 0;
       for (let v = 0; v <= 2; v++)
         for (let u = 0; u <= 2; u++) thickest = Math.max(thickest, cover.at(left + (u * BLOCK) / 2, top + (v * BLOCK) / 2));
+      if (!thickest) continue; // nothing to plant, and no numbers drawn
+      const inner = Math.max(near.x - left, left + BLOCK - near.maxX, near.z - top, top + BLOCK - near.maxZ) < BELT - BELT_FADE; // where none are thinned out
       const most = (treesPerHectare(thickest) * BLOCK * BLOCK) / 1e4;
       for (let k = 0; k < most; k++) {
         const px = left + random() * BLOCK;
         const pz = top + random() * BLOCK;
         const chance = random();
         if (near.inset(px, pz) > EDGE) continue;
-        if (chance * most >= ((treesPerHectare(cover.at(px, pz)) * BLOCK * BLOCK) / 1e4) * planted(near, px, pz)) continue;
+        if (chance * most >= ((treesPerHectare(cover.at(px, pz)) * BLOCK * BLOCK) / 1e4) * (inner ? 1 : planted(near, px, pz))) continue;
         if (cleared(px, pz)) continue;
         x.push(px);
         z.push(pz);

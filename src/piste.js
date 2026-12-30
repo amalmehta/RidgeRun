@@ -69,7 +69,7 @@ export function clearPistes({ data: laid, owner, width: w, height: h, near }, tr
     for (let j = Math.max(0, Math.floor(z)); j <= Math.min(h - 1, Math.floor(z) + 1); j++)
       for (let i = Math.max(0, Math.floor(x)); i <= Math.min(w - 1, Math.floor(x) + 1); i++) {
         const at = j * w + i;
-        clear[at] = Math.min(clear[at], Math.max(0, (Math.hypot(i - x, j - z) * PISTE_CELL - room) / PISTE_CELL));
+        clear[at] = Math.min(clear[at], Math.max(0, (Math.sqrt((i - x) ** 2 + (j - z) ** 2) * PISTE_CELL - room) / PISTE_CELL));
       }
   }
   for (let k = 0; k < (buildings?.count ?? 0); k++) {

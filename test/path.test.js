@@ -125,3 +125,15 @@ test('skied speeds keep to their limits, and a path of many clicks is ready quic
   time(true);
   assert.ok(time(true) < time(false) * 4 + 100);
 });
+
+test('looking for the lake bit by bit ends the same as all at once, and starts right where the ride is', () => {
+  const line = Array.from({ length: 30 }, (_, i) => [Math.sin(i / 4) * 80, i * 60]);
+  const args = [line, (x, z) => 500 - z * 0.2, (x) => ({ bearing: x / 100, share: 0.5 })];
+  const [whole, part] = [new RidePath(...args), new RidePath(...args, false, null, [-150, 500])];
+  assert.ok(whole.lakeYaw.slice(0, 380).every((v, i) => Math.abs(v - part.lakeYaw[i]) < 1e-3));
+  assert.notDeepEqual(part.lakeYaw, whole.lakeYaw);
+  let looks = 0;
+  for (const _ of part.looking()) looks++;
+  assert.ok(looks > 30);
+  assert.deepEqual(part.lakeYaw, whole.lakeYaw);
+});

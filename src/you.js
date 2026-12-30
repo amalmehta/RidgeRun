@@ -12,7 +12,7 @@ const THICK = 0.62; // how solid a ghost looks
 export class You {
   /** ghost: see-through, all one colour. */
   constructor(heightAt, ghost = false) {
-    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0 });
+    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0, bank: 0, brake: 0, sway: 0, landed: 1 });
   }
 
   build(light) {
@@ -50,6 +50,7 @@ export class You {
    * null for nobody. seen: whether to draw the figure. shadows, optional: where to put its shadow, seen or not.
    */
   show(body, dt, { seen = true, shadows = null } = {}) {
+    if (!this.group) return; // not made yet
     this.group.visible = Boolean(body) && seen;
     if (!body) return;
     const { heightAt } = this;
@@ -58,7 +59,11 @@ export class You {
     const [front, back] = [heightAt(x + dx, z + dz), heightAt(x - dx, z - dz)];
     const moving = Math.min(1, speed / 8);
     const lofted = air > 0.15;
-    const bank = Math.atan(edge * 0.75) * moving * (lofted ? 0.25 : 1);
+    // Every movement runs into the next: nothing about the pose jumps.
+    const toward = (from, to, rate) => from + (to - from) * (rate === Infinity ? 1 : Math.min(1, dt * rate));
+    this.bank = toward(this.bank, Math.atan(edge * 0.75) * moving * (lofted ? 0.25 : 1), 11);
+    this.brake = toward(this.brake, brake, 6);
+    const { bank } = this;
     // The shoulders stay behind as the skis come round.
     this.off += (bank * 1.6 - this.off) * Math.min(1, dt * 3);
     const flat = Math.abs(lying);
@@ -66,13 +71,15 @@ export class You {
     // In the air the knees come up, and one keeps the slope one left at, easing toward level, whichever way one spins.
     this.tuck += ((lofted ? 1 : 0) - this.tuck) * Math.min(1, dt * 7);
     const off = lofted ? wrap(heading - going) : 0;
-    this.pitch = lofted ? this.pitch * Math.exp(-dt * 1.5) : Math.atan2(front - back, 1.6);
+    this.landed = lofted ? 0 : Math.min(1, this.landed + dt * 4);
+    this.pitch = lofted ? this.pitch * Math.exp(-dt * 1.5) : toward(this.pitch, Math.atan2(front - back, 1.6), this.landed === 1 ? Infinity : 14 + 30 * this.landed);
     const [nose, tilt] = [this.pitch * Math.cos(off), this.pitch * Math.sin(off)];
+    this.sway = toward(this.sway, Math.max(-1, Math.min(1, this.off * 2.2)) * moving, 8);
     // Fallen, one lies along the snow, whichever way it slopes.
     const across = flat ? Math.atan2(heightAt(x - dz * 1.25, z + dx * 1.25) - heightAt(x + dz * 1.25, z - dx * 1.25), 2) : 0;
     this.pose[0].value.set(x, (air > 0 ? Math.max(feet, (front + back) / 2) : (front + back) / 2) - 0.1 * flat, z, heading);
     this.pose[1].value.set(nose, (bank + tilt) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
-    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, brake * 0.12 * (1 - Math.abs(edge)) * upright, this.off * 0.55 * upright, Math.max(-1, Math.min(1, this.off * 2.2)) * moving);
+    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, this.brake * 0.12 * (1 - Math.abs(edge)) * upright, this.off * 0.55 * upright, this.sway);
     this.grab.value = grab * upright;
     const [place, stance, style] = this.pose.map((p) => p.value.toArray());
     shadows?.put(place, stance, style, { grab: grab * upright });

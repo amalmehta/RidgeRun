@@ -1,5 +1,6 @@
-// Turns one tier's packed files into what the page needs: heights, light, and the slopes for the graphics card.
+// Turns packed files into what the page needs: a tier's heights, light and slopes for the graphics card, or the forest.
 // It is seconds of plain arithmetic on a phone, so it runs away from the page, in unpack-worker.js.
+import { sowForest } from './forest.js';
 import { hollowMoguls, raiseMoguls } from './moguls.js';
 import { layJumps, raiseJumps } from './jumps.js';
 import { Tier, gunzip, unpackHeights, unpackLight } from './terrain-data.js';
@@ -64,3 +65,12 @@ export async function unpackTier({ base, info, moguls = false }, onBytes) {
   }
   return { heights: tier.heights, light: tier.light, sunny, slopes: slopesOf(tier), bumpy: tier.bumpy, jumps: tier.jumps };
 }
+
+/** The trees, sown but not yet stood on the ground. */
+async function unpackForest({ base, forest: { cover, lifts, near, far } }) {
+  const [trees, town] = await Promise.all([gunzip(`${base}trees.bin`), loadTown(`${base}town.bin`)]);
+  return sowForest([trees, cover], new Tier(near), new Tier(far), lifts, town);
+}
+
+/** Do a job, whichever it is. */
+export const made = (job, onBytes) => (job.forest ? unpackForest(job) : unpackTier(job, onBytes));

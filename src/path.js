@@ -149,8 +149,9 @@ export class RidePath {
    * lakeAt(x, y, z), optional: {bearing, share} of the lake as seen from there, or null.
    * skied: turn to either side of the path, and vary the speed with the slope.
    * bumpyAt(x, z), optional: how tall moguls are there, 0 to 1. The ride slows for them, and legs can't hide them.
+   * first, optional: look for the lake only between these two metres. looking() does the rest.
    */
-  constructor(points, heightAt, lakeAt, skied = false, bumpyAt = null) {
+  constructor(points, heightAt, lakeAt, skied = false, bumpyAt = null, first = [-Infinity, Infinity]) {
     let { points: line, length, step } = resample(curveThrough(points), 1);
     this.traced = line;
     if (skied && length > 2 * QUIET) ({ points: line, length, step } = resample(weave(line, step, points), 1));
@@ -197,26 +198,39 @@ export class RidePath {
     );
     this.pace = skied ? paceOf(soft, step) : new Float64Array(n).fill(1);
     if (bumpy) this.pace = this.pace.map((p, i) => p * (1 - SLOWED * bumpy[i]));
-    this.lakeYaw = this.gaze(lakeAt);
+    this.lakeAt = lakeAt;
+    this.every = Math.max(1, Math.round(20 / step));
+    this.toLake = Array.from({ length: lakeAt ? Math.ceil(n / this.every) : 0 }, (_, k) => (k * this.every * step >= first[0] && k * this.every * step <= first[1] ? this.lookFrom(k * this.every) : null));
+    this.lakeYaw = this.gaze();
   }
 
-  /** How far to turn from the heading toward the lake at each metre. */
-  gaze(lakeAt) {
-    const n = this.line.length;
-    if (!lakeAt) return new Float64Array(n);
-    const every = Math.max(1, Math.round(20 / this.step));
-    const coarse = [];
-    for (let i = 0; i < n; i += every) {
-      const lake = lakeAt(this.line[i][0], this.eye[i], this.line[i][1]);
-      if (!lake) {
-        coarse.push(0);
-        continue;
+  /** Looks for the lake from the places left out at first, one each time it is asked, and then turns toward it there too. */
+  *looking() {
+    for (let k = 0; k < this.toLake.length; k++)
+      if (this.toLake[k] === null) {
+        this.toLake[k] = this.lookFrom(k * this.every);
+        yield;
       }
-      const off = wrap(lake.bearing - this.heading[i]);
-      // Past 100 degrees the lake is behind; turning part-way would show neither lake nor run.
-      const behind = 1 - clamp((Math.abs(off) - 100 * RAD) / (40 * RAD), 0, 1);
-      coarse.push(clamp(off, -MAX_LEAN_TO_LAKE, MAX_LEAN_TO_LAKE) * behind * Math.min(1, lake.share * 4));
-    }
+    this.lakeYaw = this.gaze();
+  }
+
+  /** How far to turn from the heading toward the lake at one spot. */
+  lookFrom(i) {
+    const lake = this.lakeAt(this.line[i][0], this.eye[i], this.line[i][1]);
+    if (!lake) return 0;
+    const off = wrap(lake.bearing - this.heading[i]);
+    // Past 100 degrees the lake is behind; turning part-way would show neither lake nor run.
+    const behind = 1 - clamp((Math.abs(off) - 100 * RAD) / (40 * RAD), 0, 1);
+    return clamp(off, -MAX_LEAN_TO_LAKE, MAX_LEAN_TO_LAKE) * behind * Math.min(1, lake.share * 4);
+  }
+
+  /** The same at every metre, eased. */
+  gaze() {
+    const n = this.line.length;
+    if (!this.lakeAt) return new Float64Array(n);
+    const { every } = this;
+    let last = this.toLake.find((off) => off !== null) ?? 0;
+    const coarse = this.toLake.map((off) => (last = off ?? last)); // not looked from yet: as from the last place that was
     const full = Float64Array.from({ length: n }, (_, i) => {
       const k = Math.min(i / every, coarse.length - 1);
       const a = Math.floor(k);

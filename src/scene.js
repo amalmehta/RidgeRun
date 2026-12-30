@@ -115,6 +115,11 @@ function grainTexture() {
   return t;
 }
 
+/** Make the i-th of some things, if it is still only a way to make it. */
+function make(things, i) {
+  if (typeof things[i] === 'function') things[i] = things[i]();
+}
+
 export class RidgeScene {
   /** small: a phone or tablet, which gets less detail far off. */
   constructor(canvas, small = false) {
@@ -132,13 +137,16 @@ export class RidgeScene {
   async start() {
     const older = new URLSearchParams(location.search).has('webgl'); // ?webgl tries the fallback on purpose
     const adapter = older ? null : await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+    // Depth counted from far to near keeps a 90 km view free of flicker. Without it, depth has to be worked out for every
+    // pixel, hidden ones included, which costs far more.
+    const reversed = Boolean(adapter) || Boolean(document.createElement('canvas').getContext('webgl2')?.getExtension('EXT_clip_control'));
     this.renderer = new THREE.WebGPURenderer({
       canvas: this.canvas,
       antialias: true,
       powerPreference: 'high-performance',
       forceWebGL: !adapter,
-      reversedDepthBuffer: Boolean(adapter), // keeps a 90 km view free of flicker
-      logarithmicDepthBuffer: !adapter,
+      reversedDepthBuffer: reversed,
+      logarithmicDepthBuffer: !reversed,
     });
     await this.renderer.init();
     const stop = this.renderer.onDeviceLost.bind(this.renderer);
@@ -203,19 +211,15 @@ export class RidgeScene {
     this.park = new Park(layJumps(trails.ridgeRun), heightAt);
     [this.you, this.ghost] = [new You(heightAt), new You(heightAt, true)];
     await breathe();
-    const roads = drawRoads(town);
-    const { roadMap } = this;
-    Object.assign(roadMap.image, { width: roads.width, height: roads.height });
-    fill(roadMap, roads.picture);
-    this.roadPlace.value.set(...roads.origin, ...roads.size);
     const woods = this.trees.build(shared);
     await breathe();
-    // What is close by comes first.
+    // What is close by comes first. People take long to make, so they are left as functions until the ride can go on.
     this.waiting = [
-      [this.marks.build(shared), this.you.build(shared), this.shadows.build(shared), this.park.build(shared), this.gates.build(shared), this.ghost.build(shared)],
-      [buildTown(town, near, heightAt, shared), ...(lodges.length ? [buildLodges(lodges, shared)] : []), this.life.build(shared)],
-      [this.lifts.build(shared, stations)],
-      [this.skiers.build(shared)],
+      [this.marks.build(shared), this.shadows.build(shared), this.park.build(shared), this.gates.build(shared)],
+      [() => this.you.build(shared), () => this.ghost.build(shared)],
+      [buildTown(town, near, heightAt, shared), ...(lodges.length ? [buildLodges(lodges, shared)] : []), () => this.life.build(shared)],
+      [() => this.lifts.build(shared, stations)],
+      [() => this.skiers.build(shared)],
       [this.wild.build(shared), this.groomer.build(shared)],
       [this.snowfall.mesh],
     ];
@@ -226,10 +230,28 @@ export class RidgeScene {
     this.grown = true;
     await breathe();
     meanwhile();
+    this.makeSome();
+    await breathe();
+    // The roads are far below, so they can come last.
+    const roads = drawRoads(town);
+    const { roadMap } = this;
+    Object.assign(roadMap.image, { width: roads.width, height: roads.height });
+    fill(roadMap, roads.picture);
+    this.roadPlace.value.set(...roads.origin, ...roads.size);
     await ready;
     scene.add(woods);
     this.planted.value = 1;
     this.trees.grown.value = 0;
+  }
+
+  /** Make what is still to be made, one thing at a time, in between everything else. */
+  async makeSome() {
+    for (const things of [...this.waiting])
+      for (let i = 0; i < things.length; i++) {
+        if (typeof things[i] !== 'function') continue;
+        await new Promise((done) => setTimeout(done, 30));
+        make(things, i);
+      }
   }
 
   /** Get the graphics card ready to draw something that isn't in the scene yet, shown or not. */
@@ -249,6 +271,7 @@ export class RidgeScene {
   async furnish(breathe, raceable) {
     if (this.snowing) this.waiting.unshift(this.waiting.pop());
     for (const things of this.waiting) {
+      for (let i = 0; i < things.length; i++) make(things, i);
       await Promise.all(things.map((thing) => this.prepare(thing)));
       if (this.gone) return;
       this.scene.add(...things);
@@ -337,7 +360,7 @@ export class RidgeScene {
       const wNear = cover(near, xz, FEATHER.near).toVar();
       const wMid = cover(mid, xz, FEATHER.mid).toVar();
       If(wNear.lessThan(1), () => {
-        If(wMid.lessThan(1), () => read(far, out));
+        If(wMid.lessThan(1), () => { read(far, out); });
         If(wMid.greaterThan(0), () => {
           read(mid, layer);
           out.assign(mix(out, layer, wMid));

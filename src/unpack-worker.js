@@ -1,11 +1,17 @@
 // Runs unpack.js in the background, and hands over what it made.
-import { unpackTier } from './unpack.js';
+import { made as make } from './unpack.js';
+
+/** The memory of every list in it, to hand over rather than copy. */
+function buffers(thing, found = new Set()) {
+  if (ArrayBuffer.isView(thing)) found.add(thing.buffer);
+  else if (thing && typeof thing === 'object') for (const part of Object.values(thing)) buffers(part, found);
+  return found;
+}
 
 self.onmessage = async ({ data }) => {
   try {
-    const made = await unpackTier(data, (bytes) => self.postMessage({ bytes }));
-    const { heights, light, sunny, slopes, bumpy } = made;
-    self.postMessage({ made }, [heights, light, sunny, slopes, bumpy?.share].filter(Boolean).map((a) => a.buffer));
+    const made = await make(data, (bytes) => self.postMessage({ bytes }));
+    self.postMessage({ made }, [...buffers(made)]);
   } catch (error) {
     self.postMessage({ error: String(error?.message ?? error) });
   }

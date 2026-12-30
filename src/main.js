@@ -4,6 +4,7 @@ import { growForest } from './forest.js';
 import { FEEL, FreeSki, solids } from './free.js';
 import { PENALTY, Race, clock, setCourse } from './gates.js';
 import { Ghosts, Tracer, compare, fits, ghostAt, pack, unpack as unpackGhost } from './ghost.js';
+import { Tilt, readPad, shake } from './lean.js';
 import { SPEED as LIFT_SPEED, liftsFrom, runsFrom } from './lifts.js';
 import { loadGround } from './load.js';
 import { TrailMap } from './map.js';
@@ -26,7 +27,7 @@ const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
 const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, steering: calmMotion ? 'relaxed' : 'balanced', gates: false, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gates: false, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
@@ -52,7 +53,7 @@ function readStore(tier, runs) {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['ski', 'lean', 'grain', 'sound', 'gates', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'lean', 'grain', 'sound', 'tilt', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset'].includes(saved.time)) settings.time = saved.time;
     if (['clear', 'snow'].includes(saved.weather)) settings.weather = saved.weather;
@@ -100,7 +101,7 @@ async function main() {
     sound.turn(false);
     awake?.release?.();
     awake = null;
-    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('friend').hidden = $('loading').hidden = true;
+    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('friend').hidden = $('finish').hidden = $('loading').hidden = true;
     $('growing').hidden = true;
     $('opening').hidden = false;
     $('opening').classList.remove('gone');
@@ -120,7 +121,7 @@ async function main() {
     loadSky(`${base}sky.bin`),
     gunzip(`${base}cover.bin`),
   ]);
-  const rest = ground.arrived.then(() => Promise.all([ground.refine(), gunzip(`${base}trees.bin`), loadTown(`${base}town.bin`)]));
+  const rest = ground.arrived.then(() => Promise.all([ground.refine(), ground.sow(cover, trails.lifts), loadTown(`${base}town.bin`)]));
   rest.catch(() => {}); // dealt with where it is waited for
   const [terrain] = await Promise.all([ground.terrain, card]);
   if (lost) return;
@@ -214,7 +215,7 @@ async function main() {
 
   // ---- The rest of the mountain ----
   trouble = 'load';
-  const [putFine, trees, town] = await rest;
+  const [putFine, sown, town] = await rest;
   trouble = 'draw';
   lap('second half in');
   putFine();
@@ -224,7 +225,7 @@ async function main() {
   lookOut();
   await breathe();
   const { bumpyAt } = terrain.near;
-  const forest = growForest([trees, cover], terrain, trails.lifts, town);
+  const forest = growForest(sown, cover, terrain, trails.lifts, town);
   lap('forest');
   await breathe();
   const lakeAt = lakeFinder(terrain, forest);
@@ -242,6 +243,7 @@ async function main() {
   const feel = {};
   let clicked;
   let skied;
+  let nudge = 0; // radians the view is still behind, after a better look at where the lake is
   const usePath = (points) => {
     clicked = points;
     // Clear of trees for both ways down, so switching between them changes only the camera.
@@ -254,6 +256,7 @@ async function main() {
     planCourse();
     scene.pathChanged(both.flat(), course, traced || run.colour === 'black' ? null : run.line);
     handBack = 0;
+    path = ride = null; // so that the lake is looked for from the top of the new one
     chooseWay();
     ride = new Ride(path.length);
     trailMap.setPath(points, path.traced);
@@ -262,7 +265,17 @@ async function main() {
   function chooseWay() {
     skied = settings.ski;
     const share = path && ride ? ride.s / path.length : 0;
-    path = new RidePath(clicked, height, lakeAt, skied, calmMotion ? null : bumpyAt);
+    // Looking for the lake takes long, so first only from where the ride is; the rest follows while it goes on.
+    const here = share * (path?.length ?? 0);
+    path = new RidePath(clicked, height, lakeAt, skied, calmMotion ? null : bumpyAt, [here - 150, here + 500]);
+    const [current, rest] = [path, path.looking()];
+    const next = () => {
+      if (path !== current) return;
+      const before = path.at(ride.s, {}).lakeYaw;
+      if (!rest.next().done) return void setTimeout(next, 16);
+      nudge += before - path.at(ride.s, {}).lakeYaw;
+    };
+    setTimeout(next, 16);
     if (ride) {
       const { v } = ride;
       ride = new Ride(path.length);
@@ -270,6 +283,55 @@ async function main() {
     }
     drawProfile();
   }
+
+  // ---- What one is doing: sitting back, skiing, racing or jumping ----
+  let mode = 'ride';
+  const MODES = ['ride', 'ski', 'race', 'jumps'];
+  const modeButtons = [...document.querySelectorAll('#modes button')];
+  /** Put the gates up or take them down. */
+  function setGates(up) {
+    if (settings.gates === up) return;
+    settings.gates = up;
+    planCourse();
+    scene.setGates(course);
+  }
+  function setMode(next) {
+    if (next === 'race' || next === 'jumps') return veil(() => begins(next)); // these start somewhere else
+    if (next === mode && steering === (next !== 'ride')) return view.focus({ preventScroll: true });
+    begins(next);
+  }
+  function begins(next) {
+    putAway();
+    mode = next;
+    $('finish').hidden = true; // if it opens again, it is for this
+    $('ui').classList.remove('done');
+    setGates(next === 'race');
+    if (next === 'ride') backToTheRide();
+    else if (next === 'ski' && steering) {
+      race = ghost = null; // skis on from here, without the clock
+      showRace();
+      view.focus({ preventScroll: true });
+    } else if (next === 'ski') startSteering();
+    else startAgain();
+    showButton();
+  }
+  /** From the start of whatever one is doing. */
+  function startAgain() {
+    if (mode === 'jumps') return toTheJumps();
+    putAway();
+    if (mode === 'race' && !course.length) {
+      begins('ski');
+      [flash, flashing] = ['There is no room for gates on this run, so just ski it.', 6];
+      return;
+    }
+    toTheTop();
+  }
+  /** On another run: the same thing there, if it can be done there. */
+  function carryOn() {
+    if (mode === 'jumps' && (traced || run.name !== HOME)) mode = 'ski';
+    startAgain();
+  }
+  for (const button of modeButtons) button.addEventListener('click', () => setMode(button.dataset.mode));
 
   // ---- Timed gates ----
   let race = null; // the go in progress, only while steering with gates up
@@ -295,13 +357,13 @@ async function main() {
       courseLong = line.length;
       course = setCourse(line.line, line.step, height, (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length && !scene.inPark(x, z));
     }
-    $('gates').textContent = !settings.gates ? 'Set timed gates' : course.length ? 'Take the gates down' : 'No room for gates here';
     showRace();
   }
   /** What a best time is kept under. A traced path is known by its length and ends, so another one doesn't share its time. */
   const courseName = () => `${traced ? `own ${Math.round(courseLong)} ${traced[0]} ${traced.at(-1)}` : run.name}, ${course.length - 2} gates`;
   /** Line up at the start, with the ghost if there is one. */
   function lineUp() {
+    result = null;
     race = course.length ? new Race(course) : null;
     tracer = race && new Tracer();
     friendly = Boolean(race && rival && rival.course === courseName());
@@ -322,6 +384,7 @@ async function main() {
     }
     showRace();
   }
+  let result = null; // the race just finished: its time, and what to say about it
   let flash = ''; // the last thing the course said, and for how much longer it stays up
   let flashing = 0;
   function showRace() {
@@ -362,10 +425,10 @@ async function main() {
       }
       const own = ghosts.of(name, course);
       if (!own || total < own.total) ghosts.keep(name, { total, splits: race.splits, trace: tracer.trace });
-      const missed = race.missed ? `, with ${race.missed} missed` : '';
       const by = friendly && Math.round((total - ghost.total) * 10) / 10;
-      flash = `Finished in ${clock(total)}${missed}. ${friendly ? (by < 0 ? `You beat your friend by ${-by.toFixed(1)} s!` : by > 0 ? `Your friend was ${by.toFixed(1)} s quicker.` : 'Level with your friend!') : first ? 'That is your first time here.' : total < before ? `Your best yet, by ${(before - total).toFixed(1)} s.` : `Your best is ${clock(before)}.`}`;
-      flashing = 12;
+      const missed = race.missed ? `${race.missed} ${race.missed > 1 ? 'gates' : 'gate'} missed, ${race.missed * PENALTY} s added. ` : '';
+      result = [clock(total), `${missed}${friendly ? (by < 0 ? `You beat your friend by ${-by.toFixed(1)} s!` : by > 0 ? `Your friend was ${by.toFixed(1)} s quicker.` : 'Level with your friend!') : first ? 'That is your first time here.' : total < before ? `Your best yet${before - total < 0.05 ? '' : `, by ${(before - total).toFixed(1)} s`}.` : `Your best is ${clock(before)}.`}`];
+      flash = '';
       if (friendly && total < ghost.total) rival = null; // beaten, so next time it is one's own best again
     }
     showRace();
@@ -399,8 +462,7 @@ async function main() {
       offer(`Copy this link. Whoever opens it can race your ${time}.`, 'It holds only the run, the time at each gate and the line you took.', [['Done', () => {}]], ready.url);
       return;
     }
-    [flash, flashing] = [says, 6];
-    view.focus({ preventScroll: true });
+    $('finish-more').textContent = says;
   });
   /** Ask something in the middle of the picture. choices: [label, what it does]. */
   function offer(says, more, choices, address = '') {
@@ -417,6 +479,7 @@ async function main() {
         $('friend').hidden = true;
         then();
         view.focus({ preventScroll: true });
+        showButton(); // the card at the bottom may have been waiting
       });
       return button;
     }));
@@ -440,11 +503,12 @@ async function main() {
       putAway();
       stopSteering();
       chooseRun(where.name);
-      if (!settings.gates) {
-        settings.gates = true;
-        applySettings();
+      mode = 'race';
+      setGates(true);
+      if (!fits(theirs, course)) {
+        begins('ride');
+        return offer('That course has changed since.', 'The gates now stand elsewhere, so the two runs would not be the same race.', [['Carry on', () => {}]]);
       }
-      if (!fits(theirs, course)) return offer('That course has changed since.', 'The gates now stand elsewhere, so the two runs would not be the same race.', [['Carry on', () => {}]]);
       rival = { course: courseName(), ghost: theirs };
       ride = new Ride(path.length);
       startSteering();
@@ -462,10 +526,45 @@ async function main() {
   let hint = 0; // seconds the first instructions stay up, counted from the first touch
   let begun = false;
   let stuck = 0; // seconds spent going nowhere
+  let arrived = 0; // seconds since the bottom was reached, or the finish crossed
   const KEYS = { ArrowLeft: 'left', a: 'left', ArrowRight: 'right', d: 'right', ArrowDown: 'brake', s: 'brake', ArrowUp: 'push', w: 'push' };
+  const sensor = new Tilt();
+  let pad = null; // the controller, while one is connected: the browser's own object, and what it asks for
+  let using = TOUCH ? 'touch' : 'keys'; // what one last steered with, for the advice
   const controls = () => {
     const keys = (held.has('right') ? 1 : 0) - (held.has('left') ? 1 : 0);
-    return { steer: keys || stick.steer, brake: held.has('brake') ? 1 : stick.brake, push: held.has('push') || stick.push };
+    const { steer = 0, brake = 0, push = false } = pad?.asks ?? {};
+    return { steer: keys || steer || (sensor.on ? sensor.steer : stick.steer), brake: held.has('brake') ? 1 : Math.max(stick.brake, brake), push: held.has('push') || stick.push || push };
+  };
+  /** Read the controller, which has to be asked every frame, and do what its buttons say. */
+  function readController(dt) {
+    const held = navigator.getGamepads?.().find((p) => p?.connected && p.mapping === 'standard');
+    if (!held) return (pad = null);
+    const idle = !(pad?.asks.push || pad?.asks.steer);
+    pad = { held, asks: readPad(held, pad?.asks.down ?? new Set(held.buttons.flatMap((b, i) => (b.pressed ? [i] : [])))) };
+    const { steer, brake, push, look: [across, up], pressed } = pad.asks;
+    if (steer || brake || push || pressed.length) using = 'pad';
+    if (across || up) turn(across * 2.1 * dt, -up * 1.2 * dt);
+    if (mapOpen() || !$('settings').hidden) return;
+    const card = ['friend', 'finish', 'next'].map($).find((c) => !c.hidden);
+    if (idle && (push || steer) && steering && !playing && !card && !replay && !aloft) togglePlay(); // as a key would
+    for (const button of pressed) {
+      wake();
+      if (card && button === 0) return card.querySelector('button.main:not([hidden])')?.click();
+      if (card && button === 1) return card.id === 'finish' ? $('stay').click() : card.id === 'friend' ? $('friend-choices').lastElementChild.click() : undefined;
+      if (button === 9) togglePlay();
+      else if (button === 3) setOutside();
+      else if (replay || aloft || card) {
+        if (button === 1 && !card) return $('stop').click();
+      } else if (button === 0 && !steering) return setMode('ski');
+      else if (button === 2) return veil(startAgain);
+      else if (button === 4 || button === 5) return setMode(MODES[(MODES.indexOf(mode) + (button === 5 ? 1 : 3)) % 4]);
+    }
+  }
+  /** A thump in the hand, for those with something in it. */
+  const feelIt = (hard) => {
+    if (using === 'pad' && pad) shake(hard, pad.held);
+    else if (TOUCH) shake(hard);
   };
   const letGo = () => {
     held.clear();
@@ -474,10 +573,14 @@ async function main() {
   const coach = (text) => {
     if ($('coach').textContent !== text) $('coach').textContent = text;
   };
-  const HOW = TOUCH ? 'Hold and slide sideways to steer. Pull down to brake, push up to go.' : '← → to steer, ↓ to brake, ↑ to push off or tuck';
-  const STUCK = TOUCH ? 'Slide sideways to turn downhill, then push up to go.' : 'Turn downhill with ← →, then ↑ to push off.';
-  const FELL = TOUCH ? 'Up you get. Slide sideways to turn, then push up to go.' : 'Up you get. ← → to turn, then ↑ to push off.';
-  const INAIR = TOUCH ? 'Slide sideways to spin, pull down to grab. Let go to land straight.' : 'Hold ← or → to spin, ↓ to grab. Let go to land straight.';
+  /** What to do, in the words for whatever one steers with. */
+  const ADVICE = {
+    keys: { how: '← → to steer, ↓ to brake, ↑ to push off or tuck', stuck: 'Turn downhill with ← →, then ↑ to push off.', fell: 'Up you get. ← → to turn, then ↑ to push off.', air: 'Hold ← or → to spin, ↓ to grab. Let go to land straight.', jumps: 'Hold ← or → in the air to spin.' },
+    touch: { how: 'Hold and slide sideways to steer. Pull down to brake, push up to go.', stuck: 'Slide sideways to turn downhill, then push up to go.', fell: 'Up you get. Slide sideways to turn, then push up to go.', air: 'Slide sideways to spin, pull down to grab. Let go to land straight.', jumps: 'Slide sideways in the air to spin.' },
+    tilt: { how: 'Tilt to steer. Hold and pull down to brake, push up to go.', stuck: 'Tilt to turn downhill, then hold and push up to go.', fell: 'Up you get. Tilt to turn, then hold and push up to go.', air: 'Tilt to spin, hold and pull down to grab. Level out to land straight.', jumps: 'Tilt in the air to spin.' },
+    pad: { how: 'Left stick to steer, B to brake, A to push off or tuck', stuck: 'Turn downhill with the left stick, then A to push off.', fell: 'Up you get. Left stick to turn, then A to push off.', air: 'Hold the left stick over to spin, B to grab. Let go to land straight.', jumps: 'Hold the left stick over in the air to spin.' },
+  };
+  const advise = (about) => ADVICE[sensor.on && using === 'touch' ? 'tilt' : using][about];
   const EDGE = 'This is as far as the detailed snow goes. Turn back, or return to the guided ride.';
   /** Put the skier on the path, s metres down it. */
   const standOn = (s, speed = 0) => {
@@ -486,11 +589,11 @@ async function main() {
     film.clear();
     tally = new Tally();
     lineUp();
-    flashing = 0;
+    flashing = arrived = 0;
     showRace();
   };
   /** Off to the jumps, from wherever one is. */
-  $('park').addEventListener('click', () => veil(() => {
+  function toTheJumps() {
     putAway();
     if (traced || run.name !== HOME) chooseRun(HOME);
     if (!steering) startSteering();
@@ -504,10 +607,10 @@ async function main() {
     handBack = 0;
     playing = true;
     look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
-    [hint, begun, flash, flashing] = [0, false, TOUCH ? 'Straight at the jumps between the orange flags. Slide sideways in the air to spin.' : 'Straight at the jumps between the orange flags. Hold ← or → in the air to spin.', 6];
+    [hint, begun, flash, flashing] = [0, false, `Straight at the jumps between the orange flags. ${advise('jumps')}`, 6];
     showButton();
     view.focus({ preventScroll: true });
-  }));
+  }
   function startSteering() {
     putAway();
     if (!free) {
@@ -530,10 +633,9 @@ async function main() {
     playing = true;
     look.toYaw = look.toPitch = 0;
     letGo();
-    $('steer').textContent = 'Back to the guided ride';
     $('gauge').hidden = false;
     [hint, begun, stuck] = [5, false, 0];
-    coach(HOW);
+    coach(advise('how'));
     showButton();
     view.focus({ preventScroll: true });
   }
@@ -544,21 +646,19 @@ async function main() {
     showRace();
     letGo();
     Object.assign(from, { zoom: 1 }, seen, { takes: GLIDE_BACK });
-    $('steer').textContent = 'Ski it yourself';
     $('gauge').hidden = true;
   }
-  $('steer').addEventListener('click', () => {
-    if (!steering) return startSteering();
-    putAway();
+  /** Give the skis back to the guided ride, from here. */
+  function backToTheRide() {
+    playing = true;
+    if (!steering) return view.focus({ preventScroll: true });
     stopSteering();
     ride.v = Math.min(free.speed, settings.speed / 3.6);
     // Close to the run the camera glides back to it; from further off it simply goes there.
     const at = path.at(ride.s, {});
     handBack = !calmMotion && Math.hypot(at.x - from.x, at.z - from.z) < 40 ? 1 : 0;
-    playing = true;
-    showButton();
     view.focus({ preventScroll: true });
-  });
+  }
   // macOS never says when a key is let go while ⌘ is down, so ⌘ lets go of them all.
   addEventListener('keyup', (e) => (e.key === 'Meta' ? letGo() : held.delete(KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key])));
   addEventListener('blur', letGo);
@@ -580,12 +680,15 @@ async function main() {
   }
   function skiFreely(dt) {
     const wanted = controls();
+    if (!$('finish').hidden && Math.abs(wanted.steer) < 0.3 && !wanted.push) wanted.brake = 1; // comes to a stop behind the card
     if (playing && !scrubbing && dt > 0) {
       const { people } = scene.skiers;
       const [x, z, up] = [free.x, free.z, !free.fallen];
       free.step(dt, wanted, scene.furnished ? [...people, ...free.waiting.filter((p) => !p.gone), ...scene.groomer.solids] : []); // not those yet to be seen
       ride.s = alongPath();
       ride.v = free.speed;
+      const jolt = up && free.fallen ? 1 : Math.max(free.hit > 1.5 ? free.hit / 9 : 0, free.landed ? 0.3 : 0, free.thump > 3 ? free.thump / 14 : 0);
+      if (jolt) feelIt(Math.min(1, jolt));
       if (free.hit > 1.5) sound.knock(Math.min(1, free.hit / 9));
       else if (free.thump > 2.2) sound.knock(Math.min(0.8, (free.thump - 1.6) / 9));
       if (up && free.fallen) sound.slide();
@@ -594,12 +697,13 @@ async function main() {
       if (flashing > 0) flashing -= dt;
       film.add(dt, body());
     }
+    arrived = path.length - ride.s < (arrived ? 40 : AT_THE_BOTTOM) || race?.state === 'finished' ? arrived + dt : 0;
     const fast = `${Math.round(free.speed * 3.6)} km/h`;
     if ($('speed-now').textContent !== fast) $('speed-now').textContent = fast;
-    begun ||= held.size > 0 || stick.finger !== null;
+    begun ||= held.size > 0 || stick.finger !== null || Math.abs(wanted.steer) > 0.2;
     if (begun) hint -= dt;
     stuck = playing && free.speed < 0.4 && !wanted.brake && !free.fallen && path.length - ride.s > AT_THE_BOTTOM ? stuck + dt : 0;
-    coach(!race && free.flight?.built && tally.count < 2 ? INAIR : free.fallen && !(flashing > 0 && free.fallen > 1) ? FELL : flashing > 0 ? flash : stuck > 1.5 ? STUCK : free.atEdge ? EDGE : hint > 0 ? HOW : '');
+    coach(!race && free.flight?.built && tally.count < 2 ? advise('air') : free.fallen && !(flashing > 0 && free.fallen > 1) ? advise('fell') : flashing > 0 ? flash : stuck > 1.5 ? advise('stuck') : free.atEdge ? EDGE : hint > 0 ? advise('how') : '');
   }
 
   // ---- Seen from outside ----
@@ -658,7 +762,7 @@ async function main() {
   }
 
   // ---- Riding a chairlift ----
-  let aloft = null; // {lift, was (steering before), lake, turned, looked, top (looking out from above it)}
+  let aloft = null; // {lift, lake, turned, looked, top (looking out from above it)}
   let hush = 0; // tells a veil that has come down whether it is still wanted
   /** Cover the picture for a moment while the camera goes somewhere else. */
   function veil(then) {
@@ -670,12 +774,11 @@ async function main() {
     }, 300);
   }
   const takeLift = (lift) => veil(() => {
-    const was = steering;
     putAway();
     stopSteering();
     handBack = 0;
     scene.lifts.board(lift, scene.clock);
-    aloft = { lift, was, lake: null, turned: 0, looked: -1e9, top: null };
+    aloft = { lift, lake: null, turned: 0, looked: -1e9, top: null };
     playing = true;
     look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
     $('gauge').hidden = false;
@@ -728,7 +831,7 @@ async function main() {
     const mine = aloft;
     veil(() => {
       if (aloft !== mine) return;
-      const { lift, was } = aloft;
+      const { lift } = aloft;
       const end = lift.posts.at(-1);
       const y = end.ground + OPENING_HEIGHT;
       scene.lifts.aboard = null;
@@ -751,8 +854,7 @@ async function main() {
           const same = r === run && !traced;
           putAway();
           if (!same) chooseRun(r.name);
-          toTheTop();
-          if (was && !steering) startSteering();
+          carryOn();
         }));
         return button;
       }));
@@ -781,7 +883,20 @@ async function main() {
     look.toYaw = clamp(look.toYaw, -LOOK.yaw, LOOK.yaw);
     follower.cut();
   }
-  $('replay').addEventListener('click', () => (replay ? putAway() : watchRun()));
+  $('replay').addEventListener('click', watchRun);
+  $('stop').addEventListener('click', () => (aloft ? arrive() : putAway()));
+  $('board').addEventListener('click', () => {
+    if (!stayed) return offered[0] && takeLift(offered[0]);
+    stayed = false;
+    showButton();
+  });
+  $('again').addEventListener('click', () => (mode === 'ride' ? startAgain() : veil(startAgain)));
+  $('another').addEventListener('click', () => openMap());
+  $('stay').addEventListener('click', () => {
+    stayed = true;
+    showButton();
+    view.focus({ preventScroll: true });
+  });
   const setOutside = () => {
     if (replay || aloft?.top) return; // nothing to see it on
     settings.outside = !settings.outside;
@@ -794,23 +909,43 @@ async function main() {
   new ResizeObserver(() => document.documentElement.style.setProperty('--buttons', `${$('skiing').offsetHeight}px`)).observe($('skiing'));
   const liftButtons = [...document.querySelectorAll('.lift')];
   let offered = [];
-  liftButtons.forEach((button, i) => button.addEventListener('click', () => (aloft ? arrive() : offered[i] && takeLift(offered[i]))));
-  /** Lifts that can be taken from here, and the replay, when there is one to see. */
+  liftButtons.forEach((button, i) => button.addEventListener('click', () => offered[i] && takeLift(offered[i])));
+  let stayed = false; // whether the card at the bottom was put away
+  let ended = 0; // when the bottom was reached, or 0
+  const AGAIN = { ride: 'Ride again', ski: 'Ski again', race: 'Race again', jumps: 'Jump again' };
+  const say = (button, text) => {
+    if (button.hidden === Boolean(text)) button.hidden = !text;
+    if (text && button.textContent !== text) button.textContent = text;
+  };
+  /** What can be done from here: the switch, or the card at the bottom of a run. */
   function showChoices(atEnd) {
-    const say = (button, text) => {
-      if (button.hidden === Boolean(text)) button.hidden = !text;
-      if (text && button.textContent !== text) button.textContent = text;
-    };
-    offered = replay || aloft || !scene.furnished || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
-    liftButtons.forEach((button, i) => say(button, aloft ? !i && 'Skip to the top' : offered[i] && `Ride ${offered[i].name} up`));
-    say($('replay'), replay ? 'Stop the replay' : !aloft && atEnd && toWatch() ? 'Watch your run' : '');
-    const sends = steering && atEnd && !replay && !aloft && linkToMine();
-    say($('send'), sends ? 'Challenge a friend' : '');
-    say($('steer'), aloft || replay || sends ? '' : steering ? 'Back to the guided ride' : 'Ski it yourself');
-    // At the bottom these would only crowd out the ways to go on.
-    say($('gates'), aloft || replay || atEnd ? '' : $('gates').textContent);
-    say($('park'), aloft || replay || atEnd || !scene.furnished ? '' : 'Go to the jumps');
-    say($('outside'), replay || (atEnd && !aloft) ? '' : settings.outside ? 'Through your own eyes' : 'See yourself');
+    const busy = Boolean(replay || aloft);
+    for (const b of modeButtons) if (b.ariaPressed !== String(b.dataset.mode === mode)) b.ariaPressed = String(b.dataset.mode === mode);
+    $('ui').classList.toggle('busy', busy);
+    say($('stop'), replay ? 'Stop the replay' : aloft ? 'Skip to the top' : '');
+    offered = busy || !scene.furnished || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
+    const card = atEnd && !stayed && !busy && !lost && $('friend').hidden;
+    say($('board'), atEnd && stayed && !busy ? 'What next?' : !atEnd && offered[0] ? `Ride ${offered[0].name} up` : '');
+    const { outside: from } = settings;
+    if ($('outside').ariaPressed !== String(from)) $('outside').ariaPressed = String(from);
+    if ($('outside').hidden !== Boolean(replay)) $('outside').hidden = Boolean(replay);
+    if ($('top').hidden !== !(steering || atEnd)) $('top').hidden = !(steering || atEnd);
+    if (card) {
+      say($('again'), AGAIN[mode]);
+      liftButtons.forEach((button, i) => say(button, offered[i] && `Take ${offered[i].name} back up`));
+      say($('replay'), toWatch() ? 'Watch your run' : '');
+      say($('send'), steering && linkToMine() ? 'Challenge a friend' : '');
+    }
+    if ($('finish').hidden !== card) return;
+    $('finish').hidden = !card;
+    $('ui').classList.toggle('done', card);
+    if (!card) return;
+    const drop = metres(Math.abs(path.ground[0] - path.ground.at(-1)));
+    const [says, more] = (mode === 'race' && result) || (mode === 'jumps' && tally.count ? [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'jumps' : 'jump'}. ${tally.total >= tricks ? 'Your best yet.' : `Your best is ${tricks.toLocaleString('en-US')}.`}`] : [`The bottom of ${traced ? 'your path' : run.name}`, `${km(path.length)} long, ${drop} down.`]);
+    $('finish-says').textContent = says;
+    $('finish-more').textContent = more;
+    closeSettings();
+    if (!mapOpen()) $('again').focus({ preventScroll: true });
   }
 
   /** Move everything on by dt seconds, and say where the camera is. */
@@ -832,7 +967,8 @@ async function main() {
     look.yaw += (look.toYaw - look.yaw) * follow;
     look.pitch += (look.toPitch - look.pitch) * follow;
     lean += ((settings.lean ? 1 : 0) - lean) * (1 - Math.exp(-dt * 2));
-    const toLake = p.lakeYaw * lean;
+    nudge *= Math.exp(-dt * 0.8);
+    const toLake = (p.lakeYaw + nudge) * lean;
     // Where motion is to be kept calm, the view looks the way one is going while the body spins.
     const spins = calmMotion && steering && (free.flight || free.round > 0);
     steady += ((spins ? 1 : 0) - steady) * (1 - Math.exp(-dt / 0.05));
@@ -965,8 +1101,8 @@ async function main() {
 
   /** Back to the top of the same run, guided or steering, whichever it was. */
   function toTheTop() {
-    const was = aloft?.was;
     putAway();
+    stayed = false;
     if (!steering) film.clear(); // a guided ride isn't filmed, and an older run would pass for it
     ride = new Ride(path.length);
     handBack = 0;
@@ -975,26 +1111,18 @@ async function main() {
     if (steering) {
       letGo();
       standOn(0, PUSH_OFF);
-    } else if (was) startSteering();
+    } else if (mode !== 'ride') startSteering();
     showButton();
     view.focus({ preventScroll: true });
   }
-  $('top').addEventListener('click', toTheTop);
-  $('gates').addEventListener('click', () => {
-    settings.gates = !settings.gates;
-    applySettings();
-    save();
-    if (course.length && steering) toTheTop();
-    view.focus({ preventScroll: true });
-  });
+  $('top').addEventListener('click', () => veil(startAgain));
 
   const ICONS = { Pause: 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z', Play: 'M8 5l11 7-11 7z', 'Ride again': 'M12 5V1.5L6.5 6 12 10.500V7.200a5 5 0 1 1-5 5H4.800A7.200 7.200 0 1 0 12 5z' };
   function showButton() {
-    const atEnd = steering ? path.length - ride.s < AT_THE_BOTTOM || race?.state === 'finished' : ride.done;
-    const back = (steering || atEnd) && !replay && !aloft;
-    if ($('top').hidden === back) $('top').hidden = !back;
+    // A moment after the finish, so that crossing it can be enjoyed.
+    const atEnd = steering ? arrived > 1.2 : ride.done;
+    if (!atEnd) stayed = false;
     showChoices(atEnd);
-    $('top').classList.toggle('main', atEnd);
     const label = ride.done && !steering && !replay && !aloft ? 'Ride again' : playing ? 'Pause' : 'Play';
     if ($('play').title === label) return;
     $('play').title = label;
@@ -1046,6 +1174,7 @@ async function main() {
   view.addEventListener('pointerdown', (e) => {
     if (steering && !replay && e.pointerType === 'touch') {
       closeSettings();
+      using = 'touch';
       if (stick.finger !== null) return;
       view.setPointerCapture(e.pointerId);
       Object.assign(stick, { finger: e.pointerId, x: e.clientX, y: e.clientY });
@@ -1139,19 +1268,24 @@ async function main() {
     letGo();
     $('gauge').hidden = true;
     $('map').hidden = false;
-    $('ui').inert = view.inert = $('next').inert = true;
+    $('ui').inert = view.inert = $('next').inert = $('finish').inert = true;
     trailMap.setPath(traced ?? run.line, path.traced);
     showRun();
     trailMap.rider = [pose.x, pose.z];
     describe(trailMap.points);
     $('ride-path').focus({ preventScroll: true });
   };
-  const closeMap = () => {
+  const shutMap = () => {
     $('gauge').hidden = !(steering || replay || (aloft && !aloft.top));
     $('map').hidden = true;
-    $('ui').inert = view.inert = $('next').inert = false;
+    $('ui').inert = view.inert = $('next').inert = $('finish').inert = false;
     trailMap.tracing = false;
     view.focus({ preventScroll: true });
+  };
+  /** Back to the mountain. If another run was picked, carry on with that one. */
+  const closeMap = () => {
+    shutMap();
+    if (mode !== 'ride' && !steering && !aloft && !replay) carryOn();
   };
   $('open-map').addEventListener('click', openMap);
   $('close-map').addEventListener('click', closeMap);
@@ -1171,16 +1305,11 @@ async function main() {
       save();
       usePath(traced);
       showRun();
-    } else {
-      putAway();
-      stopSteering();
-      handBack = 0;
-      ride = new Ride(path.length);
     }
-    playing = true;
-    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    shutMap();
+    putAway();
+    carryOn();
     showButton();
-    closeMap();
   };
   $('ride-path').addEventListener('click', ridePath);
 
@@ -1194,7 +1323,6 @@ async function main() {
     $('open-settings').setAttribute('aria-expanded', String(!$('settings').hidden));
   };
   $('open-settings').addEventListener('click', toggleSettings);
-  let gated = settings.gates; // whether the course on the snow was planned with gates wanted
   const applySettings = () => {
     $('speed').value = settings.speed;
     $('speed-value').textContent = `${settings.speed} km/h`;
@@ -1202,14 +1330,11 @@ async function main() {
     $('grain').checked = settings.grain;
     $('ski').checked = settings.ski;
     $('sound').checked = settings.sound;
+    $('tilt').checked = settings.tilt;
+    if (!settings.tilt) sensor.stop();
     $('time').value = settings.time;
     $('steering').value = settings.steering;
     if (free) free.feel = FEEL[settings.steering];
-    if (settings.gates !== gated) {
-      gated = settings.gates;
-      planCourse();
-      scene.setGates(course);
-    }
     $('weather').value = settings.weather;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
@@ -1223,8 +1348,24 @@ async function main() {
   document.addEventListener('visibilitychange', () => sound.hush(document.hidden));
   // Sound left on from last time has to wait for the first click or key.
   for (const kind of ['pointerup', 'keydown']) addEventListener(kind, () => settings.sound && !lost && !sound.playing && sound.turn(true));
+  // Phones say how they are held only once asked, and an iPhone wants a tap first, on every visit.
+  const canTilt = TOUCH && Tilt.possible;
+  $('tilts').hidden = !canTilt;
+  const listen = async () => {
+    const heard = await sensor.start();
+    if (heard) return settings.tilt || sensor.stop();
+    if (heard === null && $('settings').hidden) return; // it could not be asked just then, so it is again at the next tap
+    settings.tilt = $('tilt').checked = false;
+    $('tilt-says').textContent = 'This phone did not allow it. You can still slide a finger.';
+    save();
+  };
+  $('tilt').addEventListener('change', () => {
+    $('tilt-says').textContent = '';
+    if ($('tilt').checked) listen();
+  });
+  for (const kind of ['touchend', 'click']) addEventListener(kind, () => canTilt && settings.tilt && !sensor.listening && !sensor.asking && listen());
   $('settings').addEventListener('input', () => {
-    settings = { ...settings, steering: $('steering').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
+    settings = { ...settings, steering: $('steering').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
     save();
   });
@@ -1234,6 +1375,7 @@ async function main() {
     } catch {
       // Storage is blocked, so nothing was saved.
     }
+    if (mode !== 'ride') begins('ride');
     settings = { ...DEFAULTS };
     ghosts.forget();
     ghost = null;
@@ -1271,6 +1413,7 @@ async function main() {
     if (e.key === 'Escape' && !$('friend').hidden) return $('friend-choices').lastElementChild.click();
     if (e.key === 'Escape' && mapOpen()) return closeMap();
     if (e.key === 'Escape' && replay) return putAway();
+    if (e.key === 'Escape' && !$('finish').hidden) return $('stay').click();
     if (e.target.matches('input, select')) return;
     if (mapOpen()) {
       if (e.key === 'Backspace' || (command && e.key === 'z')) {
@@ -1284,11 +1427,13 @@ async function main() {
     if (control) {
       e.preventDefault();
       held.add(control);
+      using = 'keys';
       if (!playing) togglePlay();
       return; // steering leaves the other controls faded
     }
     if (e.key.toLowerCase() === 'm') openMap();
-    else if (e.key.toLowerCase() === 'r') toTheTop();
+    else if (e.key.toLowerCase() === 'r') startAgain();
+    else if ('1234'.includes(e.key) && !replay && !aloft) setMode(modeButtons[e.key - 1].dataset.mode);
     else if (e.key.toLowerCase() === 'v') setOutside();
     else if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SUMMARY') {
       e.preventDefault();
@@ -1306,7 +1451,7 @@ async function main() {
     $('ui').classList.remove('resting');
     clearTimeout(resting);
     resting = setTimeout(() => {
-      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || !$('friend').hidden || $('ui').querySelector(':focus-visible');
+      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || !$('friend').hidden || !$('finish').hidden || $('ui').querySelector(':focus-visible');
       if (!busy) $('ui').classList.add('resting');
     }, 4000);
   };
@@ -1332,6 +1477,7 @@ async function main() {
     before = now;
     if (mapOpen()) return sound.follow(0, 0);
     const dt = Math.min(0.1, ms / 1000);
+    readController(dt);
     if (playing && !scrubbing && !steering && !replay && !aloft) {
       const was = ride.done;
       ride.step(dt, (settings.speed / 3.6) * pose.pace);
@@ -1381,7 +1527,7 @@ if (location.protocol === 'http:' && !isSecureContext)
   location.replace(location.href.replace('http:', 'https:'));
 else main().catch((error) => {
   console.error(error);
-  $('loading').hidden = $('growing').hidden = $('ui').hidden = $('friend').hidden = true;
+  $('loading').hidden = $('growing').hidden = $('ui').hidden = $('friend').hidden = $('finish').hidden = true;
   $('opening').hidden = false;
   $('opening').classList.remove('gone');
   $('opening-says').textContent = trouble === 'load'

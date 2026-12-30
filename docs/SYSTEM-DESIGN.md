@@ -63,7 +63,7 @@ flowchart TD
 | `tools/bake_sky.js` | Works out the sky's colour for each time of day |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
 | `src/load.js` | Downloads the ground in two halves, the far view first |
-| `src/unpack.js`, `src/unpack-worker.js` | Unpack elevation off the main thread, or on it where workers are blocked |
+| `src/unpack.js`, `src/unpack-worker.js` | Unpack elevation and plant the forest off the main thread, or on it where workers are blocked |
 | `src/town-data.js` | Unpacks the town |
 | `src/terrain-data.js` | Answers "how high is the ground here?" |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
@@ -75,6 +75,7 @@ flowchart TD
 | `src/lifts.js` | Where each chair is; draws towers, ropes, chairs, riders and stations |
 | `src/skiers.js` | Picks routes for other people and moves them down |
 | `src/people.js` | The shapes, clothes and poses of skiers, snowboarders and guests |
+| `src/cloth.js` | Grows one smooth surface round a set of limbs, for jackets and trousers |
 | `src/runs.js` | Which mapped runs can be ridden, and how much of each |
 | `src/gates.js` | Sets a slalom course down a path; times it; draws it |
 | `src/ghost.js` | Writes down a timed run, keeps the best, and says who is ahead |
@@ -85,6 +86,7 @@ flowchart TD
 | `src/watch.js` | The camera behind you; films a run and picks where to replay it from |
 | `src/you.js` | You from outside, and the see-through ghost |
 | `src/free.js` | Skiing it yourself: slope, grip, air, collisions and falls |
+| `src/lean.js` | A phone's tilt or a controller's sticks to steering; the buzz on landing |
 | `src/marks.js` | Fresh tracks, snow spray and one's own skis |
 | `src/moguls.js` | Adds bumps to the heights of steep black runs; their shadows |
 | `src/life.js` | Decks, signs, ski racks, guests and lift lines |
@@ -102,7 +104,7 @@ flowchart TD
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
-`lod.js`, `path.js`, `free.js`, `jumps.js`, `tricks.js`, `share.js`, `moguls.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
+`lod.js`, `path.js`, `free.js`, `cloth.js`, `jumps.js`, `tricks.js`, `share.js`, `moguls.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
 
 ## From a grid of heights to a slope you can see
 
@@ -120,7 +122,7 @@ Step 3 uses the full 1 m detail even where the triangles are coarse, which is wh
 3. That height is smoothed over about 5 m, the way legs absorb bumps, and eye height (1.7 m) is added.
 4. Wherever a bump would bring the snow too close, the camera is lifted.
 
-The turn toward the lake is worked out along the whole path when it loads. From a point every 20 m, 90 sight lines are marched across the terrain and trees to see where water is visible. The camera turns up to 35° that way, and not at all if the lake is behind.
+The turn toward the lake is worked out near the start before the ride begins, and for the rest of the path in small steps after. From a point every 20 m, 90 sight lines are marched across the terrain and trees to see where water is visible. The camera turns up to 35° that way, and not at all if the lake is behind.
 
 ## Skiing it
 
@@ -140,6 +142,24 @@ The turns and the speeds are invented: nobody's skiing was measured. Trees are c
 6. Relaxed steering turns at 0.72 of the usual force and never falls; lively turns at 1.3 times.
 
 Gravity and the slopes are real. Grip, drag, turning and braking are set by feel. The other skiers stop behind you, but you can still ski into them.
+
+## Steering by tilt or controller
+
+- A phone reports two angles. The one thing asked of them is how far the screen's right edge sits below its left. That works lying flat, upright or turned on its side. The first 2° do nothing, and 24° is the hardest turn.
+- Tilt is off until picked in Settings. iPhones ask for permission again on each visit, and only after a tap, so the first tap of a visit starts it.
+- Controllers are read once a frame, in the browser's standard layout. Whatever was used last (keys, finger or controller) decides which words the hints use.
+- Landings, knocks and falls buzz the phone or controller, harder for bigger ones, where the browser allows it.
+
+## The switch and the card
+
+What you are doing is one word: ride, ski, race or jumps. Starting again, picking a run, taking a lift and finishing all look at that word, so each carries on with the same thing. Jumps stand only beside Ridge Run, so on any other run it becomes ski. At the bottom, one card shows the result, one main button, and only the choices that work there.
+
+## Clothes
+
+1. A jacket is worked out as one surface at a set distance from the body and arms, with the joins between limbs filled in smoothly. Trousers are made the same way. So there is no gap at a shoulder or hip.
+2. A grid of small cubes is laid over it. Each cube the surface passes through gets one corner, and neighbours are joined up (surface nets).
+3. Each corner remembers which limb it follows and how far down an arm it is, so the cloth bends with the body.
+4. Folds are ripples in the shading only, deepest where cloth bunches: elbows, hem, knees and over the boots. They run, and the cloth flutters, as its wearer moves over the ground.
 
 ## Choosing a run
 
@@ -249,7 +269,9 @@ It works with each time of day, and nothing extra is downloaded.
 1. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake.
 2. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
 3. The ride starts when the path and its trees are ready.
-4. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
+4. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. People's clothes are worked out then too. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
+
+The trees are planted in the background while the ground downloads. That used to hold up the page for over a second.
 
 If the graphics chip is taken away during any of this, the page says so and offers to load again.
 
@@ -369,6 +391,10 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Lifts, skiers and snowfall add about 1 ms per frame, timed by switching them on and off in turn: 13.7 ms without, 14.7 with, 14.8 in snowfall (1300 × 975, window hidden, busy Mac).
 - Steering, tracks, spray, decks and queues add about 0.4 ms to a typical frame (17.2 to 17.6 ms) and 2 ms to the slowest tenth (22.0 to 24.3), switched on and off in turn at 1540 × 1150 on a busy Mac. The steering itself takes about 0.01 ms.
 - A scripted skier steering down Ridge Run took 212 s, at 43 km/h on average, and hit one thing.
+- WebGL 2, at 1305 × 979 on a very busy Mac, three places on the run, two passes: 80, 65 and 47 ms a frame, then 84, 69 and 47, against 109, 91 and 81, then 128, 98 and 82 before. It now stores depth the other way round (nearest is 1), so the card can skip pixels hidden behind others. Where a browser can't do that, it falls back to the old way. WebGPU took 29, 25 and 16 ms on the same Mac.
+- Planting the forest holds the page for about 0.17 s, against 1.66 s before; the rest runs in the background. Every tree lands in the same place.
+- Return visit on the same busy Mac: the ride started after 6.2 to 17.6 s in eight goes, against 16.5 s before in one. The spread is what else the Mac was doing, so how much sooner it starts is still to be measured on a quiet one, as is a first visit.
+- A pretend controller and a pretend phone sensor drove every control. No real controller or phone has been tried.
 - Gates, better-shaped people and settling snow: no slowdown that stands out from the noise. Taken in turns with the version before at 1500 × 1000, a typical frame took 80.7 against 81.1 ms, then 177.1 against 174.7, on a Mac busy with other work (the same page took 14.4 ms in a quieter moment).
 - A scripted skier raced all 22 courses and finished every one. It missed two gates, both on High Five, and took 257 s down Ridge Run. On Skyline Trail it had to follow the run between gates; heading straight for the next one took it into a tree. On every run offered, no trunk stands in a gate, the start or the finish. Ski Ways Glades and Backstroke have no room for a course.
 - Setting up gates takes about 0.2 s, and changing run about 1.1 s.

@@ -2,11 +2,11 @@
 // run. So the first picture comes after a little over half of the download.
 import { bumpiness } from './moguls.js';
 import { Terrain, Tier } from './terrain-data.js';
-import { unpackTier } from './unpack.js';
+import { made } from './unpack.js';
 
-/** Unpacks a tier in the background, or here if the browser won't allow that. */
+/** Does a job in the background, or here if the browser won't allow that. */
 function unpack(job, onBytes) {
-  const here = () => unpackTier(job, onBytes);
+  const here = () => made(job, onBytes);
   let worker;
   try {
     worker = new Worker(new URL('./unpack-worker.js', import.meta.url), { type: 'module' });
@@ -18,6 +18,7 @@ function unpack(job, onBytes) {
       if (bytes) return onBytes?.(bytes);
       worker.terminate();
       if (made) done(made);
+      else if (job.forest) here().then(done, fail); // short of memory, perhaps; the page may have more
       else fail(new Error(error));
     };
     // The worker itself couldn't start.
@@ -65,5 +66,7 @@ export async function loadGround(base, onProgress) {
       const made = await unpack({ base, info: near, moguls: true });
       return () => fill(fine, made);
     },
+    /** The forest, all but its heights. cover: the unzipped tree-cover map. */
+    sow: (cover, lifts) => unpack({ base, forest: { cover, lifts, near, far: wide.at(-1) } }),
   };
 }

@@ -72,3 +72,10 @@ test('blocks cover every tree once', () => {
   const { blocks } = forestOf(list);
   assert.deepEqual(blocks.map((b) => [b.start, b.end]), [[0, 2], [2, 3], [3, 4]]);
 });
+
+test('a path clears the trees whose branches it would touch, and no others', () => {
+  const xs = [0, 2, 5, 100];
+  const f = new Forest({ count: 4, x: Float32Array.from(xs), z: new Float32Array(4).fill(7.9), tall: new Float32Array(4).fill(9), wide: new Float32Array(4).fill(1.5), y: new Float32Array(4) }, flat);
+  assert.equal(f.clear([[0, 8.1], [0, 9]]), 2);
+  assert.deepEqual([...f.hidden], [1, 1, 0, 0]);
+});

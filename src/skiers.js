@@ -230,12 +230,12 @@ export class Skiers {
         style: [crouch * (0.35 + 0.65 * moving) + Math.abs(bank) * 0.7 * moving, wedge * (p.board ? 0 : 1), twist * off, p.board ? 0 : moving * Math.max(-1, Math.min(1, off * 2.2))],
       };
       Object.assign(p, { body });
-      if (Math.hypot(x - eye.x, z - eye.z) > sightOf(tall, p.own)) return;
+      if (!this.figures || Math.hypot(x - eye.x, z - eye.z) > sightOf(tall, p.own)) return;
       shadows?.put(body.place, body.stance, body.style, p);
       const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
       for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
     });
-    for (const [mesh, count] of [[this.figures, skis], [this.boarders, boards]]) {
+    for (const [mesh, count] of this.figures ? [[this.figures, skis], [this.boarders, boards]] : []) {
       mesh.geometry.instanceCount = count;
       for (const label of ['place', 'stance', 'style']) mesh.geometry.attributes[label].needsUpdate = true;
     }

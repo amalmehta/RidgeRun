@@ -53,7 +53,11 @@ export function kindOf(tall, wide, chance) {
   return broad < 0.4 && c > 0.6 ? 2 : 0;
 }
 
-const kinds = ({ count, tall, wide }) => Uint8Array.from({ length: count }, (_, i) => kindOf(tall[i], wide[i], (i * 0.7548777) % 1));
+function kinds({ count, tall, wide }) {
+  const out = new Uint8Array(count);
+  for (let i = 0; i < count; i++) out[i] = kindOf(tall[i], wide[i], (i * 0.7548777) % 1);
+  return out;
+}
 
 const asBoxes = (b) => Array.from({ length: b.count }, (_, k) => ({ x: b.x[k], z: b.z[k], long: b.long[k], wide: b.wide[k], angle: b.angle[k] }));
 
@@ -102,27 +106,35 @@ function findBlocks({ count, x, y, z, tall }, near) {
   return blocks;
 }
 
+/** What there is to know of the trees before the ground is: their kinds, which stand in a building or on a road, and the belt planted round them. */
+export function sow(trees, near, cover, lifts, town) {
+  const buildings = town ? asBoxes(town.buildings) : [];
+  const belt = cover ? plantBelt(trees, cover, near, lifts) : { count: 0 };
+  belt.kind = kinds(belt);
+  belt.built = insideBoxes(belt, town ? [...buildings, ...roadBoxes(town.roads)] : []);
+  return { kind: kinds(trees), built: insideBoxes(trees, buildings), belt };
+}
+
 export class Forest {
-  /** trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. town, optional: no tree stands in a building, and none is planted on a road. */
-  constructor(trees, terrain, cover, lifts, town) {
-    Object.assign(this, trees);
+  /**
+   * trees: from the lidar. cover, optional: the tree-cover map, used beyond them, clear of the lifts. town, optional: no
+   * tree stands in a building, and none is planted on a road. sown: what sow() made of the same, if that is done already.
+   */
+  constructor(trees, terrain, cover, lifts, town, sown = sow(trees, terrain.near, cover, lifts, town)) {
+    Object.assign(this, trees, sown);
     this.near = terrain.near;
     this.cover = cover;
     this.sun = terrain.meta.sun;
     this.hidden = new Uint8Array(this.count);
-    this.kind = kinds(this);
     for (let i = 0; i < this.count; i++) this.y[i] = terrain.heightAt(this.x[i], this.z[i]);
     this.blocks = findBlocks(this, this.near);
-    this.belt = cover ? plantBelt(trees, cover, this.near, lifts) : { count: 0 };
-    this.belt.kind = kinds(this.belt);
     this.belt.hidden = new Uint8Array(this.belt.count);
     if (cover) {
-      this.belt.y = Float32Array.from(this.belt.x, (x, i) => terrain.heightAt(x, this.belt.z[i]));
+      const { count, x, z } = this.belt;
+      this.belt.y = new Float32Array(count);
+      for (let i = 0; i < count; i++) this.belt.y[i] = terrain.heightAt(x[i], z[i]);
       this.beltBlocks = findBlocks(this.belt, this.near);
     } else this.beltBlocks = [];
-    const buildings = town ? asBoxes(town.buildings) : [];
-    this.built = insideBoxes(this, buildings);
-    this.belt.built = insideBoxes(this.belt, town ? [...buildings, ...roadBoxes(town.roads)] : []);
     this.sightWidth = Math.ceil(this.near.width / SIGHT_CELL);
     this.sightHeight = Math.ceil(this.near.height / SIGHT_CELL);
   }
@@ -132,25 +144,28 @@ export class Forest {
     const cells = new Map();
     const size = 8;
     const key = (x, z) => Math.floor(x / size) * 100003 + Math.floor(z / size);
-    for (const p of line) {
-      const k = key(...p);
-      if (!cells.has(k)) cells.set(k, []);
-      cells.get(k).push(p);
-    }
+    // Each stretch of the line is known to every square within reach of it, so most trees are done with after one look.
+    for (const p of line)
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++) {
+          const k = key(p[0] + a * size, p[1] + b * size);
+          if (!cells.has(k)) cells.set(k, []);
+          cells.get(k).push(p);
+        }
     let gone = 0;
     for (const t of [this, this.belt]) {
       t.hidden.set(t.built);
       for (let i = 0; i < t.count; i++) {
         if (t.built[i]) continue;
+        const close = cells.get(key(t.x[i], t.z[i]));
+        if (!close) continue;
         const room = t.wide[i] + ROOM;
-        search: for (let a = -1; a <= 1; a++)
-          for (let b = -1; b <= 1; b++)
-            for (const [x, z] of cells.get(key(t.x[i] + a * size, t.z[i] + b * size)) ?? [])
-              if ((x - t.x[i]) ** 2 + (z - t.z[i]) ** 2 < room * room) {
-                t.hidden[i] = 1;
-                gone++;
-                break search;
-              }
+        for (const [x, z] of close)
+          if ((x - t.x[i]) ** 2 + (z - t.z[i]) ** 2 < room * room) {
+            t.hidden[i] = 1;
+            gone++;
+            break;
+          }
       }
     }
     return gone;
@@ -167,7 +182,7 @@ export class Forest {
       const r = Math.max(0.5, this.wide[t] / SIGHT_CELL);
       for (let j = Math.max(0, Math.round(tz - r)); j < Math.min(h, Math.round(tz + r)); j++)
         for (let i = Math.max(0, Math.round(tx - r)); i < Math.min(w, Math.round(tx + r)); i++) {
-          const away = Math.hypot(i + 0.5 - tx, j + 0.5 - tz) / r;
+          const away = Math.sqrt((i + 0.5 - tx) ** 2 + (j + 0.5 - tz) ** 2) / r;
           const top = this.tall[t] * (1 - away);
           if (top > 0) this.sight[j * w + i] = Math.max(this.sight[j * w + i], Math.min(255, top * 4));
         }
@@ -183,7 +198,11 @@ export class Forest {
   }
 }
 
-/** trees, cover: the two unzipped files. */
-export function growForest([trees, cover], terrain, lifts, town) {
-  return new Forest(unpackTrees(trees, terrain.near), terrain, new Cover(cover, terrain.far), lifts, town);
+/** trees, cover: the two unzipped files. near, far: the tiers they are measured on. */
+export function sowForest([bytes, steps], near, far, lifts, town) {
+  const trees = unpackTrees(bytes, near);
+  return { trees, sown: sow(trees, near, new Cover(steps, far), lifts, town) };
 }
+
+/** made: from sowForest(). cover: the unzipped file. */
+export const growForest = ({ trees, sown }, cover, terrain, lifts, town) => new Forest(trees, terrain, new Cover(cover, terrain.far), lifts, town, sown);
