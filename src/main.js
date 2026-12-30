@@ -7,6 +7,7 @@ import { Ghosts, Tracer, compare, fits, ghostAt, pack, unpack as unpackGhost } f
 import { Tilt, readPad, shake } from './lean.js';
 import { SPEED as LIFT_SPEED, liftsFrom, runsFrom } from './lifts.js';
 import { loadGround } from './load.js';
+import { courseOfTheDay, medalFor, pace, targets, withoutOldDays } from './medals.js';
 import { TrailMap } from './map.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample, wrap } from './path.js';
 import { listRuns } from './runs.js';
@@ -62,7 +63,7 @@ function readStore(tier, runs) {
     const run = runs.find((r) => r.name === saved.run) ?? runs[0];
     // Best times, by run and the number of gates it had, so that a changed course starts afresh.
     const best = {};
-    if (saved.best && typeof saved.best === 'object') for (const [k, v] of Object.entries(saved.best).slice(-100)) if (Number.isFinite(v) && v > 5 && v < 36000) best[k] = v;
+    if (saved.best && typeof saved.best === 'object') for (const [k, v] of Object.entries(withoutOldDays(saved.best, courseOfTheDay(new Date(), runs).key)).slice(-100)) if (Number.isFinite(v) && v > 5 && v < 36000) best[k] = v;
     const good = Array.isArray(saved.path) && saved.path.length > 1 && saved.path.length < 2000 &&
       saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
       resample(saved.path, 1).length >= SHORTEST;
@@ -169,7 +170,7 @@ async function main() {
   }
 
   // Phones have very fine screens and small graphics chips, so there each step draws fewer of the pixels.
-  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(1.5, devicePixelRatio) };
+  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(scene.direct ? 1.25 : 1.5, devicePixelRatio) };
   let chosen;
   let sharpness;
   let display;
@@ -244,10 +245,12 @@ async function main() {
   let clicked;
   let skied;
   let nudge = 0; // radians the view is still behind, after a better look at where the lake is
+  const bothWays = (points) => [false, true].map((way) => new RidePath(points, height, null, way, bumpyAt).line);
   const usePath = (points) => {
+    today = null;
     clicked = points;
     // Clear of trees for both ways down, so switching between them changes only the camera.
-    const both = [false, true].map((way) => new RidePath(points, height, null, way, bumpyAt).line);
+    const both = bothWays(points);
     forest.clear(both.flat());
     forest.mapSight();
     putAway();
@@ -292,6 +295,7 @@ async function main() {
   function setGates(up) {
     if (settings.gates === up) return;
     settings.gates = up;
+    if (!up) today = null;
     planCourse();
     scene.setGates(course);
   }
@@ -306,6 +310,7 @@ async function main() {
     $('finish').hidden = true; // if it opens again, it is for this
     $('ui').classList.remove('done');
     setGates(next === 'race');
+    showRun(); // it may have been the course of the day
     if (next === 'ride') backToTheRide();
     else if (next === 'ski' && steering) {
       race = ghost = null; // skis on from here, without the clock
@@ -336,35 +341,59 @@ async function main() {
   // ---- Timed gates ----
   let race = null; // the go in progress, only while steering with gates up
   const ghosts = new Ghosts();
+  ghosts.kept = withoutOldDays(ghosts.kept, courseOfTheDay(new Date(), runs).key);
   let ghost = null; // the best go at this course so far, skied again beside this one
   let tracer = null; // writes this one down
   let rival = null; // a friend's go, from a link: {course: its name, ghost}
   let friendly = false; // whether the ghost is theirs
   let course = [];
+  let today = null; // {key, run, vary} while on the course of the day
+  let aims = []; // the time for each medal on this course
+  let courseLine = []; // the middle of the run it is on
   let courseLong = 0; // metres of path it runs down
   let touching; // finds anything solid near a spot, made on first use
   const solid = () => {
     const { posts, boxes } = scene.obstacles;
     return (touching ??= solids(forest, posts, boxes));
   };
+  const open = (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length && !scene.inPark(x, z);
+  /** The gates down a line of points, and how long that line is. */
+  function gatesDown(points, vary) {
+    const line = new RidePath(points, height);
+    return { gates: setCourse(line.line, line.step, height, open, vary), long: line.length, line: line.line };
+  }
+  const laid = new Map(); // courses on runs other than the one being skied
+  /** The gates there will be on a run once it is picked, when its own trees are cleared. */
+  function gatesOn(on, day = '', vary) {
+    const key = `${on.name}|${day}`;
+    if (!laid.has(key)) laid.set(key, forest.asIfCleared(bothWays(on.line).flat(), () => gatesDown(on.line, vary)));
+    return laid.get(key);
+  }
+  const paces = new Map(); // seconds the automatic skier takes, by course
+  function aimsFor(name, gates, line) {
+    if (!paces.has(name)) paces.set(name, pace(gates, line, height, (x, z) => scene.snow.asGroomed(x, z)));
+    return targets(paces.get(name));
+  }
   /** Work out gates for the path, or none when they aren't wanted. They run straight down it, whichever way the guided ride goes. */
   function planCourse() {
     race = null;
     course = [];
     if (!settings.gates) rival = null; // taking the gates down ends a friend's race
     else {
-      const line = new RidePath(clicked, height);
-      courseLong = line.length;
-      course = setCourse(line.line, line.step, height, (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length && !scene.inPark(x, z));
+      const { gates, long, line } = gatesDown(clicked, today?.vary);
+      [course, courseLong, courseLine] = [gates, long, line];
     }
     showRace();
   }
   /** What a best time is kept under. A traced path is known by its length and ends, so another one doesn't share its time. */
-  const courseName = () => `${traced ? `own ${Math.round(courseLong)} ${traced[0]} ${traced.at(-1)}` : run.name}, ${course.length - 2} gates`;
+  const nameOf = (what, gates) => `${what}, ${gates.length - 2} gates`;
+  const courseName = () => nameOf(today?.key ?? (traced ? `own ${Math.round(courseLong)} ${traced[0]} ${traced.at(-1)}` : run.name), course);
   /** Line up at the start, with the ghost if there is one. */
   function lineUp() {
     result = null;
     race = course.length ? new Race(course) : null;
+    if (race) aims = aimsFor(courseName(), course, courseLine);
+    if (race) scene.snow?.groom(); // every go on the same snow, or a best time would mean little
     tracer = race && new Tracer();
     friendly = Boolean(race && rival && rival.course === courseName());
     ghost = race && (friendly ? rival.ghost : ghosts.of(courseName(), course));
@@ -402,7 +431,8 @@ async function main() {
     if ($('clock').textContent !== time) $('clock').textContent = time;
     const between = course.length - 2;
     const passed = Math.max(0, Math.min(between, race.next - 1));
-    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed], friendly ? 'your friend' : undefined) : first && friendly ? `your friend's time ${clock(ghost.total)}` : record && `best ${clock(record)}`].filter(Boolean).join(' · ');
+    const next = aims.findLast((a) => !record || medalFor(record, [a]) === null); // the easiest one still to win
+    const facts = [first ? `${between} gates` : `Gate ${passed} of ${between}`, race.missed && `${race.missed} missed, +${race.missed * PENALTY} s`, ghost && race.state === 'racing' && passed ? compare(race.splits[passed], ghost.splits[passed], friendly ? 'your friend' : undefined) : first && friendly ? `your friend's time ${clock(ghost.total)}` : record && `best ${clock(record)}`, first && !friendly && next && `${next.medal} ${clock(next.time)}`].filter(Boolean).join(' · ');
     if ($('race-facts').textContent !== facts) $('race-facts').textContent = facts;
   }
   function judge(dt, x, z) {
@@ -427,7 +457,10 @@ async function main() {
       if (!own || total < own.total) ghosts.keep(name, { total, splits: race.splits, trace: tracer.trace });
       const by = friendly && Math.round((total - ghost.total) * 10) / 10;
       const missed = race.missed ? `${race.missed} ${race.missed > 1 ? 'gates' : 'gate'} missed, ${race.missed * PENALTY} s added. ` : '';
-      result = [clock(total), `${missed}${friendly ? (by < 0 ? `You beat your friend by ${-by.toFixed(1)} s!` : by > 0 ? `Your friend was ${by.toFixed(1)} s quicker.` : 'Level with your friend!') : first ? 'That is your first time here.' : total < before ? `Your best yet${before - total < 0.05 ? '' : `, by ${(before - total).toFixed(1)} s`}.` : `Your best is ${clock(before)}.`}`];
+      const won = medalFor(total, aims);
+      const above = aims.findLast((a) => a.time * 10 < Math.floor(total * 10 + 1e-6)); // the next one up
+      const medal = `${won ? `${won[0].toUpperCase()}${won.slice(1)} medal! ` : ''}${above ? `${clock(above.time)} wins ${above.medal}. ` : ''}`;
+      result = [clock(total), `${medal}${missed}${friendly ? (by < 0 ? `You beat your friend by ${-by.toFixed(1)} s!` : by > 0 ? `Your friend was ${by.toFixed(1)} s quicker.` : 'Level with your friend!') : first ? 'That is your first time here.' : total < before ? `Your best yet${before - total < 0.05 ? '' : `, by ${(before - total).toFixed(1)} s`}.` : `Your best is ${clock(before)}.`}`];
       flash = '';
       if (friendly && total < ghost.total) rival = null; // beaten, so next time it is one's own best again
     }
@@ -438,7 +471,7 @@ async function main() {
   let link = null; // {of: the ghost in it, url}, made as soon as there is something to send
   /** The address that lets someone race my best go here, once it is ready. */
   function linkToMine() {
-    const kept = course.length && !traced && ghosts.kept[courseName()];
+    const kept = course.length && !traced && !today && ghosts.kept[courseName()];
     if (!kept) return null;
     if (link?.of !== kept) {
       const made = (link = { of: kept, url: null, total: kept.total });
@@ -617,7 +650,7 @@ async function main() {
       const { waiting } = scene.obstacles;
       const all = solid();
       // Lodges and lifts are drawn a little after the ride starts; until then only the trees are in the way.
-      free = new FreeSki(height, (x, z) => (scene.furnished ? all(x, z) : all(x, z).filter((t) => t.tree !== undefined)), (x, z) => terrain.near.inset(x, z));
+      free = new FreeSki(height, (x, z) => (scene.furnished ? all(x, z) : all(x, z).filter((t) => t.tree !== undefined)), (x, z) => terrain.near.inset(x, z), (x, z) => scene.snow.at(x, z, Boolean(race))); // every race is on groomed snow, whatever has fallen since
       free.waiting = waiting;
       free.onJump = (x, z) => scene.inPark(x, z);
     }
@@ -678,6 +711,16 @@ async function main() {
     if (best > 900) [best, near] = search(0, line.length);
     return Math.min(near * step, path.length - 0.5);
   }
+  // Said once each, the first time one meets it.
+  const SNOWS = [['deep', 0.6, 'Deep powder. It slows you down, and lands softly.'], ['ice', 0.55, 'Ice! Your edges slip. Go easy on the turns.']];
+  const told = new Set();
+  function tellSnow() {
+    if (race || flashing > 0 || free.speed < 4 || free.air || free.fallen) return;
+    const met = SNOWS.find(([what, much]) => !told.has(what) && free.under[what] > much);
+    if (!met) return;
+    told.add(met[0]);
+    [flash, flashing] = [met[2], 4];
+  }
   function skiFreely(dt) {
     const wanted = controls();
     if (!$('finish').hidden && Math.abs(wanted.steer) < 0.3 && !wanted.push) wanted.brake = 1; // comes to a stop behind the card
@@ -685,6 +728,8 @@ async function main() {
       const { people } = scene.skiers;
       const [x, z, up] = [free.x, free.z, !free.fallen];
       free.step(dt, wanted, scene.furnished ? [...people, ...free.waiting.filter((p) => !p.gone), ...scene.groomer.solids] : []); // not those yet to be seen
+      if (!free.air) scene.snow.wear(free.x, free.z);
+      tellSnow();
       ride.s = alongPath();
       ride.v = free.speed;
       const jolt = up && free.fallen ? 1 : Math.max(free.hit > 1.5 ? free.hit / 9 : 0, free.landed ? 0.3 : 0, free.thump > 3 ? free.thump / 14 : 0);
@@ -715,7 +760,7 @@ async function main() {
   function body() {
     if (!steering) return { x: pose.x, z: pose.z, feet: height(pose.x, pose.z), heading: pose.heading, going: pose.heading, speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) * (skied ? 0.7 : 0.3) };
     const { x, z, y, heading, speed, edge, skid, air, lying, side, vx, vz } = free;
-    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, s: ride.s };
+    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, s: ride.s, ...free.under };
   }
 
   // ---- The replay ----
@@ -1006,7 +1051,7 @@ async function main() {
     if (aloft) return null;
     if (replay) return { ...replay.now, outside: true };
     if (outside > 0.3) return { ...body(), outside: true };
-    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab };
+    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab, ...free.under };
     if (!skied || handBack > 0) return null;
     return { x: pose.x, z: pose.z, heading: pose.heading, faces: pose.yaw - look.yaw, speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) };
   };
@@ -1223,7 +1268,7 @@ async function main() {
   const showRun = () => {
     $('run').value = traced ? 'own' : run.name;
     $('run').querySelector('[value=own]').hidden = $('run').querySelector('[value=own]').disabled = !mine;
-    $('where').textContent = traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
+    $('where').textContent = today ? `Course of the day: ${run.name}` : traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
   };
   /** Ride a mapped run, from the list or the map, or 'own' for the path last traced. */
   const chooseRun = (name) => {
@@ -1231,6 +1276,7 @@ async function main() {
     if (!picked && !(name === 'own' && mine)) return;
     if (picked) run = picked;
     traced = picked ? null : mine;
+    $('bests').hidden = true;
     save();
     usePath(traced ?? run.line);
     showRun();
@@ -1276,6 +1322,7 @@ async function main() {
     $('ride-path').focus({ preventScroll: true });
   };
   const shutMap = () => {
+    $('bests').hidden = true;
     $('gauge').hidden = !(steering || replay || (aloft && !aloft.top));
     $('map').hidden = true;
     $('ui').inert = view.inert = $('next').inert = $('finish').inert = false;
@@ -1312,6 +1359,94 @@ async function main() {
     showButton();
   };
   $('ride-path').addEventListener('click', ridePath);
+
+  // ---- Medals and the course of the day ----
+  /** Today's course: {key, run, vary, gates}. The first run in its order with room for gates. */
+  let daily = null;
+  function dailyCourse() {
+    const { key, names, vary } = courseOfTheDay(new Date(), runs);
+    if (daily?.key === key) return daily;
+    for (const name of names) {
+      const on = runs.find((r) => r.name === name);
+      const { gates, line } = gatesOn(on, key, vary);
+      if (gates.length && aimsFor(nameOf(key, gates), gates, line).length) return (daily = { key, run: on, vary, gates, line });
+    }
+    return null;
+  }
+  const raceOn = (name, day = null) => veil(() => {
+    shutMap();
+    putAway();
+    stopSteering();
+    setGates(false);
+    chooseRun(name);
+    today = day;
+    mode = 'race';
+    setGates(true);
+    showRun();
+    startAgain();
+    showButton();
+  });
+  $('day').addEventListener('click', () => {
+    const day = dailyCourse();
+    if (day) raceOn(day.run.name, day);
+  });
+  const cell = (tag, text, kind) => {
+    const made = document.createElement(tag);
+    if (text) made.textContent = text;
+    if (kind) made.className = kind;
+    return made;
+  };
+  /** A line of the list: the course, one's best, the medal it earned, and what the next one takes. */
+  function bestLine(says, name, { gates, line }, go) {
+    const row = cell('li');
+    const button = cell('button');
+    button.type = 'button';
+    const record = best[name];
+    const goals = aimsFor(name, gates, line);
+    const medal = record ? medalFor(record, goals) : null;
+    const next = goals.findLast((a) => !record || medalFor(record, [a]) === null);
+    button.append(cell('i', '', `medal ${medal ?? 'none'}`), cell('b', says), cell('span', record ? clock(record) : ''), cell('small', [medal && `${medal} medal`, next && `${next.medal} ${clock(next.time)}`, !goals.length && `${gates.length - 2} gates`].filter(Boolean).join(' · ')));
+    button.addEventListener('click', go);
+    row.append(button);
+    return row;
+  }
+  let listing = 0; // goes up when a newer list replaces one still being worked out
+  async function showBests() {
+    if (!$('bests').hidden) return void ($('bests').hidden = true);
+    const mine = ++listing;
+    $('bests').hidden = false;
+    $('bests-list').replaceChildren();
+    $('bests-says').textContent = 'Working out the times to beat';
+    const without = [];
+    const won = { gold: 0, silver: 0, bronze: 0 };
+    let raced = 0;
+    await new Promise((r) => setTimeout(r));
+    const day = dailyCourse();
+    if (day) $('bests-list').append(bestLine(`Course of the day: ${day.run.name}`, nameOf(day.key, day.gates), day, () => raceOn(day.run.name, day)));
+    for (const r of runs) {
+      await new Promise((then) => setTimeout(then));
+      if (mine !== listing || $('bests').hidden) return;
+      const { gates, line } = gatesOn(r);
+      if (!gates.length) {
+        without.push(r.name);
+        continue;
+      }
+      const name = nameOf(r.name, gates);
+      $('bests-list').append(bestLine(r.name, name, { gates, line }, () => raceOn(r.name)));
+      if (!best[name]) continue;
+      raced++;
+      const medal = medalFor(best[name], aimsFor(name, gates, line));
+      if (medal) won[medal]++;
+    }
+    const some = Object.entries(won).filter(([, n]) => n).map(([medal, n]) => `${n} ${medal}`);
+    $('bests-says').textContent = raced ? `${raced} of ${runs.length - without.length} runs raced${some.length ? `: ${some.join(', ')}` : ''}.` : 'Pick a run to race it.';
+    if (without.length) $('bests-list').append(cell('li', `No room for gates: ${without.join(', ')}.`, 'without'));
+  }
+  $('open-bests').addEventListener('click', showBests);
+  $('close-bests').addEventListener('click', () => {
+    $('bests').hidden = true;
+    $('open-bests').focus();
+  });
 
   // ---- Settings ----
   const closeSettings = () => {
@@ -1400,6 +1535,11 @@ async function main() {
   addEventListener('keydown', (e) => {
     if (lost) return;
     const command = e.metaKey || e.ctrlKey;
+    if (e.key === 'Escape' && !$('bests').hidden) {
+      $('bests').hidden = true;
+      $('open-bests').focus();
+      return;
+    }
     if (e.key === 'Escape' && !$('settings').hidden) {
       closeSettings();
       $('open-settings').focus();
@@ -1487,17 +1627,19 @@ async function main() {
     stayAwake();
     place(dt);
     const still = !playing && (calmMotion || aloft); // a stopped lift stops everyone else too
-    scene.render(seen, still ? 0 : dt, own(), haunting());
-    const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
-    const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
-    sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0);
-    showPlace();
+    // Before drawing, as a new size wipes the picture.
     const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
     if (sharpness && sharpness.level !== scene.level) scene.setLevel(sharpness.level);
     if (ratio !== scene.pixelRatio) {
       scene.pixelRatio = ratio;
       scene.resize();
     }
+    scene.raced.value = race ? 1 : 0;
+    scene.render(seen, still ? 0 : dt, own(), haunting());
+    const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
+    const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
+    sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0, (replay ? replay.now : steering ? free.under : 0).deep, (replay ? replay.now : steering ? free.under : 0).ice);
+    showPlace();
   };
 
   // The ride picks up from the still.
@@ -1510,7 +1652,7 @@ async function main() {
   lap('riding');
   wake();
   if (checking)
-    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
   await breathe();

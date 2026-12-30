@@ -46,6 +46,18 @@ test('trees on the path are left out, and come back for another path', () => {
   assert.deepEqual([...f.hidden], [0, 0]);
 });
 
+test('asking about another path leaves the woods as they were', () => {
+  const f = forestOf([[100, 100, 10, 2], [100, 120, 10, 2]]);
+  f.clear([[100, 100]]);
+  f.mapSight();
+  const { sight } = f;
+  assert.deepEqual(f.asIfCleared([[100, 120]], () => [...f.hidden, f.topAt(100, 120)]), [0, 1, 0]);
+  assert.throws(() => f.asIfCleared([[100, 120]], () => { throw new Error('no'); }), /no/);
+  assert.deepEqual([...f.hidden], [1, 0]);
+  assert.equal(f.sight, sight);
+  assert.ok(f.topAt(100, 120) > 5);
+});
+
 test('a path that swings past the lidar area clears the planted trees too', () => {
   const far = { x: -4000, z: -4000, width: 201, height: 201, cell: 40 };
   const f = new Forest({ count: 1, x: Float32Array.of(100), z: Float32Array.of(100), tall: Float32Array.of(12), wide: Float32Array.of(2), y: new Float32Array(1) },

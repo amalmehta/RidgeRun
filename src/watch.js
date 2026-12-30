@@ -119,6 +119,7 @@ export class Film {
     for (const k of ['x', 'z', 'feet', 'speed', 'edge', 'skid', 'lying', 'brake', 'grab', 's']) out[k] = a[k] + (b[k] - a[k]) * f;
     for (const k of ['heading', 'going']) out[k] = a[k] + wrap(b[k] - a[k]) * f;
     out.air = f < 0.5 ? a.air : b.air;
+    for (const k of ['deep', 'ice']) out[k] = (a[k] ?? 0) + ((b[k] ?? 0) - (a[k] ?? 0)) * f; // what the snow was like
     return out;
   }
 }

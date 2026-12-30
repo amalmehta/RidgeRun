@@ -2,14 +2,14 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, If, abs, acos, attribute, cameraPosition, clamp, dFdx, dFdy, dot, exp, float, floor, fract, int, ivec2, max, min, mix,
-  normalize, positionGeometry, positionWorldDirection, pow, select, sin, smoothstep, sqrt, texture, textureLoad, uniform,
-  uniformArray, varying, vec2, vec3, vec4,
+  normalize, output, positionGeometry, positionWorldDirection, pow, sRGBTransferOETF, select, sin, smoothstep, sqrt, texture, textureLoad, uniform,
+  toneMapping, uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { buildLodges, findLodges } from './lodge.js';
 import { Lifts, findStations, liftShades } from './lifts.js';
 import { GRID, MORPH_START, Quadtree } from './lod.js';
-import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes } from './piste.js';
+import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes, pisteSize } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
 import { Gates } from './gates.js';
@@ -20,6 +20,7 @@ import { shadeMoguls } from './moguls.js';
 import { Park } from './park.js';
 import { Groomer, KEEP_OFF } from './groomer.js';
 import { Shadows } from './shadows.js';
+import { Snow } from './snow.js';
 import { Wild } from './wild.js';
 import { FEATHER } from './terrain-data.js';
 import { buildTown, drawRoads } from './town.js';
@@ -28,6 +29,7 @@ import { You } from './you.js';
 import { BRIGHTER, Snowfall, THICK, overcast } from './weather.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
+const ICE = [0.71, 0.78, 0.84]; // approximate: old, scraped snow ice
 const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
 const ROAD = [0.13, 0.13, 0.135]; // approximate: ploughed, wet, partly snowed over
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
@@ -60,6 +62,8 @@ function heightTexture({ width, height, heights = null }) {
   return t;
 }
 
+/** What the usual last pass does to light, for one material. */
+const screenColour = (light, exposure) => vec4(sRGBTransferOETF(toneMapping(THREE.NeutralToneMapping, exposure, light.rgb).clamp(0, 1)), light.a);
 
 /** Smooths a texture and gives it smaller copies. One without its data yet stays blank until fill(). */
 function filtered(t) {
@@ -129,6 +133,7 @@ export class RidgeScene {
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
+    this.exposure = uniform(1);
     this.pixelRatio = 1;
     this.level = 0;
   }
@@ -148,6 +153,11 @@ export class RidgeScene {
       reversedDepthBuffer: reversed,
       logarithmicDepthBuffer: !reversed,
     });
+    // Settled before init(), which only asks for smooth edges on the screen itself if it is to be drawn on directly.
+    this.direct = !adapter;
+    if (this.direct) this.renderer.outputColorSpace = THREE.ColorManagement.workingColorSpace; // see onScreen()
+    else this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.reach = this.small ? 0.6 : this.direct ? 0.8 : 1; // how far off trees are drawn in full
     await this.renderer.init();
     const stop = this.renderer.onDeviceLost.bind(this.renderer);
     this.renderer.onDeviceLost = (info) => {
@@ -155,16 +165,25 @@ export class RidgeScene {
       this.gone = true;
       this.onLost?.();
     };
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.setClearColor(0xbfd3e6);
+  }
+
+  /**
+   * Usually Three.js draws to a picture of its own, then turns its light into screen colours in a pass over the whole screen.
+   * Without WebGPU that pass takes longer than everything drawn in it, so there each thing works out its own screen colours.
+   */
+  onScreen(thing) {
+    if (this.direct) thing.traverse(({ material }) => material && (material.outputNode ??= screenColour(output, this.exposure)));
+    return thing;
   }
 
   /** The bare land, the lake and the sky. terrain may still lack its fine tier. cover: the tree-cover map. */
   async land(terrain, sky, cover) {
     Object.assign(this, { terrain, sky });
-    this.build(cover);
+    this.build(cover);    this.onScreen(this.scene);
     this.resize();
     await this.renderer.compileAsync(this.scene, this.camera);
+    if (this.direct) this.canvas.style.background = '#000'; // the soft edges of trees leave it slightly see-through
   }
 
   /** Put the fine ground in, once terrain has it. */
@@ -195,7 +214,8 @@ export class RidgeScene {
     Object.assign(this, { stations, lodges });
     const shades = [...stations, ...liftShades(this.lifts.lifts)];
     const built = [...lodges, ...shades];
-    this.trees = new Trees(forest, this.shade, built, small ? 0.6 : 1);
+    this.trees = new Trees(forest, this.shade, built, this.reach, !small);
+    this.trees.reversed = this.renderer.reversedDepthBuffer;
     this.setLevel(this.level);
     this.pistes = layPistes(trails.runs, terrain.near);
     await breathe();
@@ -208,11 +228,14 @@ export class RidgeScene {
     this.wild = new Wild(heightAt, WIND);
     this.shadows = new Shadows(CROWD + 1 + this.life.people.length);
     this.gates = new Gates(heightAt);
+    const slopeAt = (x, z) => Math.hypot(heightAt(x + 8, z) - heightAt(x - 8, z), heightAt(x, z + 8) - heightAt(x, z - 8)) / 16;
+    this.snow = new Snow(this.pistes, { bumpyAt: terrain.near.bumpyAt, slopeAt, flattened: [...lodges, ...stations].map(({ x, z, long = 6 }) => ({ x, z, room: long / 2 + 10 })), packedAt: (x, z) => this.inPark(x, z, 1) });
+    Object.assign(this.iceMap.image, { width: this.snow.width, height: this.snow.height });
+    fill(this.iceMap, this.snow.map);
     this.park = new Park(layJumps(trails.ridgeRun), heightAt);
     [this.you, this.ghost] = [new You(heightAt), new You(heightAt, true)];
     await breathe();
-    const woods = this.trees.build(shared);
-    await breathe();
+    const woods = this.trees.build(shared);    await breathe();
     // What is close by comes first. People take long to make, so they are left as functions until the ride can go on.
     this.waiting = [
       [this.marks.build(shared), this.shadows.build(shared), this.park.build(shared), this.gates.build(shared)],
@@ -224,8 +247,7 @@ export class RidgeScene {
       [this.snowfall.mesh],
     ];
     this.gates.show([]);
-    await breathe();
-    const ready = this.prepare(woods);
+    await breathe();    const ready = Promise.all([this.prepare(woods), this.trees.takePictures(this.renderer)]);
     ready.catch(() => {}); // dealt with where it is waited for
     this.grown = true;
     await breathe();
@@ -238,8 +260,7 @@ export class RidgeScene {
     Object.assign(roadMap.image, { width: roads.width, height: roads.height });
     fill(roadMap, roads.picture);
     this.roadPlace.value.set(...roads.origin, ...roads.size);
-    await ready;
-    scene.add(woods);
+    await ready;    scene.add(woods);
     this.planted.value = 1;
     this.trees.grown.value = 0;
   }
@@ -256,6 +277,7 @@ export class RidgeScene {
 
   /** Get the graphics card ready to draw something that isn't in the scene yet, shown or not. */
   prepare(thing) {
+    this.onScreen(thing);
     const hidden = [];
     thing.traverse((o) => {
       if (o.visible) return;
@@ -311,17 +333,27 @@ export class RidgeScene {
       return texture(skyTexture, vec2(across, up).mul(size.sub(1)).add(0.5).div(size)).level(0).rgb;
     });
 
-    /** Air between the eye and a far point: dims it, and adds the horizon's own light. */
-    const throughAir = Fn(([colour, point]) => {
-      const ray = point.sub(cameraPosition);
-      const distance = ray.length();
+    /** Air between the eye and a far point: how much light survives it. */
+    const survives = Fn(([point]) => {
+      const distance = point.sub(cameraPosition).length();
       const middle = max(point.y.add(cameraPosition.y).mul(0.5), 0);
       const amount = vec3(...EXTINCTION.rayleigh)
         .mul(exp(middle.div(-RAYLEIGH_HEIGHT)))
         .add(exp(middle.div(-HAZE_HEIGHT)).mul(EXTINCTION.haze));
-      const survives = exp(amount.add(thick).mul(distance).negate());
-      return colour.mul(survives).add(skyColour(ray, float(0.03)).mul(survives.oneMinus()));
+      return exp(amount.add(thick).mul(distance).negate());
     });
+    /** It dims what is behind it, and adds the horizon's own light. */
+    const throughAir = Fn(([colour, point]) => {
+      const share = survives(point).toVar();
+      return colour.mul(share).add(skyColour(point.sub(cameraPosition), float(0.03)).mul(share.oneMinus()));
+    });
+    /** The same, worked out at the corners only: for what is drawn in small enough pieces. Returns what to do to a colour. */
+    const airTo = (point, name) => {
+      const share = survives(point);
+      const clear = varying(share, `v${name}Clear`);
+      const added = varying(skyColour(point.sub(cameraPosition), float(0.03)).mul(share.oneMinus()), `v${name}Air`);
+      return (colour) => colour.mul(clear).add(added);
+    };
 
     this.scene.backgroundNode = Fn(() => {
       const d = normalize(positionWorldDirection);
@@ -329,7 +361,8 @@ export class RidgeScene {
       const disc = smoothstep(0.0056, 0.0044, from);
       // The glare of a real lens or eye round the sun, set by eye.
       const halo = exp(from.mul(-55)).mul(0.13).add(exp(from.mul(-12)).mul(0.03)).mul(glare);
-      return vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).mul(clearness).add(halo))), 1);
+      const sky = vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).mul(clearness).add(halo))), 1);
+      return this.direct ? screenColour(sky, this.exposure) : sky;
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
@@ -423,11 +456,16 @@ export class RidgeScene {
     const snow = new THREE.MeshBasicNodeMaterial();
     snow.positionNode = groundPoint();
     const point = varying(snow.positionNode, 'vGround');
+    const snowAir = airTo(snow.positionNode, 'Snow');
     const grainMap = grainTexture();
     const coverMap = filtered(new THREE.DataTexture(coverSteps, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType));
     // Blank until grow() and pathChanged() fill them in.
+    this.pisteSize = pisteSize(tiers[0]);
     const pisteMap = (this.pisteMap = new THREE.DataTexture(null, 1, 1, THREE.RGBAFormat, THREE.FloatType));
+    const iceMap = (this.iceMap = filtered(new THREE.DataTexture(null, 1, 1, THREE.RGFormat, THREE.UnsignedByteType))); // from snow.js
     const roadMap = (this.roadMap = filtered(new THREE.DataTexture(null, 1, 1, THREE.RedFormat, THREE.UnsignedByteType)));
+    this.raced = uniform(0); // 1 in a race, which the groomers clear of new snow, so that its ice shows
+    const iceSize = vec2(this.pisteSize.w, this.pisteSize.h);
     const roadPlace = (this.roadPlace = uniform(new THREE.Vector4(0, 0, 1, 1))); // its corner, and its size, in metres
     const planted = (this.planted = uniform(0)); // 1 once single trees stand near the run
     /** Soft light from the sky and the snow around, on a surface facing `n`. */
@@ -465,11 +503,15 @@ export class RidgeScene {
       const turn = (v) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8)));
       const turned = turn(xz);
       const tone = float(1).toVar();
+      const bare = float(0).toVar(); // how much of it is ice
       const fade = smoothstep(DETAILED, DETAILED * 0.7, distance).mul(this.grain).toVar();
       If(fade.greaterThan(0), () => {
         const detail = (at, a, d, size) => texture(grainMap, at.div(size)).grad(a.div(size), d.div(size)).rg;
         const bumps = detail(xz, across, down, 1.9).mul(0.055).add(detail(turned, turn(across), turn(down), 13).mul(0.03));
         const worked = float(0).toVar(); // how groomed the snow is here
+        const mapUv = xz.sub(info[0].origin).div(PISTE_CELL).add(0.5).div(iceSize);
+        const mapStep = iceSize.mul(PISTE_CELL);
+        const under = texture(iceMap, mapUv).grad(across.div(mapStep), down.div(mapStep)).rg.toVar();
         const [windX, windZ] = WIND;
         const wind = vec2(windX, windZ);
         const cross = vec2(-windZ, windX);
@@ -526,28 +568,42 @@ export class RidgeScene {
         });
         // Off the groomed strip, wind has pushed the snow into long low waves.
         const wild = worked.oneMinus();
+        // Ice: scraped smooth, a little blue, with ragged edges where snow still lies on it.
+        bare.assign(smoothstep(0.3, 0.6, under.g.add(ripples.x.mul(0.06)).add(bumps.x.mul(1.2))).mul(max(settled.mul(1.4).min(1).oneMinus(), this.raced)).mul(fade));
         slope.addAssign(cross.mul(ripples.x.mul(0.05).add(drifts.x.mul(0.05))).add(wind.mul(ripples.y.mul(0.015).add(drifts.y.mul(0.02)))).mul(wild).mul(fade));
         slope.addAssign(bumps.mul(worked.mul(0.6).oneMinus()).mul(fade));
+        slope.assign(mix(slope, both.xy, bare.mul(0.8)));
       });
 
       const n = normalize(vec3(slope.x.negate(), 1, slope.y.negate())).toVar();
       const direct = sunlight.mul(max(dot(n, toSun), 0)).mul(light.x);
       // Hollows lose sky but gain light from the snow around them.
       const open = light.y.div(light.y.oneMinus().mul(0.93).oneMinus());
-      const lit = vec3(...SNOW).mul(tone).mul(direct.add(max(around(n), 0).mul(open))).div(Math.PI).toVar();
+      const lit = mix(vec3(...SNOW), vec3(...ICE), bare).mul(tone).mul(direct.add(max(around(n), 0).mul(open))).div(Math.PI).toVar();
+
+      // Ice mirrors the sky, and the sun in a soft streak.
+      If(bare.greaterThan(0.01), () => {
+        const eye = ray.div(distance).negate().toVar();
+        const mirrored = pow(max(dot(n, eye), 0).oneMinus(), 5).mul(0.6).add(0.03);
+        const shine = pow(max(dot(n, normalize(eye.add(toSun))), 0), 180).mul(0.35).mul(light.x);
+        const back = skyColour(vec3(ray.x, abs(ray.y), ray.z), float(0.35));
+        lit.addAssign(back.mul(mirrored).add(sunlight.mul(shine)).mul(bare));
+      });
 
       // Invented sparkle: a few crystals per square metre happen to mirror the sun at the eye.
-      const place = xz.div(0.045);
-      const crystal = floor(place);
-      const dice = (a, b, m) => fract(sin(dot(crystal.mod(977), vec2(a, b))).mul(m));
-      const facing = normalize(vec3(dice(12.99, 78.23, 4375.85).sub(0.5), 0.6, dice(39.35, 11.14, 2843.17).sub(0.5)));
-      const mirror = normalize(toSun.sub(ray.div(distance)));
-      const centre = vec2(dice(26.65, 36.12, 5331.7), dice(63.7, 10.87, 3911.3)).mul(0.7).add(0.15);
-      // Never thinner than a pixel, or distant crystals would flicker.
-      const radius = max(float(0.05), distance.mul(0.02));
-      const speck = smoothstep(radius, radius.mul(0.3), fract(place).sub(centre).length()).mul(float(0.0025).div(radius.mul(radius)));
-      const glint = pow(max(dot(facing, mirror), 0), 500).mul(speck).mul(smoothstep(14, 4, distance));
-      lit.addAssign(sunlight.mul(min(glint, 1).mul(0.14)).mul(light.x).mul(this.grain));
+      If(distance.lessThan(14), () => {
+        const place = xz.div(0.045);
+        const crystal = floor(place);
+        const dice = (a, b, m) => fract(sin(dot(crystal.mod(977), vec2(a, b))).mul(m));
+        const facing = normalize(vec3(dice(12.99, 78.23, 4375.85).sub(0.5), 0.6, dice(39.35, 11.14, 2843.17).sub(0.5)));
+        const mirror = normalize(toSun.sub(ray.div(distance)));
+        const centre = vec2(dice(26.65, 36.12, 5331.7), dice(63.7, 10.87, 3911.3)).mul(0.7).add(0.15);
+        // Never thinner than a pixel, or distant crystals would flicker.
+        const radius = max(float(0.05), distance.mul(0.02));
+        const speck = smoothstep(radius, radius.mul(0.3), fract(place).sub(centre).length()).mul(float(0.0025).div(radius.mul(radius)));
+        const glint = pow(max(dot(facing, mirror), 0), 500).mul(speck).mul(smoothstep(14, 4, distance));
+        lit.addAssign(sunlight.mul(min(glint, 1).mul(0.14)).mul(light.x).mul(this.grain));
+      });
 
       // ---- Forest beyond the single trees: seen from afar, crowns cover more of the ground the lower you look.
       const beyond = max(max(info[0].origin.sub(xz), xz.sub(info[0].end)), 0);
@@ -572,7 +628,7 @@ export class RidgeScene {
         lit.assign(mix(lit, crowns, hidden));
       });
 
-      return throughAir(lit, point);
+      return snowAir(lit);
     })();
 
     this.ground = new THREE.Mesh(shapes, snow);
@@ -583,7 +639,7 @@ export class RidgeScene {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
     };
-    this.shared = { toSun, sunlight, around, throughAir, lightAt, groundHeight, skyColour, shade, snow: SNOW, curve: EARTH_CURVE, clearness, settled };
+    this.shared = { toSun, sunlight, around, throughAir, airTo, lightAt, groundHeight, skyColour, shade, snow: SNOW, curve: EARTH_CURVE, clearness, settled };
     this.snowfall = new Snowfall(this.small ? 4000 : 9000);
     this.snowfall.build(this.shared);
 
@@ -599,6 +655,7 @@ export class RidgeScene {
     const away = positionGeometry.xz.sub(cameraPosition.xz);
     water.positionNode = vec3(positionGeometry.x, positionGeometry.y.sub(dot(away, away).mul(EARTH_CURVE)), positionGeometry.z);
     const surface = varying(water.positionNode, 'vWater');
+    const waterAir = airTo(water.positionNode, 'Water');
     water.colorNode = Fn(() => {
       const ray = normalize(surface.sub(cameraPosition));
       // Small waves tilt the surface, so from far off it mirrors sky well above the horizon.
@@ -606,7 +663,7 @@ export class RidgeScene {
       const mirror = pow(facing.oneMinus(), 5).mul(0.98).add(0.02);
       const overhead = skyColour(ray, facing.asin().add(0.25));
       const body = vec3(...DEEP_WATER).mul(daylight);
-      return throughAir(mix(body, overhead, mirror), surface);
+      return waterAir(mix(body, overhead, mirror));
     })();
     this.lake = new THREE.Mesh(plane, water);
     this.lake.frustumCulled = false;
@@ -665,7 +722,7 @@ export class RidgeScene {
     soft.coefficients.forEach((c, i) => softColours.array[i].set(...c));
     daylight.value.set(...soft.flat.map((f, k) => f + sky.sun[k] * Math.sin(altitude)));
     this.brightest ??= daylight.value.y; // a clear midday comes first
-    this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? BRIGHTER : brighter);
+    this.exposure.value = this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? BRIGHTER : brighter);
   }
 
   /**
@@ -715,7 +772,7 @@ export class RidgeScene {
   /** Leave out far-off detail, for a device that is still too slow with few pixels. level: 0 for none, up to 2. */
   setLevel(level) {
     this.level = level;
-    this.trees?.setReach((this.small ? 0.6 : 1) * [1, 0.75, 0.55][level]);
+    this.trees?.setReach(this.reach * [1, 0.75, 0.55][level]);
     this.snowfall?.thin([1, 0.6, 0.35][level]);
   }
 
@@ -767,6 +824,7 @@ export class RidgeScene {
       if (grown.value < 1) grown.value = Math.min(1, grown.value + (dt || 1) / SPROUTS);
     }
     if (this.snowing) this.day.settled.value = Math.min(1, this.day.settled.value + dt / SETTLES);
+    if (this.snow) this.snow.covered = this.day.settled.value;
     this.snowfall.step(dt, pose);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.rotation.set(pose.pitch, -pose.yaw, -pose.roll);

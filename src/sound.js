@@ -23,11 +23,12 @@ function filter(context, type, frequency, Q = 0.7) {
 
 /**
  * What to play: speed in metres per second, how hard the skis are turning, 0 to 1, whether it is snowing, how near a
- * lift tower is, 0 to 1, whether the skis are on the snow, and how fast they slide sideways, in metres per second.
+ * lift tower is, 0 to 1, whether the skis are on the snow, how fast they slide sideways, in metres per second, and
+ * how deep and how icy the snow is, 0 to 1.
  */
-export function mix(speed, edge, snowing = false, lift = 0, touching = true, skid = 0) {
+export function mix(speed, edge, snowing = false, lift = 0, touching = true, skid = 0, deep = 0, ice = 0) {
   const v = Math.min(1, Math.max(0, speed / LOUDEST));
-  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) : 0, lift: 0.09 * Math.min(1, Math.max(0, lift)), scrape: touching ? 0.2 * Math.min(1, Math.max(0, skid - 0.4) / 4) : 0 };
+  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) * (1 - 0.35 * deep) * (1 + 0.8 * ice) : 0, tone: 5200 - 3900 * deep + 3000 * ice, lift: 0.09 * Math.min(1, Math.max(0, lift)), scrape: touching ? 0.2 * Math.min(1, Math.max(0, skid - 0.4) / 4) * (1 - 0.6 * deep) * (1 + ice) : 0 };
 }
 
 /** The sounds, wired up. Returns a function that sets them for a speed and turn. */
@@ -47,7 +48,8 @@ export function play(context, out) {
     swing.start();
   }
   noise(context, 5.3).connect(filter(context, 'lowpass', 900)).connect(whistle).connect(gusts).connect(wind).connect(out);
-  noise(context, 3.7).connect(filter(context, 'highpass', 1500)).connect(filter(context, 'lowpass', 5200)).connect(skis).connect(out);
+  const tone = filter(context, 'lowpass', 5200); // a hiss on packed snow, a hush in powder, a rasp on ice
+  noise(context, 3.7).connect(filter(context, 'highpass', 1500)).connect(tone).connect(skis).connect(out);
   // A lift tower: a low motor hum, and wheels rattling as the rope runs over them.
   const lift = context.createGain();
   lift.gain.value = 0;
@@ -79,6 +81,7 @@ export function play(context, out) {
     wind.gain.setTargetAtTime(to.wind, now, 0.25);
     whistle.frequency.setTargetAtTime(to.pitch, now, 0.25);
     skis.gain.setTargetAtTime(to.skis, now, 0.08);
+    tone.frequency.setTargetAtTime(to.tone, now, 0.12);
     lift.gain.setTargetAtTime(to.lift, now, 0.2);
     scrape.gain.setTargetAtTime(to.scrape, now, 0.05);
   };

@@ -15,6 +15,7 @@ const NEAR = 260; // metres from the eye within which others' tracks and spray a
 const PUFFS = 1800;
 const LIFE = 0.95; // seconds a puff of snow hangs about
 const [HALF_TRACK, HALF_STANCE] = [0.42, 0.15]; // metres: half the strip a track is drawn on, and from the middle to each ski
+const SINK = 0.075; // metres one's own skis go down into the deepest powder, so that only their tips show
 const FORWARD = 2.9; // metres one's own skis are drawn ahead of the eye: further than real ones, or they would never be seen
 
 /** Marks some entries of an attribute as changed, so only they are sent to the graphics card. */
@@ -199,7 +200,7 @@ export class Marks {
   }
 
   /** Lay track behind a skier, and throw snow. who: their number; the rider is the last. */
-  follow(who, { x, z, heading, speed, edge, skid = 0, air = 0, board = false }, dt, thick = 1) {
+  follow(who, { x, z, heading, speed, edge, skid = 0, air = 0, board = false, deep = 0, ice = 0 }, dt, thick = 1) {
     const trail = this.trails[who];
     const own = who === this.crowd;
     // In the air, or turning on the spot, where the tips would sweep out an arc.
@@ -216,12 +217,12 @@ export class Marks {
       const turned = last[2] + wrap(heading - last[2]); // never the long way round
       this.from.put(at, last);
       this.to.put(at, [x, z, turned]);
-      this.how.put(at, [this.clock, Math.min(1, Math.abs(edge)), Math.min(1, skid / 3), board ? 0.02 : HALF_STANCE]);
+      this.how.put(at, [this.clock, Math.min(1, Math.max(Math.abs(edge), deep * 1.2) * (1 - 0.6 * ice)), Math.min(1, Math.max(skid / 3, deep * 0.8)), board ? 0.02 : HALF_STANCE]);
       trail.last = [x, z, turned];
     }
     // Snow flies off the outside of the turn, more the harder the edges bite, and a lot when they skid.
-    const hard = Math.min(1.6, Math.abs(edge) * 0.55 + skid / 3) * Math.min(1, speed / 9) + Math.min(1, speed / 14) * 0.1;
-    this.owed[who] = Math.min(12, this.owed[who] + hard * dt * 260 * thick);
+    const hard = Math.min(1.6, Math.abs(edge) * 0.55 + skid / 3) * Math.min(1, speed / 9) + Math.min(1, speed / 14) * (0.1 + 0.5 * deep);
+    this.owed[who] = Math.min(12, this.owed[who] + hard * dt * 260 * thick * (1 + deep) * (1 - 0.8 * ice));
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)];
     const out = -Math.sign(edge || 1);
     while (this.owed[who] >= 1) {
@@ -230,9 +231,9 @@ export class Marks {
       const along = r() * 1.7 - 0.7;
       const beside = (r() < 0.65 ? out : -out) * HALF_STANCE;
       const [px, pz] = [x + dx * along - dz * beside, z + dz * along + dx * beside];
-      const [fly, back] = [(0.5 + r() * 2.6) * (0.35 + hard), 0.25 + r() * 0.3];
+      const [fly, back] = [(0.5 + r() * 2.6) * (0.35 + hard) * (1 + 0.35 * deep), 0.25 + r() * 0.3];
       this.start.put(this.puff, [px, this.heightAt(px, pz) + 0.04, pz, this.clock - r() * dt]);
-      this.thrown.put(this.puff, [dx * speed * back - dz * out * fly, 0.6 + r() * 3 * (0.3 + hard), dz * speed * back + dx * out * fly, 0.05 + r() * r() * 0.16]);
+      this.thrown.put(this.puff, [dx * speed * back - dz * out * fly, 0.6 + r() * 3 * (0.3 + hard) * (1 + 0.55 * deep), dz * speed * back + dx * out * fly, (0.05 + r() * r() * 0.16) * (1 + 0.7 * deep)]);
       this.puff = (this.puff + 1) % PUFFS;
     }
   }
@@ -259,7 +260,7 @@ export class Marks {
       if (dt > 0) this.follow(this.crowd, rider, dt);
       return;
     }
-    const { x, z, heading, edge, speed, air = 0 } = rider;
+    const { x, z, heading, edge, speed, air = 0, deep = 0 } = rider;
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)];
     const [sx, sz] = [x + dx * FORWARD, z + dz * FORWARD];
     if (dt > 0) this.follow(this.crowd, { ...rider, x: sx, z: sz }, dt);
@@ -273,7 +274,7 @@ export class Marks {
     this.skiY = (this.skiY ?? want) + (want - (this.skiY ?? want)) * ease;
     const pitch = Math.atan2(front - tail, 2);
     this.skiTilt = ease === 1 ? pitch : this.skiTilt + (pitch - this.skiTilt) * ease;
-    this.skiAt.value.set(sx, Math.max(this.skiY, ground) + 0.015, sz, heading + edge * 0.1);
+    this.skiAt.value.set(sx, Math.max(this.skiY, ground) + 0.015 - SINK * deep * (air ? 0 : 1), sz, heading + edge * 0.1);
     this.skiPose.value.set(this.skiTilt, edge * 0.42, -tilt * 0.8);
     this.handAt.value.set(eye.x, eye.y, eye.z, rider.faces ?? heading);
     this.handPose.value.set(Math.max(-0.35, Math.min(0.2, this.skiTilt * 0.5)), edge * 0.05 + Math.sin(this.clock * 1.7) * 0.004 * Math.min(1, speed / 5), (eye.roll ?? 0) * 0.8, 0);

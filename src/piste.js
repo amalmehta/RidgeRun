@@ -10,10 +10,12 @@ const REACH = 28; // metres each side that get numbers at all, so blending never
 const END = 60; // metres from either end of a run in which a spot is checked for lying past it
 const GROOMABLE = ['easy', 'intermediate'];
 
+/** How many spots the grid has each way. */
+export const pisteSize = (near) => ({ w: Math.ceil((near.maxX - near.x) / PISTE_CELL) + 1, h: Math.ceil((near.maxZ - near.z) / PISTE_CELL) + 1 });
+
 /** Lays every groomed run on a grid: metres down the run, metres to the side, and the sideways direction in x and z. */
 export function layPistes(runs, near) {
-  const w = Math.ceil((near.maxX - near.x) / PISTE_CELL) + 1;
-  const h = Math.ceil((near.maxZ - near.z) / PISTE_CELL) + 1;
+  const { w, h } = pisteSize(near);
   const data = new Float32Array(w * h * 4);
   const best = new Float32Array(w * h).fill(REACH);
   const owner = new Uint8Array(w * h); // 0 is nobody

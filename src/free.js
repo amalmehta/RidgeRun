@@ -6,6 +6,8 @@ const GRAVITY = 9.81;
 const GLIDE = 0.045; // share of one's weight lost to skis rubbing on snow
 const DRAG = 0.0042; // slowing per (metre per second) squared, standing
 const TUCKED = 0.0026; // and crouched
+const PLOUGH = [0.3, 0.05]; // slowing in the deepest powder: metres per second squared, and as much again per metre per second
+const SLIPS = 0.75; // share of their hold that edges lose on bare ice
 const GRIP = 11; // metres per second squared an edge can hold sideways before it skids
 const CARVE = 7.5; // metres per second squared of turning the steering asks for
 const PIVOT = 1.5; // radians per second, the quickest turn at low speed
@@ -27,8 +29,8 @@ const ROUND = 0.6; // seconds to come round after landing askew or backward
 const SOAK = 12; // metres per second down that bent legs take after a real flight
 const DOWN = 1.7; // seconds spent in the snow
 const UP = 1.1; // seconds getting up again
-/** How the skis answer: turning force, quickest turn, and seconds to get onto an edge. A relaxed skier never falls. */
-export const FEEL = { relaxed: { carve: 0.72, pivot: 0.75, lag: 0.24, falls: false }, balanced: { carve: 1, pivot: 1, lag: 0.16, falls: true }, lively: { carve: 1.3, pivot: 1.35, lag: 0.1, falls: true } };
+/** How the skis answer: turning force, quickest turn, seconds to get onto an edge, and how much powder and ice matter. A relaxed skier never falls. */
+export const FEEL = { relaxed: { carve: 0.72, pivot: 0.75, lag: 0.24, falls: false, snow: 0.6 }, balanced: { carve: 1, pivot: 1, lag: 0.16, falls: true, snow: 1 }, lively: { carve: 1.3, pivot: 1.35, lag: 0.1, falls: true, snow: 1 } };
 
 /** Everything solid a skier can run into, looked up by place. trees: hidden ones don't count. posts: [{x, z, room}]. boxes: [{x, z, angle, long, wide}]. */
 export function solids(trees, posts, boxes) {
@@ -68,9 +70,9 @@ export function solids(trees, posts, boxes) {
 }
 
 export class FreeSki {
-  /** heightAt(x, z): the snow. touching(x, z): from solids(). inset(x, z): metres in from the edge of the detailed snow. */
-  constructor(heightAt, touching, inset) {
-    Object.assign(this, { heightAt, touching, inset, feel: FEEL.balanced });
+  /** heightAt(x, z): the snow. touching(x, z): from solids(). inset(x, z): metres in from the edge of the detailed snow. snowAt(x, z): {deep, ice}, from Snow. */
+  constructor(heightAt, touching, inset, snowAt = () => ({ deep: 0, ice: 0 })) {
+    Object.assign(this, { heightAt, touching, inset, snowAt, under: { deep: 0, ice: 0 }, feel: FEEL.balanced });
     this.start(0, 0, 0, 0);
   }
 
@@ -155,6 +157,7 @@ export class FreeSki {
     this.hit = this.thump = 0;
     this.landed = null;
     this.left += Math.min(dt, 0.1);
+    this.under = this.air > 0 ? { deep: 0, ice: 0 } : this.snowAt(this.x, this.z);
     while (this.left >= STEP) {
       this.left -= STEP;
       this.tick(STEP, steer, brake, push, people);
@@ -163,19 +166,20 @@ export class FreeSki {
   }
 
   tick(dt, steer, brake, push, people) {
-    const { carve, pivot, lag } = this.feel;
+    const { carve, pivot, lag, snow } = this.feel;
+    let [deep, ice] = [this.under.deep * snow, this.under.ice * snow];
     if (this.fallen) {
       this.fallen = Math.max(0, this.fallen - dt);
       [steer, brake, push] = [0, 1, false];
       // Swings round to face the way out while getting up.
       if (this.fallen < UP + 0.4) this.heading = wrap(this.heading + wrap(this.rise() - this.heading) * (1 - Math.exp(-dt / 0.3)));
     }
-    this.edge += (steer - this.edge) * (1 - Math.exp(-dt / lag));
+    this.edge += (steer - this.edge) * (1 - Math.exp(-dt / (lag * (1 + 0.9 * deep)))); // powder answers slowly
     const flying = this.air > 0;
     const quick = this.speed;
     const { flight } = this;
     if (flight) this.fly(dt, steer, brake);
-    else this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve) / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (flying ? 0.5 : 1) * dt);
+    else this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve) / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (1 - 0.18 * deep) * (flying ? 0.5 : 1) * dt);
     this.grab += ((flight && brake > 0.5 ? 1 : 0) - this.grab) * (1 - Math.exp(-dt / 0.1));
     if (this.round > 0) {
       this.round = Math.max(0, this.round - dt);
@@ -190,11 +194,12 @@ export class FreeSki {
       let along = this.vx * dx + this.vz * dz;
       let across = this.vz * dx - this.vx * dz; // to the right
       // The edges stop the skis sliding sideways, as far as they hold.
-      const held = GRIP * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * dt; // coming round, the skis lie flat
+      const held = GRIP * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * (1 - SLIPS * ice) * dt; // coming round, the skis lie flat
       across = Math.sign(across) * Math.max(0, Math.abs(across) - held);
       if (push && along < POLING) along += POLE * dt;
       const fast = Math.hypot(along, across);
-      let slowing = GLIDE * GRAVITY + (push && fast > POLING ? TUCKED : DRAG) * fast * fast + brake * BRAKE;
+      let slowing = GLIDE * GRAVITY + (push && fast > POLING ? TUCKED : DRAG) * fast * fast + brake * BRAKE * (1 - 0.4 * ice) + deep * (PLOUGH[0] + PLOUGH[1] * fast);
+      slowing -= GLIDE * GRAVITY * 0.35 * ice;
       if (along < 0 && !this.round) slowing += 6; // nobody means to slide backwards
       const keep = fast > 0 ? Math.max(0, 1 - (slowing * dt) / fast) : 0;
       along *= keep;
@@ -214,14 +219,15 @@ export class FreeSki {
     const ground = this.heightAt(this.x, this.z);
     if (this.y <= ground) {
       this.y = ground;
+      if (flying) deep = this.snowAt(this.x, this.z).deep * snow; // what one comes down in
       if (flight) this.land();
       const climb = this.climb(this.vx, this.vz);
       if (climb > this.vy) {
         // Snow can push up, never pull down, and being thrown about costs speed.
         const knock = climb - this.vy;
-        const keep = 1 - Math.min(0.3, Math.max(0, knock - SOFT) * THUMP);
-        this.thump = Math.max(this.thump, knock);
-        if (knock > (flight ? SOAK : SLAM)) this.fall();
+        const keep = 1 - Math.min(0.3, Math.max(0, knock - SOFT) * THUMP * (1 - 0.6 * deep));
+        this.thump = Math.max(this.thump, knock * (1 - 0.5 * deep)); // powder is a soft landing
+        if (knock > (flight ? SOAK : SLAM) * (1 + 0.35 * deep)) this.fall();
         this.vx *= keep;
         this.vz *= keep;
         this.vy = climb;

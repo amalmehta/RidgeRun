@@ -20,6 +20,7 @@ src/
   cloth.js            one-piece jackets and trousers round a body
   runs.js             which mapped runs can be ridden
   gates.js            the timed slalom course and its clock
+  medals.js           times to beat, and the course of the day
   ghost.js            your best run, kept and raced again
   share.js            a run packed into a link, and read back
   jumps.js            the four jumps, added to the ground
@@ -30,6 +31,7 @@ src/
   free.js             skiing it yourself: slope, grip, air, collisions, falls
   lean.js             steering by tilting a phone or with a controller
   marks.js            fresh tracks, snow spray, your own skis
+  snow.js             where it is packed, deep or icy, and wears
   moguls.js           bumps on the steep black runs, and their shadows
   life.js             decks, signs, ski racks, guests, lift lines
   shadows.js          people's shadows, from how each one stands
@@ -37,7 +39,8 @@ src/
   wild.js             ravens, and snow blowing off the ridges
   painted.js          boxes and bars for lifts and people, and their paint
   weather.js          grey sky and falling snow
-  trees.js            tree shapes, snow and shadows on the graphics card
+  foliage.js          branches, needles and the snow on them
+  trees.js            draws trees: whole close by, as pictures further off
   terrain-data.js     height at any point
   lod.js              which squares of ground to draw
   path.js             clicked points to camera move; ski turns, pace, turn toward the lake

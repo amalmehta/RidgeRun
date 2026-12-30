@@ -21,6 +21,7 @@ flowchart TD
   L --> N[28 Dec 2026: any run, timed gates, falls, livelier people, settling snow]
   N --> O[29 Dec 2026: ghosts, chairlift rides, replays, jumps, race links]
   O --> Q[29 Dec 2026: one switch, one-piece clothes, tilt and controllers, sooner start]
+  Q --> R[29 Dec 2026: fuller trees, powder and ice, medals, course of the day]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -38,6 +39,7 @@ flowchart TD
 - **Something to aim for.** Any of 24 runs can be ridden, with a timed slalom course down it. Hard hits mean a fall. People got better shapes, clothes and ways of skiing, and snow settles while it falls.
 - **Racing and jumping.** Your best run comes back as a ghost, a link lets a friend race it, and four jumps score spins and grabs. You can ride a lift up and watch yourself.
 - **Calmer and closer.** One switch and one card replaced a row of buttons. Clothes became single folded pieces that flap. You can steer by tilting a phone or with a controller.
+- **Snow with character.** Trees got real branches, and pictures of themselves further off. Snow became packed, deep or icy underfoot. An automatic skier sets medal times, and each day has its own course. Browsers without WebGPU got a shorter way to draw.
 
 ## Code map
 
@@ -59,7 +61,7 @@ flowchart TD
 | Sky | `src/sky.js`, `tools/bake_sky.js` | Works out sky and haze colours |
 | Height lookup | `src/terrain-data.js` | Height of the snow at any point |
 | Tree finder | `tools/build_trees.py`, `tools/lidar_points.py` | Finds each tree in the lidar points |
-| Forest | `src/forest.js`, `src/cover.js`, `src/trees.js` | Shade, sight lines and drawing |
+| Forest | `src/forest.js`, `src/cover.js`, `src/foliage.js`, `src/trees.js` | Shade, sight lines and drawing |
 | Groomed snow | `src/piste.js` | Distance along and across each groomed run |
 | Town | `src/town.js`, `tools/build_town.py` | Buildings and roads |
 | Lodges | `src/lodge.js` | The buildings by the run, and their shadows |

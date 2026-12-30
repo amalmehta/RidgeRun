@@ -170,3 +170,16 @@
 4. Trees stood in the decks of two lodges near town, hiding their guests. They are left out now.
 
 **What still gives it away.** Hands are simple shapes, folds are only shading, and everyone has the same build.
+
+## 2026-12-29: fuller trees, powder, ice
+
+![Trees along the run](images/ride.jpg)
+
+**What changed after looking.**
+
+1. The first far trees had bits of branch floating beside them. Each picture spilled into its neighbour, and now stops at its own edge.
+2. Ice first covered whole slopes in strong blue. It is now smaller, greyer patches with ragged edges, smoothed where it is bare.
+3. Without WebGPU the screen could flash black when the picture's sharpness changed. The size now changes before drawing, not after.
+4. In powder the skis sink, so only their tips show.
+
+**What still gives it away.** Branches seen from under a metre look flat, and tracks don't sink deeper in powder.

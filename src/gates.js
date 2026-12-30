@@ -20,9 +20,10 @@ const BLUE = [0.02, 0.1, 0.42];
 
 /**
  * Gates down a line of points `step` metres apart, first the start, last the finish: {x, z, dx, dz (the way
- * through), half (half its width), side}. open(x, z): free of anything solid.
+ * through), half (half its width), side}. open(x, z): free of anything solid. vary: another course down the same
+ * line: the side its first gate is on, how much further apart they are, and metres further down that it starts.
  */
-export function setCourse(line, step, heightAt, open) {
+export function setCourse(line, step, heightAt, open, { side: first = 1, apart = 1, down = 0 } = {}) {
   const long = (line.length - 1) * step;
   if (long < START + STOP + 60) return [];
   const at = (s, aside) => {
@@ -48,14 +49,14 @@ export function setCourse(line, step, heightAt, open) {
     for (const h of [half, 3, 2]) for (let off = 0; off <= SLIDE; off += 4) if (clear(at(from + off * way, 0), h)) return { ...at(from + off * way, 0), half: h, side: 0 };
     return null;
   };
-  const [start, finish] = [endAt(START, 1, 4), endAt(long - STOP, -1, 5)];
+  const [start, finish] = [endAt(START + down, 1, 4), endAt(long - STOP, -1, 5)];
   if (!start || !finish) return [];
   const gates = [start];
-  let side = 1;
+  let side = first;
   for (let s = start.s; gates.length < MOST; ) {
     const [here, next] = [at(s, 0), at(Math.min(long, s + 40), 0)];
     const steep = Math.max(0, heightAt(here.x, here.z) - heightAt(next.x, next.z)) / 40;
-    s += APART[1] + (APART[0] - APART[1]) * Math.min(1, steep / 0.4);
+    s += (APART[1] + (APART[0] - APART[1]) * Math.min(1, steep / 0.4)) * apart;
     if (s > finish.s - 24) break;
     const aside = ASIDE.find((a) => clear(at(s, a * side), WIDE / 2));
     if (aside === undefined) continue; // no room here; the next one keeps the same side

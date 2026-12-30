@@ -140,7 +140,7 @@ export class Forest {
   }
 
   /** Leave out the trees a path runs through. Returns how many. */
-  clear(line) {
+  clear(line, woods = [this, this.belt]) {
     const cells = new Map();
     const size = 8;
     const key = (x, z) => Math.floor(x / size) * 100003 + Math.floor(z / size);
@@ -153,7 +153,7 @@ export class Forest {
           cells.get(k).push(p);
         }
     let gone = 0;
-    for (const t of [this, this.belt]) {
+    for (const t of woods) {
       t.hidden.set(t.built);
       for (let i = 0; i < t.count; i++) {
         if (t.built[i]) continue;
@@ -171,17 +171,43 @@ export class Forest {
     return gone;
   }
 
-  /** A coarse map of the highest branch above the ground, for sight lines. */
-  mapSight() {
+  /** What ask() says while the woods are cleared for another line. Everything is put back before anyone can see. */
+  asIfCleared(line, ask) {
+    const { sight } = this;
+    const hidden = this.hidden.slice();
+    try {
+      this.clear(line, [this]); // the planted trees further out don't come into it
+      this.mapSight(line);
+      return ask();
+    } finally {
+      this.hidden.set(hidden);
+      this.sight = sight;
+    }
+  }
+
+  /** A coarse map of the highest branch above the ground, for sight lines. around: points to redraw it near, if not everywhere. */
+  mapSight(around) {
     const { near, sightWidth: w, sightHeight: h } = this;
-    this.sight = new Uint8Array(w * h);
+    let [x0, z0, x1, z1] = [0, 0, w, h]; // the squares to draw
+    if (around) {
+      const room = 60; // metres; gates stand well within this of the path
+      const cell = (v, from) => Math.floor((v - from) / SIGHT_CELL);
+      [x0, z0, x1, z1] = [w, h, 0, 0];
+      for (const [x, z] of around) {
+        [x0, x1] = [Math.min(x0, cell(x - room, near.x)), Math.max(x1, cell(x + room, near.x))];
+        [z0, z1] = [Math.min(z0, cell(z - room, near.z)), Math.max(z1, cell(z + room, near.z))];
+      }
+      [x0, z0, x1, z1] = [Math.max(0, x0), Math.max(0, z0), Math.min(w, x1), Math.min(h, z1)];
+      this.sight = this.sight.slice();
+      for (let j = z0; j < z1; j++) this.sight.fill(0, j * w + x0, j * w + Math.max(x0, x1));
+    } else this.sight = new Uint8Array(w * h);
     for (let t = 0; t < this.count; t++) {
       if (this.hidden[t]) continue;
       const tx = (this.x[t] - near.x) / SIGHT_CELL;
       const tz = (this.z[t] - near.z) / SIGHT_CELL;
       const r = Math.max(0.5, this.wide[t] / SIGHT_CELL);
-      for (let j = Math.max(0, Math.round(tz - r)); j < Math.min(h, Math.round(tz + r)); j++)
-        for (let i = Math.max(0, Math.round(tx - r)); i < Math.min(w, Math.round(tx + r)); i++) {
+      for (let j = Math.max(z0, Math.round(tz - r)); j < Math.min(z1, Math.round(tz + r)); j++)
+        for (let i = Math.max(x0, Math.round(tx - r)); i < Math.min(x1, Math.round(tx + r)); i++) {
           const away = Math.sqrt((i + 0.5 - tx) ** 2 + (j + 0.5 - tz) ** 2) / r;
           const top = this.tall[t] * (1 - away);
           if (top > 0) this.sight[j * w + i] = Math.max(this.sight[j * w + i], Math.min(255, top * 4));

@@ -28,6 +28,9 @@ flowchart TD
   terrain --> moguls[moguls.js: bumps on black runs] --> terrain
   terrain --> free[free.js: steering] --> main
   forest --> free
+  piste --> under[snow.js: packed, deep, icy] --> free
+  under --> scene
+  free --> medals[medals.js: times to beat, course of the day] --> main
   free --> marks[marks.js: tracks, spray, own skis] --> scene
   skiers --> marks
   lodge --> life[life.js: decks, guests, lift lines] --> scene
@@ -139,7 +142,18 @@ The turns and the speeds are invented: nobody's skiing was measured. Trees are c
 3. Where the snow drops away faster than gravity, the skier leaves it, and lands. The head rides on a spring, as if on bent legs.
 4. Trees, towers, station legs, lodges, decks and people push back and take most of the speed. Skiing stops 45 m inside the edge of the detailed snow. Branches part around the camera, so that a skier in a tree can still see out.
 5. Hitting something at over 6.5 m/s, or landing at over 8.5 m/s downward, means a fall: 1.7 s in the snow and 1.1 s getting up, facing downhill and away from what was hit. With reduced motion the view sinks but doesn't tip.
-6. Relaxed steering turns at 0.72 of the usual force and never falls; lively turns at 1.3 times.
+6. Relaxed steering turns at 0.72 of the usual force and never falls; lively turns at 1.3 times. Relaxed also feels powder and ice at 0.6 of their strength.
+
+### Packed, deep and icy
+
+`snow.js` makes one map, a spot every 4 m, of how deep and how icy the snow is. The skiing, spray, sound and picture all read it, so what looks icy is icy.
+
+1. Within 13 m of a groomed run's middle the snow is packed. From 22 m out it is deep.
+2. Ice lies in patches about 17 m across, only where a run or mogul field is steeper than 15%. The patches come from fixed noise, so everyone has the same ones. About 6% of Ridge Run is icy.
+3. Powder slows a skier by up to 0.3 m/s² and a further 0.05 for each metre per second, delays turns and softens landings. Bare ice takes away up to 75% of the edges' hold and 40% of the brakes.
+4. Each pass presses powder down by 30% and hardens a groomed spot a little, up to a limit. That is forgotten when the page closes, and at each race.
+
+Where the runs are is mapped and the slope is measured. The rest is invented.
 
 Gravity and the slopes are real. Grip, drag, turning and braking are set by feel. The other skiers stop behind you, but you can still ski into them.
 
@@ -172,6 +186,15 @@ Each named run is trimmed to its longest stretch at least 65 m inside the detail
 3. The clock starts and stops at the exact point on the step where the line is crossed, so the time doesn't depend on the frame rate. A miss adds 3 s.
 
 Best times are kept by run and number of gates, so a changed course starts afresh. The course is invented, and other skiers whose routes cross it are replaced, out of sight.
+
+## Medals and the course of the day
+
+1. An automatic skier races each course in the browser with the same physics, on the snow as groomed. It aims near each gate's inside pole, brakes for the turn after it, and follows the run where gates are far apart. Gold is 1.04 times its time, silver 1.18 and bronze 1.4, all rounded up to a second. Those shares are set by judgement.
+2. A course depends on which trees the chosen path clears, so the list works each run out as if it were picked, then puts the woods back.
+3. The course of the day comes from the date alone. The runs are shuffled for each round of 24 days. One without room for gates gives its day to the run half a round away. The date also sets which side the first gate is on, the spacing and where the start is.
+4. During a race new snow is ignored, by the skis and by the ice in the picture, so a storm changes nobody's time.
+
+Times from before there was powder and ice are kept, though the snow they were set on was slightly different.
 
 ## Racing your ghost
 
@@ -277,7 +300,7 @@ If the graphics chip is taken away during any of this, the page says so and offe
 
 ## Phones
 
-- On a small touch screen, detail drops to simpler trees at 60% of the usual distance, and fewer pixels are drawn.
+- On a small touch screen, trees change to pictures at 60% of the usual distance, from pictures half as large, and fewer pixels are drawn.
 - Held upright, the view widens from top to bottom so that at least 38° shows from side to side, up to 74° in height.
 - On any device set to reduce motion, pausing the ride also stops the lifts, the skiers and the snow.
 - The screen is kept awake while the ride moves. If the phone takes the graphics chip away in the background, the page says so and offers to load again.
@@ -309,6 +332,17 @@ The lidar trees stop about 500 m from the run. Past them, the only guide is a ma
 The map reads low: where it says 30%, the lidar found 45% of the ground under branches. Both cover the area around the run, so the lidar sets the correction. The two agree square by square with a correlation of 0.68.
 
 Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each wider to match. 
+
+## Drawing one tree
+
+1. `foliage.js` grows four kinds: fir, pine, spire and dead. Each is a trunk with real branches, and every branch carries sprays of needles cut from one drawn picture. Snow lies on the upper sides.
+2. When the page starts, each kind is photographed from 8 sides: once for what it is made of, once for which way each bit faces. That lets a picture be lit by any sun and gather snow like the tree itself.
+3. Within about 60 m a tree is drawn whole. Beyond, it is one flat picture turned to the camera. Over the last 30% of the distance one fades into the other.
+
+## Without WebGPU
+
+WebGL 2 gets its own shorter way. Each surface works out its final screen colour itself, so there is no second picture to fill and copy. Trees change to pictures at 80% of the usual distance, and a desktop starts at 1.25 pixels per point instead of 1.5.
+
 ## Keeping frames even
 
 1. Every tree's numbers stay on the graphics card in one texture. A frame sends only a list of which trees to draw, 0.3 to 0.4 MB at a time instead of 2.2 MB.
@@ -375,7 +409,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** moguls; the jumps and what tricks earn; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** where powder and ice lie and how they ski; medal times; moguls; the jumps and what tricks earn; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
@@ -385,6 +419,9 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Frames at 640 × 480, at three places on the run, against the version before: 11.3, 11.4 and 8.8 ms against 11.0, 10.0 and 8.6 with WebGPU; 66, 56 and 37 against 53, 49 and 35 with WebGL 2. One pass each, not taken in turns.
 - A scripted skier clears all four jumps at every steering setting. With the jumps in place it finished 21 of the 22 courses heading straight for each gate; on Skyline Trail that still leads into a tree, as before.
 - Reduced motion: through a full spin the view turned at most 0.013 radians in a frame, while the body turned 0.24.
+- WebGL 2 with the new trees and shorter way: 40 to 41 ms a frame at three places, at the 1280 × 960 it now starts with, against 52 to 75 ms at 1536 × 1152 before. Same window, but measured at different moments on a very busy Mac, so the share due to each change isn't known. WebGPU took 14 to 17 ms with the new trees.
+- With the files on the same Mac, the ride started 3.4 s after the first half of the data arrived with WebGL 2 and 3.2 s with WebGPU. One run each; not yet measured on the live site.
+- The automatic skier finishes all 22 courses, and the course worked out for each run in the list matched the one it gets when picked, on all 24. The list of bests filled in 4 to 8 s on a busy Mac.
 - Heights: 0.054 m RMS from USGS's point service at 24 points.
 - Download: about 12.1 MB, and 0.37 MB for each other time of day picked.
 - Turns, lodges and new light: no slowdown that stands out from the noise. In turns with the version before, a typical frame took 10 to 14 ms against 10 to 17 ms, on a very busy Mac.

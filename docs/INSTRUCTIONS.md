@@ -43,12 +43,34 @@ One switch at the bottom picks what you do. Moving it starts that at once.
 
 Turning across the slope slows you down too. Drag with a mouse to look around. You can ski anywhere in the detailed snow, about 2.5 × 2.1 km; trees, towers, lodges and people are solid. Hit one hard, or land hard, and you fall; you are up again in about three seconds. Clicking the slope profile puts you back on the run.
 
+The snow differs from place to place:
+
+| Snow | Where | How it skis |
+| --- | --- | --- |
+| Packed | The groomed runs | Quick, and edges hold |
+| Powder | Beside the runs and in the trees | Slower, turns late, sprays high, lands softly |
+| Ice | Blue-grey patches where a run is steep | Edges slip and braking takes longer |
+
+Skiing the same line again packs powder down and hardens a groomed run. Falling snow covers the ice and softens everything. Relaxed steering feels a little over half as much of it.
+
 ### Racing
 
 1. Pick **Race**, and ski through the start. The clock runs until the finish.
 2. Pass between the two flags of each gate. A miss adds 3 seconds.
 
 Your best time for each run stays in your browser. So does the line you took: next time, a see-through skier rides it beside you, and each gate shows how far ahead or behind you are. Moving along the slope profile starts the race again.
+
+### Medals and your bests
+
+Every course has a bronze, silver and gold time. An automatic skier sets them by racing the same gates on the same snow. The clock shows the next one before you start, and the card says what you won.
+
+On the map, **Your bests** lists every run with your best time, your medal and the next time to beat. Press one to race it. Two runs, Backstroke and Ski Ways Glades, have no room for gates.
+
+### Course of the day
+
+On the map, press **Course of the day**. Everyone with the same date on their calendar gets the same run and gates. It changes at your midnight, and times from earlier days are dropped.
+
+Races are always on freshly groomed snow, even while it snows, so times can be compared.
 
 ### Racing a friend
 
@@ -129,6 +151,6 @@ The path is kept in your browser. It stays in the list as **A path of your own**
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests loading, clothing, tilt and controllers, ghosts, race links, jumps and tricks, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
+| `npm test` | Tests loading, clothing, tilt and controllers, ghosts, race links, medals, the course of the day, powder and ice, jumps and tricks, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |
