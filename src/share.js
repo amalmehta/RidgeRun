@@ -4,6 +4,7 @@ import { EVERY, LONGEST } from './ghost.js';
 
 const KEY = 'race=';
 const VERSION = 1;
+const ON_A_BOARD = 2; // the version for a run on a snowboard, otherwise the same
 const THIN = 3; // of the places kept each fifth of a second, one in this many goes in the link
 const LONGEST_LINK = 12000; // characters; anything longer isn't one of these
 const MOST_BYTES = 40000; // once unzipped
@@ -79,10 +80,10 @@ async function through(stream, bytes, most = Infinity) {
   return out;
 }
 
-/** What goes after the "#". run: the run's name. ghost: {total, splits, trace} as unpack() gives. */
-export async function toHash(run, { total, splits, trace }) {
+/** What goes after the "#". run: the run's name. ghost: {total, splits, trace} as unpack() gives. board: whether it was on a snowboard. */
+export async function toHash(run, { total, splits, trace }, board = false) {
   const w = new Writer();
-  w.number(VERSION);
+  w.number(board ? ON_A_BOARD : VERSION);
   w.text(run);
   w.number(splits.length);
   let before = 0;
@@ -110,14 +111,15 @@ export async function toHash(run, { total, splits, trace }) {
 /** Whether an address's hash says it holds a race. */
 export const holdsRace = (hash) => hash.replace(/^#/, '').startsWith(KEY);
 
-/** Back from toHash(): {run, total, splits, trace}, with a place each fifth of a second. null for anything else. */
+/** Back from toHash(): {run, total, splits, trace, board}, with a place each fifth of a second. null for anything else. */
 export async function fromHash(hash) {
   try {
     const text = hash.replace(/^#/, '').slice(KEY.length);
     if (!holdsRace(hash) || text.length > LONGEST_LINK || !/^[\w-]+$/.test(text)) return null;
     const zipped = Uint8Array.from(atob(text.replaceAll('-', '+').replaceAll('_', '/')), (c) => c.charCodeAt(0));
     const r = new Reader(await through(new DecompressionStream('deflate-raw'), zipped, MOST_BYTES));
-    if (r.number() !== VERSION) return null;
+    const version = r.number();
+    if (version !== VERSION && version !== ON_A_BOARD) return null;
     const run = r.text();
     const gates = r.number();
     if (gates < 2 || gates > 200) return null;
@@ -151,7 +153,7 @@ export async function fromHash(hash) {
         trace.push(a.map((v, c) => (v * (2 * f3 - 3 * f2 + 1) + b[c] * (3 * f2 - 2 * f3) + out[c] * (f3 - 2 * f2 + f) + into[c] * (f3 - f2)) / 10));
       }
     }
-    return trace.flat().every((v) => Math.abs(v) < 1e5) ? { run, total, splits, trace } : null;
+    return trace.flat().every((v) => Math.abs(v) < 1e5) ? { run, total, splits, trace, board: version === ON_A_BOARD } : null;
   } catch {
     return null; // cut short, mistyped or something else entirely
   }

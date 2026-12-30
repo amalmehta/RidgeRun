@@ -4,6 +4,7 @@
 index.html            the page
 src/
   main.js             starts the app; ride, controls, settings
+  fetched.js          data that was asked for early, or a fresh download
   load.js             downloads the data, far ground first
   unpack.js           unpacks elevation and trees
   unpack-worker.js    does that off the main thread
@@ -35,9 +36,10 @@ src/
   moguls.js           bumps on the steep black runs, and their shadows
   life.js             decks, signs, ski racks, guests, lift lines
   shadows.js          people's shadows, from how each one stands
-  groomer.js          the snow groomer near sunset
+  groomer.js          the snow groomer, near sunset and at night
   wild.js             ravens, and snow blowing off the ridges
   painted.js          boxes and bars for lifts and people, and their paint
+  night.js            moonlight, stars, lamps and the town's lights
   weather.js          grey sky and falling snow
   foliage.js          branches, needles and the snow on them
   trees.js            draws trees: whole close by, as pictures further off
@@ -60,6 +62,7 @@ tools/
   check_terrain.py    accuracy check against a separate service
   cog.py              partial reads of large elevation files
 public/
+  early.js            asks for the data before the program arrives
   icon.svg
   data/               what the browser downloads
 test/                 run with npm test

@@ -128,9 +128,10 @@ Button names are Xbox ones; others work by position. Controllers and phones that
 In Settings you can also choose:
 
 - **Guided ride swings through turns:** turns and changes of speed, or a steady glide when off.
+- **You ride:** skis or a snowboard. Each has its own best times, medals and ghost.
 - **Steering, when you ski it yourself:** relaxed (gentle, and you never fall), balanced or lively.
 - **Wind and ski sounds:** off until you turn them on. Includes landings, falls, scraping skis and the gates.
-- **Time of day:** morning, midday or near sunset.
+- **Time of day:** morning, midday, near sunset, or night by moonlight.
 - **Weather:** clear, or snowing with grey light and short views. Snow builds up on roofs, decks, stairs and branches over about two minutes.
 
 The controls fade after four seconds. Move the mouse, or tap, to bring them back.

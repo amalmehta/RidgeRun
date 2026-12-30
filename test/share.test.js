@@ -44,3 +44,8 @@ test('a small link cannot unzip into something huge', async () => {
   assert.ok(text.length < 12000);
   assert.equal(await fromHash(`#race=${text}`), null);
 });
+
+test('a link says whether the run was on a snowboard, and older links still count as skis', async () => {
+  assert.equal((await fromHash(await toHash('Ridge Run', run, true))).board, true);
+  assert.equal((await fromHash(await toHash('Ridge Run', run))).board, false);
+});

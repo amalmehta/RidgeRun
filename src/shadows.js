@@ -23,7 +23,7 @@ const STICKS = [[0, 2, 0.11], [1, 3, 0.11], [2, 4, 0.095], [3, 5, 0.095], [6, 7,
  * at: where it stands. joints: the ends of its sticks from there, in metres. sticks: as STICKS. tall and wide: metres it
  * can reach up and to each side. level: 1 when it stands on a flat floor rather than the snow.
  */
-export function shadowStrip(name, { at, joints, sticks, tall, wide, level = float(0) }, { toSun, around, throughAir, lightAt, groundHeight, shade, snow, curve, clearness }, Kind = THREE.InstancedBufferGeometry) {
+export function shadowStrip(name, { at, joints, sticks, tall, wide, level = float(0) }, { toSun, around, throughAir, lightAt, groundHeight, shade, snow, curve, clearness, night }, Kind = THREE.InstancedBufferGeometry) {
   const g = new Kind();
   const [spots, index] = [[], []];
   for (let k = 0; k <= CUTS; k++)
@@ -71,7 +71,7 @@ export function shadowStrip(name, { at, joints, sticks, tall, wide, level = floa
       dark.assign(max(dark, smoothstep(soft.add(r), soft.negate().add(r), from.sub(along.mul(t)).length())));
     }
     const lit = shade.onSnow(point.xz).x.mul(light.x); // no second shadow where a tree's already falls
-    const ambient = vec3(...snow).mul(max(around(vec3(0, 1, 0)), 0)).mul(light.y).div(Math.PI);
+    const ambient = vec3(...snow).mul(max(around(vec3(0, 1, 0)), 0).mul(light.y).add(night.lampsOn(point, vec3(0, 1, 0)))).div(Math.PI);
     return vec4(throughAir(ambient, point), dark.mul(lit).mul(0.86).mul(light.z));
   })();
   const mesh = new THREE.Mesh(g, m);

@@ -1,5 +1,6 @@
 // Turns packed files into what the page needs: a tier's heights, light and slopes for the graphics card, or the forest.
 // It is seconds of plain arithmetic on a phone, so it runs away from the page, in unpack-worker.js.
+import { fetched } from './fetched.js';
 import { sowForest } from './forest.js';
 import { hollowMoguls, raiseMoguls } from './moguls.js';
 import { layJumps, raiseJumps } from './jumps.js';
@@ -53,7 +54,7 @@ export async function unpackTier({ base, info, moguls = false }, onBytes) {
   const [h, l, trails, town] = await Promise.all([
     gunzip(`${base}${info.name}.height.bin`, onBytes),
     gunzip(`${base}${info.name}.light.bin`, onBytes),
-    moguls && fetch(`${base}trails.json`).then((r) => r.json()),
+    moguls && fetched(`${base}trails.json`).then((r) => r.json()),
     moguls && loadTown(`${base}town.bin`),
   ]);
   const tier = new Tier(info, unpackHeights(h, info), unpackLight(l, info));
@@ -71,6 +72,9 @@ async function unpackForest({ base, forest: { cover, lifts, near, far } }) {
   const [trees, town] = await Promise.all([gunzip(`${base}trees.bin`), loadTown(`${base}town.bin`)]);
   return sowForest([trees, cover], new Tier(near), new Tier(far), lifts, town);
 }
+
+/** The files a job reads. */
+export const needs = (job) => (job.forest ? ['trees.bin', 'town.bin'] : [`${job.info.name}.height.bin`, `${job.info.name}.light.bin`, ...(job.moguls ? ['trails.json', 'town.bin'] : [])]);
 
 /** Do a job, whichever it is. */
 export const made = (job, onBytes) => (job.forest ? unpackForest(job) : unpackTier(job, onBytes));

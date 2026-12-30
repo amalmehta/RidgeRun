@@ -8,9 +8,10 @@ function buffers(thing, found = new Set()) {
   return found;
 }
 
-self.onmessage = async ({ data }) => {
+self.onmessage = async ({ data: { early, ...job } }) => {
+  self.early = early; // see fetched.js
   try {
-    const made = await make(data, (bytes) => self.postMessage({ bytes }));
+    const made = await make(job, (bytes) => self.postMessage({ bytes }));
     self.postMessage({ made }, [...buffers(made)]);
   } catch (error) {
     self.postMessage({ error: String(error?.message ?? error) });

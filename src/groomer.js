@@ -79,7 +79,7 @@ export class Groomer {
     const paint = varying(attribute('paint', 'vec4'), 'vGroomerPaint');
     const lamps = select(paint.w.lessThan(0.5), vec3(0), select(paint.w.lessThan(1.5), paint.rgb.mul(9), paint.rgb.mul(this.flash).mul(14)));
     const body = new THREE.Mesh(machine().geometry(THREE.BufferGeometry), painted('Groomer', {
-      place: this.turn.mul(vec4(positionGeometry, 1)).xyz, facing: this.turn.mul(vec4(normalLocal, 0)).xyz, colour: paint.rgb, settles: 0.4, glow: lamps,
+      place: this.turn.mul(vec4(positionGeometry, 1)).xyz, facing: this.turn.mul(vec4(normalLocal, 0)).xyz, colour: paint.rgb, settles: 0.4, glow: lamps.mul(light.night.bulbs),
     }, light));
     const [a, b, c, d] = [[0, 0.75, -1.9], [0, 0.75, 2.4], [0, 1.9, -0.6], [0, 1.6, 1.2]].map((p) => this.turn.mul(vec4(...p, 0)).xyz);
     const shadow = shadowStrip('GroomerShadow', { at: this.at, joints: [a, b, c, d], sticks: [[0, 1, 1.2], [2, 3, 0.95]], tall: 2.9, wide: 5 }, light, THREE.BufferGeometry);

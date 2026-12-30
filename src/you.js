@@ -3,16 +3,17 @@ import * as THREE from 'three/webgpu';
 import { cameraPosition, normalize, positionGeometry, smoothstep, uniform, varying, vec3 } from 'three/tsl';
 import { painted } from './painted.js';
 import { wrap } from './path.js';
-import { figure, standing } from './people.js';
+import { boarder, figure, standing } from './people.js';
 
 const LOOKS = 0.152; // the number that gives the blue jacket and red skis seen from inside
 const GHOST = [0.3, 0.62, 1.1];
+export const BROADSIDE = 1.15; // radians a braking snowboard turns across the way it goes, heels uphill
 const THICK = 0.62; // how solid a ghost looks
 
 export class You {
   /** ghost: see-through, all one colour. */
   constructor(heightAt, ghost = false) {
-    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0, bank: 0, brake: 0, sway: 0, landed: 1 });
+    Object.assign(this, { heightAt, ghost, off: 0, tuck: 0, pitch: 0, bank: 0, brake: 0, sway: 0, landed: 1, board: false });
   }
 
   build(light) {
@@ -20,14 +21,16 @@ export class You {
     const name = this.ghost ? 'Ghost' : 'You';
     this.grab = uniform(0);
     const worn = standing(name, at, stance, style, this.grab);
-    const g = figure().geometry(THREE.BufferGeometry);
+    const bodies = [figure(), boarder()].map((shape) => shape.geometry(THREE.BufferGeometry));
     const group = new THREE.Group();
-    const add = (material, order) => {
+    this.sorts = bodies.map(() => new THREE.Group()); // on skis, and on a board
+    group.add(...this.sorts);
+    const add = (material, order) => bodies.forEach((g, k) => {
       const mesh = new THREE.Mesh(g, material);
       mesh.frustumCulled = false;
       mesh.renderOrder = order;
-      group.add(mesh);
-    };
+      this.sorts[k].add(mesh);
+    });
     if (!this.ghost) add(painted(name, worn, light), 0);
     else {
       // Only the nearest surface shows, not the insides: depth goes first, a hair behind, then the colour.
@@ -46,7 +49,7 @@ export class You {
   }
 
   /**
-   * body: {x, z, heading, speed, edge}, and optionally feet (their height), air, lying (signed, by side), brake and grab;
+   * body: {x, z, heading, speed, edge}, and optionally feet (their height), air, lying (signed, by side), brake, grab and board;
    * null for nobody. seen: whether to draw the figure. shadows, optional: where to put its shadow, seen or not.
    */
   show(body, dt, { seen = true, shadows = null } = {}) {
@@ -54,15 +57,18 @@ export class You {
     this.group.visible = Boolean(body) && seen;
     if (!body) return;
     const { heightAt } = this;
-    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, going = heading } = body;
-    const [dx, dz] = [Math.sin(heading) * 0.8, -Math.cos(heading) * 0.8];
+    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, going = heading, board = false } = body;
+    this.sorts.forEach((sort, k) => (sort.visible = board === Boolean(k)));
+    this.brake += (brake - this.brake) * Math.min(1, dt * 6);
+    const slip = board ? this.brake * BROADSIDE : 0;
+    const faces = heading + slip;
+    const [dx, dz] = [Math.sin(faces) * 0.8, -Math.cos(faces) * 0.8];
     const [front, back] = [heightAt(x + dx, z + dz), heightAt(x - dx, z - dz)];
     const moving = Math.min(1, speed / 8);
     const lofted = air > 0.15;
     // Every movement runs into the next: nothing about the pose jumps.
     const toward = (from, to, rate) => from + (to - from) * (rate === Infinity ? 1 : Math.min(1, dt * rate));
     this.bank = toward(this.bank, Math.atan(edge * 0.75) * moving * (lofted ? 0.25 : 1), 11);
-    this.brake = toward(this.brake, brake, 6);
     const { bank } = this;
     // The shoulders stay behind as the skis come round.
     this.off += (bank * 1.6 - this.off) * Math.min(1, dt * 3);
@@ -77,11 +83,11 @@ export class You {
     this.sway = toward(this.sway, Math.max(-1, Math.min(1, this.off * 2.2)) * moving, 8);
     // Fallen, one lies along the snow, whichever way it slopes.
     const across = flat ? Math.atan2(heightAt(x - dz * 1.25, z + dx * 1.25) - heightAt(x + dz * 1.25, z - dx * 1.25), 2) : 0;
-    this.pose[0].value.set(x, (air > 0 ? Math.max(feet, (front + back) / 2) : (front + back) / 2) - 0.1 * flat, z, heading);
-    this.pose[1].value.set(nose, (bank + tilt) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
-    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, this.brake * 0.12 * (1 - Math.abs(edge)) * upright, this.off * 0.55 * upright, this.sway);
+    this.pose[0].value.set(x, (air > 0 ? Math.max(feet, (front + back) / 2) : (front + back) / 2) - 0.1 * flat, z, faces);
+    this.pose[1].value.set(nose, (bank + tilt + slip * 0.16 * moving) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
+    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, board ? 0 : this.brake * 0.12 * (1 - Math.abs(edge)) * upright, (board ? slip * 0.45 : this.off * 0.55) * upright, board ? 0 : this.sway);
     this.grab.value = grab * upright;
     const [place, stance, style] = this.pose.map((p) => p.value.toArray());
-    shadows?.put(place, stance, style, { grab: grab * upright });
+    shadows?.put(place, stance, style, { grab: grab * upright, board });
   }
 }

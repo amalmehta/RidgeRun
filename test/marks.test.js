@@ -6,7 +6,7 @@ const column = () => ({ rows: new Map(), begin() {}, put(i, v) { this.rows.set(i
 const uniform = () => ({ value: { set(...v) { this.now = v; } } });
 function marks() {
   const m = new Marks(2, () => 0);
-  Object.assign(m, { from: column(), to: column(), how: column(), start: column(), thrown: column(), gear: {}, skiAt: uniform(), skiPose: uniform(), handAt: uniform(), handPose: uniform() });
+  Object.assign(m, { from: column(), to: column(), how: column(), when: column(), start: column(), thrown: column(), gear: {}, skiAt: uniform(), skiPose: uniform(), handAt: uniform(), handPose: uniform() });
   return m;
 }
 const eye = { x: 0, y: 1.7, z: 0 };
@@ -44,4 +44,17 @@ test('with nobody riding, no skis are shown', () => {
   const m = marks();
   m.step(1 / 60, eye, [], null);
   assert.equal(m.gear.visible, false);
+});
+
+test('braking scrapes the snow, powder leaves its depth, and a race starts on clean snow', () => {
+  const how = (m) => [...m.how.rows.values()].at(-1);
+  assert.equal(how(ski(marks(), {}))[3], 0);
+  assert.ok(how(ski(marks(), { brake: 1 }))[3] > 0.6);
+  assert.equal([...ski(marks(), { deep: 0.8 }).from.rows.values()].at(-1)[3], 0.8);
+  const m = ski(marks(), {});
+  const array = new Float32Array(8).fill(5);
+  const sent = [];
+  m.when.attribute = { array, clearUpdateRanges() {}, addUpdateRange: (...r) => sent.push(r) };
+  m.groom();
+  assert.ok(array.every((v) => v === 0) && sent.length === 1 && !m.trails[2].last);
 });

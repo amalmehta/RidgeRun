@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FEEL, FreeSki, MARGIN, solids } from '../src/free.js';
+import { FEEL, FreeSki, GEAR, MARGIN, solids } from '../src/free.js';
 
 const nothing = () => [];
 const wide = () => 1e6;
@@ -152,4 +152,16 @@ test('the edge of the detailed snow stops a skier without a fall or a knock', ()
     assert.deepEqual([s.hit, s.fallen], [0, 0]);
   }
   assert.ok(s.atEdge && s.speed < 1);
+});
+
+test('a snowboard is slower from edge to edge than skis, and loses less speed in powder', () => {
+  const [skis, board] = [GEAR.skis, GEAR.board].map((gear) => {
+    const turn = Object.assign(on(0, south, 12), { gear });
+    ride(turn, 0.1, { steer: 1 });
+    const deep = Object.assign(new FreeSki(down(0.25), nothing, wide, () => ({ deep: 1, ice: 0 })), { gear });
+    deep.start(0, 0, south, 0);
+    return { edge: turn.edge, powder: ride(deep, 40).speed };
+  });
+  assert.ok(board.edge < skis.edge * 0.75 && board.edge > 0.1, `${board.edge} ${skis.edge}`);
+  assert.ok(board.powder > skis.powder + 1, `${board.powder} ${skis.powder}`);
 });

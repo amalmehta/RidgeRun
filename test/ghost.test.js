@@ -62,11 +62,11 @@ test('storage that is full, blocked or nonsense never stops the skiing', () => {
   for (const text of ['', '[1]', '"x"', '{', 'null']) assert.equal(new Ghosts(() => ({ getItem: () => text })).of('A', course), null);
 });
 
-test('no more than thirty courses are kept, the oldest going first', () => {
+test('no more than sixty courses are kept, the oldest going first', () => {
   const ghosts = new Ghosts(store());
-  for (let k = 0; k < 33; k++) ghosts.keep(`course ${k}`, run());
-  assert.equal(Object.keys(ghosts.kept).length, 30);
-  assert.ok(!ghosts.of('course 0', course) && ghosts.of('course 32', course));
+  for (let k = 0; k < 63; k++) ghosts.keep(`course ${k}`, run());
+  assert.equal(Object.keys(ghosts.kept).length, 60);
+  assert.ok(!ghosts.of('course 0', course) && ghosts.of('course 62', course));
 });
 
 test('the clock at each gate counts the penalties, gates skipped or not', () => {

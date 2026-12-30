@@ -32,6 +32,13 @@ const UP = 1.1; // seconds getting up again
 /** How the skis answer: turning force, quickest turn, seconds to get onto an edge, and how much powder and ice matter. A relaxed skier never falls. */
 export const FEEL = { relaxed: { carve: 0.72, pivot: 0.75, lag: 0.24, falls: false, snow: 0.6 }, balanced: { carve: 1, pivot: 1, lag: 0.16, falls: true, snow: 1 }, lively: { carve: 1.3, pivot: 1.35, lag: 0.1, falls: true, snow: 1 } };
 
+/**
+ * What a snowboard does differently, each as a share of what skis do. lag: time to get from edge to edge. pivot and
+ * carve: how tightly it turns. plough: how much powder slows it, as one wide board floats. push: with a foot, not poles.
+ * grip: one edge on ice instead of two.
+ */
+export const GEAR = { skis: { lag: 1, pivot: 1, carve: 1, plough: 1, push: 1, grip: 1 }, board: { lag: 1.7, pivot: 0.85, carve: 0.94, plough: 0.55, push: 0.75, grip: 0.93 } };
+
 /** Everything solid a skier can run into, looked up by place. trees: hidden ones don't count. posts: [{x, z, room}]. boxes: [{x, z, angle, long, wide}]. */
 export function solids(trees, posts, boxes) {
   const size = 12;
@@ -72,7 +79,7 @@ export function solids(trees, posts, boxes) {
 export class FreeSki {
   /** heightAt(x, z): the snow. touching(x, z): from solids(). inset(x, z): metres in from the edge of the detailed snow. snowAt(x, z): {deep, ice}, from Snow. */
   constructor(heightAt, touching, inset, snowAt = () => ({ deep: 0, ice: 0 })) {
-    Object.assign(this, { heightAt, touching, inset, snowAt, under: { deep: 0, ice: 0 }, feel: FEEL.balanced });
+    Object.assign(this, { heightAt, touching, inset, snowAt, under: { deep: 0, ice: 0 }, feel: FEEL.balanced, gear: GEAR.skis });
     this.start(0, 0, 0, 0);
   }
 
@@ -166,7 +173,9 @@ export class FreeSki {
   }
 
   tick(dt, steer, brake, push, people) {
-    const { carve, pivot, lag, snow } = this.feel;
+    const { snow } = this.feel;
+    const { gear } = this;
+    const [carve, pivot, lag] = ['carve', 'pivot', 'lag'].map((k) => this.feel[k] * gear[k]);
     let [deep, ice] = [this.under.deep * snow, this.under.ice * snow];
     if (this.fallen) {
       this.fallen = Math.max(0, this.fallen - dt);
@@ -194,11 +203,11 @@ export class FreeSki {
       let along = this.vx * dx + this.vz * dz;
       let across = this.vz * dx - this.vx * dz; // to the right
       // The edges stop the skis sliding sideways, as far as they hold.
-      const held = GRIP * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * (1 - SLIPS * ice) * dt; // coming round, the skis lie flat
+      const held = GRIP * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * (1 - SLIPS * ice) * (1 - (1 - gear.grip) * ice) * dt; // coming round, the skis lie flat
       across = Math.sign(across) * Math.max(0, Math.abs(across) - held);
-      if (push && along < POLING) along += POLE * dt;
+      if (push && along < POLING) along += POLE * gear.push * dt;
       const fast = Math.hypot(along, across);
-      let slowing = GLIDE * GRAVITY + (push && fast > POLING ? TUCKED : DRAG) * fast * fast + brake * BRAKE * (1 - 0.4 * ice) + deep * (PLOUGH[0] + PLOUGH[1] * fast);
+      let slowing = GLIDE * GRAVITY + (push && fast > POLING ? TUCKED : DRAG) * fast * fast + brake * BRAKE * (1 - 0.4 * ice) + deep * gear.plough * (PLOUGH[0] + PLOUGH[1] * fast);
       slowing -= GLIDE * GRAVITY * 0.35 * ice;
       if (along < 0 && !this.round) slowing += 6; // nobody means to slide backwards
       const keep = fast > 0 ? Math.max(0, 1 - (slowing * dt) / fast) : 0;
@@ -327,6 +336,6 @@ export class FreeSki {
   /** What the camera needs, as RidePath.at() gives it. */
   pose(out = {}) {
     const { x, z, eye, heading, pitch, edge, speed, lying, side } = this;
-    return Object.assign(out, { x, z, y: eye, ground: this.heightAt(x, z), heading, pitch, roll: edge * 0.15 * Math.min(1, speed / 10) + lying * side * 0.75, lakeYaw: 0, pace: 1 });
+    return Object.assign(out, { x, z, y: eye, ground: this.heightAt(x, z), heading, pitch, roll: edge * (this.gear === GEAR.board ? 0.2 : 0.15) * Math.min(1, speed / 10) + lying * side * 0.75, lakeYaw: 0, pace: 1 });
   }
 }

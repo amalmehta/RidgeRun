@@ -11,7 +11,7 @@ flowchart TD
   map30[Forest Service tree-cover map] --> tint[tools/build_cover.py] --> data
   streets[OpenStreetMap buildings and roads, lidar roof heights] --> pack[tools/build_town.py] --> data
   sun[Sun at three times of day] --> bake[tools/bake_sky.js] --> data
-  data --> load[load.js, unpack.js: far ground first] --> terrain[terrain-data.js: heights]
+  data --> soon[early.js: asks at once] --> load[load.js, unpack.js: far ground first] --> terrain[terrain-data.js: heights]
   data --> cover[cover.js: forest beyond the lidar] --> forest
   cover --> scene
   data --> forest[forest.js: trees, shade, sight lines]
@@ -50,6 +50,7 @@ flowchart TD
   wild[wild.js: ravens, blowing snow] --> scene
   main --> ghost[ghost.js: best runs] --> you[you.js: you and your ghost] --> scene
   main --> watch[watch.js: outside camera, replay] --> scene
+  town --> night[night.js: moon, stars, lamps] --> scene
 ```
 
 ## Parts
@@ -65,7 +66,9 @@ flowchart TD
 | `tools/build_lifts.py` | Packs the lifts' towers; measures their heights from lidar |
 | `tools/bake_sky.js` | Works out the sky's colour for each time of day |
 | `tools/check_terrain.py` | Compares shipped heights with a separate USGS service |
-| `src/load.js` | Downloads the ground in two halves, the far view first |
+| `public/early.js` | Asks for the data before the program itself has arrived |
+| `src/fetched.js` | Hands that data over, or fetches what isn't there |
+| `src/load.js` | Loads the ground in two halves, the far view first |
 | `src/unpack.js`, `src/unpack-worker.js` | Unpack elevation and plant the forest off the main thread, or on it where workers are blocked |
 | `src/town-data.js` | Unpacks the town |
 | `src/terrain-data.js` | Answers "how high is the ground here?" |
@@ -97,6 +100,7 @@ flowchart TD
 | `src/groomer.js` | The snow groomer's lane, driving and shape |
 | `src/wild.js` | Ravens, and snow blowing off the ridges |
 | `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
+| `src/night.js` | Moonlight, stars, lamps on the snow and the town's lights |
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
@@ -156,6 +160,12 @@ The turns and the speeds are invented: nobody's skiing was measured. Trees are c
 Where the runs are is mapped and the slope is measured. The rest is invented.
 
 Gravity and the slopes are real. Grip, drag, turning and braking are set by feel. The other skiers stop behind you, but you can still ski into them.
+
+## On a snowboard
+
+A snowboard uses the same physics with six numbers changed. It is slower from edge to edge (1.7 times the delay), pivots less at low speed, and holds an edge a little less. Powder slows it about half as much. Pushing along the flat is weaker, as there are no poles. Braking turns the board across the hill. The numbers are set by feel.
+
+You stand sideways, left foot first, and leave one line in the snow instead of two. Boards have their own best times, medals and ghosts, because the automatic skier's times on one would be unfair to the other. A friend's link says which they rode, and either can race the other.
 
 ## Steering by tilt or controller
 
@@ -246,7 +256,7 @@ A lift is offered when its bottom station is within 330 m of the end of a run, o
 
 ## Tracks, spray and your own skis
 
-Every 1.3 m of skiing lays one piece of track: 3,000 for you, about 3.9 km, and 150 for each other skier. The oldest is replaced. A piece is a strip on the snow, shaded as two grooves, deeper the harder the skis were on edge. Up to 1,800 puffs of snow fly off the outside of turns, for just under a second each. Your skis are drawn 2.9 m ahead of the camera, further than real ones, or they would never be in view.
+Every 1.3 m of skiing lays one piece of track: 3,000 for you, about 3.9 km, and 150 for each other skier. The oldest is replaced. A piece is a strip on the snow. In powder it is a trench up to 0.3 m deep; on packed snow, a shallow groove. Sliding sideways scrapes a wide band and piles snow along its outer side. The ground itself stays flat: the shader works out where the line of sight would meet a real trench, and whether its wall is in the way of the sun. A race starts with the groomers having been, so all tracks are wiped then. Up to 1,800 puffs of snow fly off the outside of turns, for just under a second each. Your skis are drawn 2.9 m ahead of the camera, further than real ones, or they would never be in view.
 
 ## Moguls
 
@@ -257,6 +267,13 @@ Steep runs that are never groomed (black, not through trees, and at least 15 m f
 There are three suns, all on 10 February: 8:30 (15° high), 12:15 (37°) and 16:50 (7°). Each needs its own shadow map of the land and its own sky, worked out ahead of time. Midday's come with the page. The others are 0.37 MB each, fetched when picked. The trees' and lodges' shadows are redrawn in the browser.
 
 The camera's colour correction stays at its midday setting, so morning and evening light look warm. Exposure makes up part of the lost light, set by eye.
+
+## Night
+
+1. The moon stands where the sun does at midday, so the midday shadow maps serve again and nothing more is downloaded. Its light is a fiftieth of the sun's, far more than a real moon's. The camera makes up for most of that.
+2. About 13,000 lights stand on the town's mapped buildings and roads. Which are lit, and their colours, are invented. Each is never smaller than about a pixel.
+3. Up to eight lamps light the snow, people and buildings at once: the nearest of two on each lodge, and the groomer's front and back lights. Nothing blocks a lamp's light, so they cast no shadows.
+4. Stars are scattered at random. They are not the real sky.
 
 ## Lodges
 
@@ -289,10 +306,12 @@ It works with each time of day, and nothing extra is downloaded.
 
 ## Starting up
 
-1. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake.
-2. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
-3. The ride starts when the path and its trees are ready.
-4. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. People's clothes are worked out then too. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
+1. A tiny script asks for the data straight away, while the main program is still downloading.
+2. The graphics card needs seconds to get ready to draw the land and trees on a first visit. That starts as soon as the program is there, with blank ground and a forest of no trees, and goes on while the data arrives.
+3. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake.
+4. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
+5. The ride starts when the path and its trees are ready.
+6. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. People's clothes are worked out then too. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
 
 The trees are planted in the background while the ground downloads. That used to hold up the page for over a second.
 
@@ -409,13 +428,14 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** where powder and ice lie and how they ski; medal times; moguls; the jumps and what tricks earn; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** the moon, the stars and which lights are on at night; how a snowboard handles; where powder and ice lie and how they ski; medal times; moguls; the jumps and what tricks earn; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
 - `npm test`: path, level of detail (including cracks between squares), sky, unpacking, sharpness, and the real ride.
 - On the real run, skied: eye 1.30 to 2.09 m above the snow, at most 2.89 m from the mapped line, 48 to 83 km/h, 155 s from top to bottom. A steady glide takes 156 s.
-- First visit, with nothing ready on the graphics card: the ride started after 6.1 s, against 14.8 s before, and the last things arrived at 16.5 s. While they did, a typical frame took 12 ms; the two slowest took 0.40 and 0.24 s. Measured before the birds, groomer and race links were finished, and not repeated since, as the Mac was too busy.
+- Starting, against the version before, in turns, four goes each, on a 25 Mbit/s line made for the test and with nothing ready on the graphics card: first picture after 2.8 to 3.8 s, against 4.9 to 7.3; the ride after 5.9 to 6.8 s, against 9.1 to 13.4. On a return visit both took about 2 to 3 s, bar one old start of 5.6.
+- Frames at 1280 × 657 with WebGPU, at three places, two goes each: 9.2 to 11.4 ms, against 8.3 to 9.9 for the version before. At night, one go: 10.3 to 11.1 ms.
 - Frames at 640 × 480, at three places on the run, against the version before: 11.3, 11.4 and 8.8 ms against 11.0, 10.0 and 8.6 with WebGPU; 66, 56 and 37 against 53, 49 and 35 with WebGL 2. One pass each, not taken in turns.
 - A scripted skier clears all four jumps at every steering setting. With the jumps in place it finished 21 of the 22 courses heading straight for each gate; on Skyline Trail that still leads into a tree, as before.
 - Reduced motion: through a full spin the view turned at most 0.013 radians in a frame, while the body turned 0.24.

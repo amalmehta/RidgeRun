@@ -92,7 +92,7 @@ const sewn = (skis) => {
 export const boarder = () => {
   const s = new Shape();
   s.box([0, 0.03, 0], [0.26, 0.022, 1.2], BASE);
-  for (const way of [-1, 1]) s.box([0, 0.055, way * 0.66], [0.235, 0.02, 0.2], BASE, new THREE.Matrix4().makeRotationX(way * -0.3));
+  for (const way of [-1, 1]) s.box([0, 0.043, way * 0.63], [0.255, 0.02, 0.1], BASE, new THREE.Matrix4().makeRotationX(way * -0.25)).ball([0, 0.058, way * 0.675], 0.128, BASE, [1, 0.1, 0.85], 14);
   // Turned side on: what was across is now along the board.
   trousers(s, [[[0.0, 0.83, -0.1], [-0.13, 0.56, -0.24], [0.02, 0.27, -0.25], [-1, -0.3]], [[0.0, 0.83, 0.1], [-0.13, 0.56, 0.24], [0.02, 0.27, 0.25], [-1, 0.15]]]);
   const top = new Shape();

@@ -43,3 +43,23 @@ test('the far ground answers first, and the fine ground slots in after', { skip:
   assert.ok(fine !== rough && Math.abs(fine - rough) < 4, `${rough}, then ${fine}`);
   assert.ok(terrain.near.bumpyAt && terrain.near.slopes.length === terrain.near.width * terrain.near.height * 2);
 });
+
+test('files asked for early are used once, counted once, and fetched again only if they failed', async (t) => {
+  const { counted, fetched, gathered } = await import('../src/fetched.js');
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url) => (asked.push(url), new Response('new')));
+  t.after(() => delete globalThis.early);
+  const bytes = new TextEncoder().encode('early').buffer;
+  const failed = Promise.reject(new Error('lost'));
+  failed.catch(() => {});
+  globalThis.early = { base: 'http://test/', pieces: { a: { got: 5, bytes: Promise.resolve(bytes) }, b: { got: 0, bytes: failed } } };
+  let got = 0;
+  const early = await gathered('http://test/', ['a', 'b', 'c'], (n) => (got += n));
+  assert.equal(got, 5);
+  assert.deepEqual(Object.keys(early.pieces), ['a']);
+  assert.ok(!counted('http://test/a'), 'the page still has to count its own');
+  assert.deepEqual(await Promise.all(['a', 'b', 'c'].map(async (n) => (await fetched(`http://test/${n}`)).text())), ['early', 'new', 'new']);
+  globalThis.early = early; // as the worker has it
+  assert.ok(counted('http://test/a') && !counted('http://test/b'));
+  assert.deepEqual([...asked].sort(), ['http://test/b', 'http://test/c']);
+});

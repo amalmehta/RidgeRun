@@ -106,7 +106,7 @@ export function shapeLodges(lodges) {
 }
 
 /** light: the scene's shared shading pieces, with the trees' shadow map. */
-export function buildLodges(lodges, { toSun, sunlight, around, throughAir, lightAt, skyColour, groundHeight, shade, snow, curve, settled }) {
+export function buildLodges(lodges, { toSun, sunlight, around, throughAir, lightAt, skyColour, groundHeight, shade, snow, curve, settled, night }) {
   const g = new THREE.BufferGeometry();
   for (const [name, list] of Object.entries(shapeLodges(lodges))) g.setAttribute(name, new THREE.Float32BufferAttribute(list, name === 'position' || name === 'normal' ? 3 : 4));
   const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
@@ -131,6 +131,7 @@ export function buildLodges(lodges, { toSun, sunlight, around, throughAir, light
     const pick = (k) => (k === TIMBER.length - 1 ? vec3(...TIMBER[k]) : select(own.lessThan((k + 1) / TIMBER.length), vec3(...TIMBER[k]), pick(k + 1)));
     const colour = select(kind.greaterThan(2.5), vec3(...ROCK), select(kind.greaterThan(1.5), vec3(...snow), pick(0).mul(0.7))).toVar();
     const glass = float(0).toVar();
+    const lamplit = float(0).toVar(); // how brightly the room behind it is lit
     If(kind.lessThan(0.5), () => {
       const plank = up.div(0.24);
       const groove = smoothstep(0.12, 0.02, abs(fract(plank).sub(0.5)).oneMinus().sub(0.5)).mul(smoothstep(0.16, 0.05, pixel));
@@ -146,6 +147,8 @@ export function buildLodges(lodges, { toSun, sunlight, around, throughAir, light
       colour.assign(mix(colour, vec3(...TRIM), within(across, level, float(0.78), float(0.78)).mul(rows)));
       const bars = within(across, level, float(0.035), float(0.7)).max(within(across, level, float(0.7), float(0.03)));
       glass.assign(within(across, level, float(0.66), float(0.66)).mul(rows).mul(bars.mul(smoothstep(0.1, 0.03, pixel)).oneMinus()));
+      const room = vec2(floor(along.div(gap)), floor(up.div(storey))).add(own.mul(77)).toVar();
+      lamplit.assign(fract(sin(dot(room, vec2(12.99, 78.23))).mul(4375.85)).sub(0.25).mul(1.6).clamp(0, 1).mul(smoothstep(-0.9, 0.6, level).mul(0.45).add(0.55)));
       colour.assign(mix(colour, vec3(...TRIM), within(fromDoor, up.sub(1.15), float(1.05), float(1.15)).mul(entry)));
       colour.assign(mix(colour, pick(0).mul(0.45), within(fromDoor, up.sub(1.1), float(0.9), float(1.05)).mul(entry)));
     });
@@ -157,12 +160,12 @@ export function buildLodges(lodges, { toSun, sunlight, around, throughAir, light
     const reach = shade.shadeHeight(uv).toVar();
     const sun = smoothstep(0.35, 1.3, reach.sub(place.y.sub(groundHeight(spot)))).mul(0.94).oneMinus();
     const lit = colour.mul(sunlight.mul(max(dot(n, toSun), 0)).mul(flatLight.x).mul(sun)
-      .add(max(around(n), 0).mul(flatLight.y).mul(tucked))).div(Math.PI).toVar();
+      .add(max(around(n), 0).mul(flatLight.y).mul(tucked)).add(night.lampsOn(place, n))).div(Math.PI).toVar();
     If(glass.greaterThan(0), () => {
       const ray = normalize(point.sub(cameraPosition));
       const back = reflect(ray, n);
       const mirrored = skyColour(back, clamp(back.y, 0.03, 1).asin()).mul(0.32);
-      lit.assign(mix(lit, mirrored.add(0.004), glass));
+      lit.assign(mix(lit, mirrored.add(0.004).add(vec3(1.5, 0.92, 0.42).mul(lamplit).mul(night.lamp)), glass));
     });
     return throughAir(lit, point);
   })();

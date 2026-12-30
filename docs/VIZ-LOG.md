@@ -183,3 +183,19 @@
 4. In powder the skis sink, so only their tips show.
 
 **What still gives it away.** Branches seen from under a metre look flat, and tracks don't sink deeper in powder.
+
+## 2026-12-30: night, worn snow, a snowboard
+
+![Night, with South Lake Tahoe lit below](images/night.jpg)
+
+![On a snowboard, in a turn](images/board.jpg)
+
+**What it adds.** Snow now keeps a record of how you rode it. At night the eye goes to the town, which by day is easy to miss.
+
+**What changed after looking.**
+
+1. The first tracks could not be seen at all: the shader took a power of a negative number. The first banks of snow jumped from side to side; they now fade out and in.
+2. The board's nose was jagged and too low to see. It is now cut in finer slices and drawn further ahead.
+3. The first night was a flat blue with hardly a star. The sky is darker now and the snow brighter.
+
+**What still gives it away.** Lamps cast no shadows, and the edge of a trench is flat when seen from ground level.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { GEAR } from '../src/free.js';
 import { setCourse } from '../src/gates.js';
 import { MEDALS, courseOfTheDay, medalFor, pace, targets, withoutOldDays } from '../src/medals.js';
 
@@ -62,4 +63,10 @@ test('gates can be set another way down the same run', () => {
 
 test('times on days gone by are dropped, all else is kept', () => {
   assert.deepEqual(withoutOldDays({ 'Liz\'s, 9 gates': 1, 'day 2027-01-04, 8 gates': 2, 'day 2027-01-05, 8 gates': 3 }, 'day 2027-01-05'), { 'Liz\'s, 9 gates': 1, 'day 2027-01-05, 8 gates': 3 });
+});
+
+test('a snowboard has its own time to beat', () => {
+  const course = setCourse(line, 1, slope(0.2), () => true);
+  const [skis, board] = [GEAR.skis, GEAR.board].map((gear) => pace(course, line, slope(0.2), packed, gear));
+  assert.ok(board > 0 && board !== skis && Math.abs(board / skis - 1) < 0.25, `${skis} ${board}`);
 });

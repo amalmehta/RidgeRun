@@ -1,0 +1,169 @@
+// Night: moonlight, stars, lit windows, the lamps on the snow and the lights of South Lake Tahoe. The buildings and roads
+// are mapped, so the town's lights stand where real ones could; which are lit, their colours, the moon and the stars are invented.
+import * as THREE from 'three/webgpu';
+import {
+  Fn, If, Loop, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, floor, fract, max, min, normalize, positionGeometry, screenSize, sin, smoothstep, uniform,
+  uniformArray, varying, vec3, vec4,
+} from 'three/tsl';
+
+export const DIMMER = 0.55; // how much darker the picture is left than the camera would make it. Set by eye.
+const MOON = 0.02; // the moon's light as a share of the sun's: far more than real, as the camera makes up for it anyway
+const [ON_SNOW, IN_SKY] = [[0.74, 0.9, 1.22], [0.42, 0.56, 0.82]]; // how moonlight looks to the eye next to sunlight
+export const LAMPS = 8; // the most that light the snow at once
+const FADES = [180, 260]; // metres from the eye at which a lamp's pool of light fades away
+const [WARM, WHITE] = [[1, 0.66, 0.34], [1, 0.93, 0.8]];
+const TOWN = [[1, 0.6, 0.27], [1, 0.8, 0.55], [0.82, 0.92, 1]]; // sodium, warm and cold lamps
+const HOTEL = [[1, 0.25, 0.2], [0.45, 0.4, 1], [1, 0.75, 0.4], [1, 0.85, 0.65]];
+const APART = 42; // metres between street lamps
+const TALL = 15; // metres; taller buildings have many lit windows
+
+/** The clear sky by moonlight, from the one at midday, with the moon where the sun would be. */
+export function moonlit({ sun, pixels, balance }) {
+  return { balance, sun: sun.map((v, k) => v * MOON * ON_SNOW[k]), pixels: pixels.map((v, i) => (i % 4 < 3 ? v * MOON * IN_SKY[i % 4] : v)) };
+}
+
+/** Everything about the night that the scene's materials share. */
+export class Night {
+  constructor() {
+    this.on = uniform(0); // 1 at night
+    this.lamp = uniform(0); // what makes a light come out as bright on the screen as it is written, whatever the camera does
+    this.bulbs = uniform(1); // the same for lights that are also on by day
+    const list = () => Array.from({ length: LAMPS }, () => new THREE.Vector4());
+    this.at = uniformArray(list(), 'vec4'); // x, y, z, how strong
+    this.way = uniformArray(list(), 'vec4'); // which way it points, and 1 for a beam or 0 for light all round
+    /** Light from the lamps on a surface at `p` facing `n`, ready to be multiplied by its colour. */
+    this.lampsOn = Fn(([p, n]) => {
+      const sum = vec3(0).toVar();
+      If(this.on.greaterThan(0), () => {
+        Loop(LAMPS, ({ i }) => {
+          const [at, way] = [this.at.element(i).toVar(), this.way.element(i).toVar()];
+          If(at.w.greaterThan(0), () => {
+            const to = at.xyz.sub(p).toVar();
+            const far = to.length().toVar();
+            const ray = to.div(max(far, 0.01)).toVar();
+            const beam = max(way.w.oneMinus(), smoothstep(0.62, 0.93, dot(ray, way.xyz).negate()));
+            const reaches = smoothstep(70, 8, far).div(far.mul(far).add(way.w.mul(60)).add(5));
+            sum.addAssign(vec3(...WARM).mul(way.w.oneMinus()).add(vec3(...WHITE).mul(way.w)).mul(max(dot(n, ray), 0).mul(0.85).add(0.15)).mul(at.w).mul(beam).mul(reaches));
+          });
+        });
+      });
+      return sum.mul(this.lamp);
+    });
+    /** Stars in a direction. */
+    this.stars = Fn(([d]) => {
+      // Space is cut into cells, some with a star in; those the sky passes close to show brightest.
+      const p = d.mul(95).toVar();
+      const wide = dFdx(p).length().add(dFdy(p).length()).mul(0.6).toVar();
+      const cell = floor(p).toVar();
+      const luck = (a, b, c) => fract(sin(dot(cell, vec3(a, b, c))).mul(43758.5453));
+      const middle = vec3(luck(12.99, 78.23, 37.72), luck(39.35, 11.14, 83.16), luck(73.16, 52.24, 9.15)).sub(0.5).mul(0.6).add(0.5);
+      const off = fract(p).sub(middle).length();
+      const there = smoothstep(0.8, 1, luck(26.65, 36.12, 61.7));
+      const size = max(wide, 0.07).toVar();
+      const colour = vec3(0.8, 0.9, 1.15).mix(vec3(1.1, 0.95, 0.75), luck(5.3, 91.7, 17.9));
+      return colour.mul(smoothstep(size, size.mul(0.2), off)).mul(there.pow(2)).mul(float(0.07).div(size).min(1).sqrt()).mul(smoothstep(0.02, 0.3, d.y)).mul(2.6);
+    });
+  }
+
+  /** exposure: what the camera is set to now, and what it is on a clear midday. */
+  set(on, exposure, usual) {
+    this.on.value = on ? 1 : 0;
+    this.lamp.value = on ? 1 / exposure : 0;
+    this.bulbs.value = on ? usual / exposure : 1;
+  }
+
+  /** Two lamps on each lodge, one over each long wall. lodges: from findLodges(). */
+  hang(lodges) {
+    this.hung = lodges.flatMap(({ x, y, z, angle, wide, eave }) => [-1, 1].map((way) => {
+      const out = way * (wide / 2 + 1.6);
+      return { x: x - Math.sin(angle) * out, y: y + Math.min(eave, 5), z: z + Math.cos(angle) * out };
+    }));
+  }
+
+  /** Light the lamps nearest the eye. groomer, optional: {x, y, z, heading} of one at work. */
+  step(eye, groomer) {
+    if (!this.on.value) return;
+    const lamps = [];
+    if (groomer) {
+      const [dx, dz] = [Math.sin(groomer.heading), -Math.cos(groomer.heading)];
+      for (const way of [1, -1]) lamps.push({ x: groomer.x + dx * way * 1.6, y: groomer.y + 3.2, z: groomer.z + dz * way * 1.6, strong: way > 0 ? 170 : 90, way: [dx * way * 0.94, -0.34, dz * way * 0.94] });
+    }
+    for (const l of this.hung ?? []) lamps.push({ ...l, strong: 62 });
+    for (const l of lamps) l.away = Math.hypot(l.x - eye.x, l.z - eye.z);
+    lamps.sort((a, b) => a.away - b.away);
+    for (let k = 0; k < LAMPS; k++) {
+      const l = lamps[k];
+      const near = l ? Math.min(1, Math.max(0, (FADES[1] - l.away) / (FADES[1] - FADES[0]))) : 0;
+      if (l) this.at.array[k].set(l.x, l.y, l.z, l.strong * near);
+      else this.at.array[k].w = 0;
+      if (l) this.way.array[k].set(...(l.way ?? [0, 0, 0]), l.way ? 1 : 0);
+    }
+  }
+}
+
+/** Where the town's lights are: [x, y, z, red, green, blue, how bright], one after another. drawn: numbers of the buildings left out. */
+export function townLights({ buildings: b, roads }, drawn, heightAt) {
+  const out = [];
+  let seed = 4711;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const add = (x, y, z, [r, g, bl], bright) => out.push(x, y, z, r, g, bl, bright);
+  for (let i = 0; i < b.count; i++) {
+    if (drawn.has(i)) continue;
+    const ground = heightAt(b.x[i], b.z[i]);
+    if (b.tall[i] < TALL) {
+      if (random() < 0.62) add(b.x[i], ground + b.tall[i] * 0.7 + 2, b.z[i], TOWN[random() < 0.75 ? 1 : 0], 0.25 + random() * 0.5);
+      continue;
+    }
+    const [c, s] = [Math.cos(b.angle[i]), Math.sin(b.angle[i])];
+    const many = Math.min(60, Math.round((b.long[i] + b.wide[i]) * b.tall[i] / 60));
+    const sign = HOTEL[Math.floor(random() * HOTEL.length)];
+    for (let k = 0; k < many; k++) {
+      const long = random() < 0.5;
+      const [u, v] = long ? [(random() - 0.5) * b.long[i], (random() < 0.5 ? -0.55 : 0.55) * b.wide[i]] : [(random() < 0.5 ? -0.55 : 0.55) * b.long[i], (random() - 0.5) * b.wide[i]];
+      add(b.x[i] + u * c - v * s, ground + b.tall[i] * (0.1 + 0.9 * random()), b.z[i] + u * s + v * c, k % 6 ? TOWN[1] : sign, k % 6 ? 0.4 + random() * 0.4 : 1.4);
+    }
+  }
+  for (const { width, line } of roads) {
+    let left = APART * random();
+    for (let k = 1; k < line.length; k++) {
+      const [[ax, az], [bx, bz]] = [line[k - 1], line[k]];
+      const long = Math.hypot(bx - ax, bz - az);
+      for (; left < long; left += APART * (width > 9 ? 1 : 2.4)) {
+        const [x, z] = [ax + ((bx - ax) * left) / long, az + ((bz - az) * left) / long];
+        add(x, heightAt(x, z) + 8, z, TOWN[width > 9 ? 0 : random() < 0.6 ? 0 : 2], width > 9 ? 1.1 : 0.55);
+      }
+      left -= long;
+    }
+  }
+  return Float32Array.from(out);
+}
+
+/** All those lights in one draw: each a dot no smaller than the screen can show. */
+export function buildLights(lights, { survives, curve, night, clearness }) {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+  g.setIndex([0, 1, 2, 1, 3, 2]);
+  g.instanceCount = lights.length / 7;
+  const list = new THREE.InstancedInterleavedBuffer(lights, 7);
+  g.setAttribute('stands', new THREE.InterleavedBufferAttribute(list, 3, 0));
+  g.setAttribute('shines', new THREE.InterleavedBufferAttribute(list, 4, 3));
+  const shines = attribute('shines', 'vec4');
+  const stands = attribute('stands', 'vec3');
+  const flat = stands.xz.sub(cameraPosition.xz);
+  const at = vec3(stands.x, stands.y.sub(dot(flat, flat).mul(curve)), stands.z);
+  const away = at.sub(cameraPosition);
+  const far = away.length();
+  const right = normalize(cross(away, vec3(0, 1, 0)));
+  const up = normalize(cross(right, away));
+  const size = max(float(0.9), far.div(screenSize.y).mul(1.25));
+  const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  m.positionNode = at.add(right.mul(positionGeometry.x).add(up.mul(positionGeometry.y)).mul(size));
+  const spot = varying(positionGeometry.xy, 'vTownLamp');
+  // Further off it is fainter, though never as faint as it would really be.
+  const colour = varying(shines.rgb.mul(shines.w).mul(min(float(5200).div(far), 1.6)).mul(survives(at)).mul(night.lamp).mul(clearness.mul(0.5).add(0.5)), 'vTownLampColour');
+  m.colorNode = Fn(() => vec4(colour.mul(smoothstep(1, 0.15, spot.length())).mul(1.5), 1))();
+  const mesh = new THREE.Mesh(g, m);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 1;
+  return mesh;
+}

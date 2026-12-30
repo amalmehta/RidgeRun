@@ -1,6 +1,6 @@
 // Medals for the timed gates, and the course of the day. Nobody made up the times to beat: an automatic skier races each
 // course on the same slope and snow as anyone else, and the medals are set by how long it takes.
-import { FreeSki } from './free.js';
+import { FreeSki, GEAR } from './free.js';
 import { Race } from './gates.js';
 import { wrap } from './path.js';
 
@@ -13,18 +13,18 @@ const AHEAD = 28; // metres along the run it looks then
 const LONGEST = 420; // seconds before it gives up
 const STEP = 1 / 60;
 
-/** Seconds the automatic skier takes for a course down a line of points, penalties and all, or null when it never gets down. */
-export function pace(course, line, heightAt, snowAt) {
+/** Seconds the automatic skier takes for a course down a line of points, penalties and all, or null when it never gets down. gear: from GEAR. */
+export function pace(course, line, heightAt, snowAt, gear = GEAR.skis) {
   if (course.length < 3) return null;
   for (const holds of HOLDS) {
-    const took = ski(course, line, heightAt, snowAt, holds);
+    const took = ski(course, line, heightAt, snowAt, holds, gear);
     if (took) return took;
   }
   return null;
 }
 
-function ski(course, line, heightAt, snowAt, holds) {
-  const skier = new FreeSki(heightAt, () => [], () => 1e6, snowAt);
+function ski(course, line, heightAt, snowAt, holds, gear) {
+  const skier = Object.assign(new FreeSki(heightAt, () => [], () => 1e6, snowAt), { gear });
   const race = new Race(course);
   const [start] = course;
   // The way through each gate that turns least: near the pole on the side the others are.

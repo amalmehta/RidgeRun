@@ -85,8 +85,9 @@ export class Shade {
 }
 
 export class Trees {
-  /** shade: the map to draw their shadows in. lodges: what else casts one. reach: how far off trees are drawn in full, against the usual. fine: pictures with more pixels. */
-  constructor(forest, shade, lodges, reach = 1, fine = true) {
+  /** shade: the map to draw their shadows in. lodges: what else casts one. reach: how far off trees are drawn in full, against the usual. fine: pictures with more pixels. early: trees built before, to take the shapes and pictures from. */
+  constructor(forest, shade, lodges, reach = 1, fine = true, early = null) {
+    this.early = early;
     this.close = uniform(CLOSE * reach);
     this.fine = fine;
     this.forest = forest;
@@ -203,9 +204,12 @@ export class Trees {
   build(light) {
     this.buildShade(light.groundHeight);
     const group = new THREE.Group();
-    this.spray = sprayTexture();
-    this.shapes = KINDS.map((kind) => treeShape(kind));
-    this.buildPictures();
+    if (this.early) Object.assign(this, { spray: this.early.spray, shapes: this.early.shapes, pictures: this.early.pictures });
+    else {
+      this.spray = sprayTexture();
+      this.shapes = KINDS.map((kind) => treeShape(kind));
+      this.buildPictures();
+    }
     const put = (geometry, material, room) => {
       // Not marked dynamic: Three.js would send all of it again every frame, changed or not.
       const ids = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, room)), 1);

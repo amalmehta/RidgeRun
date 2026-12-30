@@ -1,10 +1,13 @@
 // Loads the packed elevation tiers and answers "how high is the ground at (x, z)?" on the CPU.
 // Scene coordinates are metres: x east, z south, y up, from the origin in terrain.json.
 
+import { counted, fetched } from './fetched.js';
+
 export async function gunzip(url, onBytes) {
-  const response = await fetch(url);
+  if (counted(url)) onBytes = null;
+  const response = await fetched(url);
   if (!response.ok) throw new Error(`Could not load ${url} (${response.status})`);
-  const counted = response.body.pipeThrough(
+  const passing = response.body.pipeThrough(
     new TransformStream({
       transform(chunk, controller) {
         onBytes?.(chunk.byteLength);
@@ -12,7 +15,7 @@ export async function gunzip(url, onBytes) {
       },
     }),
   );
-  return new Uint8Array(await new Response(counted.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  return new Uint8Array(await new Response(passing.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 }
 
 /** Undo pack() in tools/build_terrain.py: each value was stored as its miss from a flat-plane guess. */

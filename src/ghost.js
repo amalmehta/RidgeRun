@@ -4,7 +4,7 @@ import { blur, wrap } from './path.js';
 const STORE = 'ridge-run-ghosts';
 export const EVERY = 0.2; // seconds between the places kept
 export const LONGEST = 1200; // seconds; a slower go than this isn't kept
-const MOST = 30; // courses remembered, the newest first to stay
+const MOST = 60; // courses remembered, the newest first to stay
 const GRAVITY = 9.81;
 const STRAY = 45; // metres a ghost may start or end from the course's own start and finish
 

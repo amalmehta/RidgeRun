@@ -3,6 +3,7 @@
 // Single scattering is marched directly; light that bounces more than once uses Sebastien Hillaire's
 // 2020 approximation. Coefficients are the standard Earth values from Bruneton and Neyret (2008).
 // Colours are linear RGB; the sun above the atmosphere is 1.
+import { fetched } from './fetched.js';
 
 const GROUND = 6360e3;
 const TOP = 6460e3;
@@ -140,7 +141,7 @@ export const packSky = ({ pixels, sun }) => Float32Array.from([...sun, ...pixels
 
 /** balance: the camera's colour correction from another sky, or none to correct for this one. */
 export async function loadSky(url, balance) {
-  const response = await fetch(url);
+  const response = await fetched(url);
   if (!response.ok) throw new Error('Could not load the sky');
   const v = new Float32Array(await response.arrayBuffer());
   const pixels = new Float32Array(SKY_WIDTH * SKY_HEIGHT * 4).fill(1);

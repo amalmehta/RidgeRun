@@ -40,6 +40,7 @@ flowchart TD
 - **Racing and jumping.** Your best run comes back as a ghost, a link lets a friend race it, and four jumps score spins and grabs. You can ride a lift up and watch yourself.
 - **Calmer and closer.** One switch and one card replaced a row of buttons. Clothes became single folded pieces that flap. You can steer by tilting a phone or with a controller.
 - **Snow with character.** Trees got real branches, and pictures of themselves further off. Snow became packed, deep or icy underfoot. An automatic skier sets medal times, and each day has its own course. Browsers without WebGPU got a shorter way to draw.
+- **Night, a board, worn snow.** Tracks became trenches in powder and scrapes on the hard. You can ride a snowboard, or go out by moonlight with the town lit below. The page now gets the graphics card ready while the data downloads.
 
 ## Code map
 

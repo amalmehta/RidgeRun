@@ -2,16 +2,17 @@
 // run. So the first picture comes after a little over half of the download.
 import { bumpiness } from './moguls.js';
 import { Terrain, Tier } from './terrain-data.js';
-import { made } from './unpack.js';
+import { fetched, gathered } from './fetched.js';
+import { made, needs } from './unpack.js';
 
 /** Does a job in the background, or here if the browser won't allow that. */
 function unpack(job, onBytes) {
-  const here = () => made(job, onBytes);
+  const here = (onBytes) => made(job, onBytes);
   let worker;
   try {
     worker = new Worker(new URL('./unpack-worker.js', import.meta.url), { type: 'module' });
   } catch {
-    return here();
+    return here(onBytes);
   }
   return new Promise((done, fail) => {
     worker.onmessage = ({ data: { bytes, made, error } }) => {
@@ -26,16 +27,17 @@ function unpack(job, onBytes) {
       worker.terminate();
       here().then(done, fail);
     };
-    worker.postMessage(job);
+    // It starts up while its files are still arriving.
+    gathered(job.base, needs(job), onBytes).then((early) => worker.postMessage({ ...job, early }));
   });
 }
 
 /**
- * Starts loading the ground. `terrain` is as good as the two coarser tiers make it; `arrived` settles when all their
- * bytes are in. `refine()` then fetches the fine tier, and gives back a function that puts it in place.
+ * Starts loading the ground. `blank` is the terrain with nothing in it yet but its sizes. `terrain` is the same one, once it is as good as
+ * the two coarser tiers make it; `arrived` settles when all their bytes are in. `refine()` then fetches the fine tier, and gives back a function that puts it in place.
  */
 export async function loadGround(base, onProgress) {
-  const response = await fetch(`${base}terrain.json`);
+  const response = await fetched(`${base}terrain.json`);
   if (!response.ok) throw new Error('Could not load the terrain description');
   const meta = await response.json();
   const [near, ...wide] = meta.tiers;
@@ -56,10 +58,13 @@ export async function loadGround(base, onProgress) {
     }
     return tier;
   };
-  const fine = new Tier(near);
-  const terrain = Promise.all(wide.map(async (info) => fill(new Tier(info), await unpack({ base, info }, count)))).then((tiers) => new Terrain(meta, [fine, ...tiers]));
+  const tiers = meta.tiers.map((info) => new Tier(info));
+  const [fine] = tiers;
+  const blank = new Terrain(meta, tiers);
+  const terrain = Promise.all(wide.map(async (info, k) => fill(tiers[k + 1], await unpack({ base, info }, count)))).then(() => blank);
   terrain.then(all, all); // in case the sizes listed are ever wrong
   return {
+    blank,
     arrived,
     terrain,
     refine: async () => {
