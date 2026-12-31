@@ -1,7 +1,7 @@
 // Small solid things made on the fly: boxes and round bars joined into one shape, and the paint they share.
 import * as THREE from 'three/webgpu';
 import { wrapped } from './cloth.js';
-import { Fn, cameraPosition, dot, float, max, mix, normalize, smoothstep, varying, vec3 } from 'three/tsl';
+import { Fn, attribute, cameraPosition, dot, float, max, mix, normalLocal, normalize, positionGeometry, select, smoothstep, uniform, varying, vec3, vec4 } from 'three/tsl';
 
 /** Collects faces with a colour each. Curved sides get smooth normals. */
 export class Shape {
@@ -94,7 +94,7 @@ export function painted(name, { place, facing, colour, clear = 0, settles = 1, c
   const front = place.xz.add(facing.xz.mul(clear));
   const spot = varying(front, `v${name}Place`);
   const way = varying(facing, `v${name}Facing`);
-  const flatLight = varying(lightAt(place.xz), `v${name}Light`);
+  const flatLight = varying(lightAt(place.xz, place.y), `v${name}Light`);
   const above = varying(place.y.sub(groundHeight(front)), `v${name}Above`);
   const lamps = varying(night.lampsOn(place, normalize(facing)), `v${name}Lamps`);
   m.colorNode = Fn(() => {
@@ -106,4 +106,41 @@ export function painted(name, { place, facing, colour, clear = 0, settles = 1, c
     return throughAir(glow ? lit.add(glow) : lit, point);
   })();
   return m;
+}
+
+/**
+ * Something each thing has of its own though it shares its material with others: read from its mesh's userData.
+ * Every material that differs in any other way is a program of its own, which the graphics card takes seconds to make on a first visit.
+ */
+export const ofThing = (key, otherwise) => uniform(otherwise).onObjectUpdate(({ object }) => object.userData[key] ?? otherwise);
+
+/** One of something for each scene, made when first asked for. */
+export function onePerScene(make) {
+  const made = new WeakMap();
+  return (light) => {
+    if (!made.has(light)) made.set(light, make(light));
+    return made.get(light);
+  };
+}
+
+/**
+ * The material of everything solid that keeps its shape. In a mesh's userData, all optional: pose, a matrix that stands it in
+ * the scene; clear and settles, as for painted(); lamps, how bright corners painted with tag 1 and with tag 2 shine at night.
+ */
+const solid = onePerScene((light) => {
+  const [pose, lamps] = [ofThing('pose', new THREE.Matrix4()), ofThing('lamps', new THREE.Vector2())];
+  const paint = varying(attribute('paint', 'vec4'), 'vSolidPaint');
+  const shines = select(paint.w.lessThan(0.5), float(0), select(paint.w.lessThan(1.5), lamps.x, lamps.y));
+  return painted('Solid', {
+    place: pose.mul(vec4(positionGeometry, 1)).xyz, facing: pose.mul(vec4(normalLocal, 0)).xyz, colour: paint.rgb,
+    clear: ofThing('clear', 0), settles: ofThing('settles', 1), glow: paint.rgb.mul(shines).mul(light.night.bulbs),
+  }, light);
+});
+
+/** Something solid, ready for the scene. own: what goes in its userData, as for solid(). */
+export function solidThing(shape, own, light) {
+  const mesh = new THREE.Mesh(shape.geometry(THREE.BufferGeometry), solid(light));
+  Object.assign(mesh.userData, own);
+  mesh.frustumCulled = false;
+  return mesh;
 }

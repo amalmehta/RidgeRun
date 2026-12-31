@@ -1,8 +1,8 @@
 // A snow groomer at work beside the run toward sunset, when real ones start. All of it is invented; it keeps to a lane
 // clear of the ride, the gates, the jumps, the trees and everyone else.
 import * as THREE from 'three/webgpu';
-import { attribute, normalLocal, positionGeometry, select, uniform, varying, vec3, vec4 } from 'three/tsl';
-import { Shape, painted } from './painted.js';
+import { uniform, vec4 } from 'three/tsl';
+import { Shape, solidThing } from './painted.js';
 import { curveThrough, resample, wrap } from './path.js';
 import { shadowStrip } from './shadows.js';
 import { CLEAR, openStretch, skiDown } from './skiers.js';
@@ -40,7 +40,7 @@ function machine() {
 export class Groomer {
   /** usual: the run it grooms when no other is given. open(x, z): whether a spot is free of trees and buildings. */
   constructor(usual, heightAt, near, open) {
-    Object.assign(this, { usual, heightAt, near, open, lane: [], working: false, turn: uniform(new THREE.Matrix4()), at: uniform(new THREE.Vector3()), flash: uniform(0), clock: 0 });
+    Object.assign(this, { usual, heightAt, near, open, lane: [], working: false, turn: uniform(new THREE.Matrix4()), at: uniform(new THREE.Vector3()), lamps: new THREE.Vector2(9, 0), clock: 0 });
   }
 
   /** Pick a lane beside a run, clear of taken(x, z). Returns its points, for others to keep off. */
@@ -76,17 +76,12 @@ export class Groomer {
   }
 
   build(light) {
-    const paint = varying(attribute('paint', 'vec4'), 'vGroomerPaint');
-    const lamps = select(paint.w.lessThan(0.5), vec3(0), select(paint.w.lessThan(1.5), paint.rgb.mul(9), paint.rgb.mul(this.flash).mul(14)));
-    const body = new THREE.Mesh(machine().geometry(THREE.BufferGeometry), painted('Groomer', {
-      place: this.turn.mul(vec4(positionGeometry, 1)).xyz, facing: this.turn.mul(vec4(normalLocal, 0)).xyz, colour: paint.rgb, settles: 0.4, glow: lamps.mul(light.night.bulbs),
-    }, light));
+    const body = solidThing(machine(), { pose: this.turn.value, settles: 0.4, lamps: this.lamps }, light);
     const [a, b, c, d] = [[0, 0.75, -1.9], [0, 0.75, 2.4], [0, 1.9, -0.6], [0, 1.6, 1.2]].map((p) => this.turn.mul(vec4(...p, 0)).xyz);
     const shadow = shadowStrip('GroomerShadow', { at: this.at, joints: [a, b, c, d], sticks: [[0, 1, 1.2], [2, 3, 0.95]], tall: 2.9, wide: 5 }, light, THREE.BufferGeometry);
     this.group = new THREE.Group();
     this.group.add(body, shadow);
     this.group.visible = false;
-    body.frustumCulled = false;
     return this.group;
   }
 
@@ -106,7 +101,7 @@ export class Groomer {
     this.group.visible = this.out;
     if (!this.out) return;
     this.clock += dt;
-    this.flash.value = Math.max(0, Math.sin(this.clock * 7)) ** 4;
+    this.lamps.y = 14 * Math.max(0, Math.sin(this.clock * 7)) ** 4; // the beacon
     const { lane, heightAt } = this;
     const off = wrap(this.bearing() - this.heading);
     const [sin, cos] = [Math.sin(this.heading), -Math.cos(this.heading)];

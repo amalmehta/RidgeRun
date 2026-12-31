@@ -66,7 +66,7 @@ export function shadowStrip(name, { at, joints, sticks, tall, wide, level = floa
   m.positionNode = vec3(xz.x, y.add(0.04).add(far.mul(0.002)).sub(dot(flat, flat).mul(curve)), xz.y);
   const point = varying(m.positionNode, `v${name}Point`);
   const shown = smoothstep(SEEN[1], SEEN[0], far).mul(lamp ? smoothstep(FROM_LAMP, FROM_LAMP * 0.6, down).mul(night.on) : clearness.mul(smoothstep(0, 0.05, toSun.y))).mul(mix(1, smoothstep(ON_DECK[1], ON_DECK[0], down), level));
-  const light = varying(vec4(lightAt(at.xz), shown, level), `v${name}Light`);
+  const light = varying(vec4(lightAt(at.xz, at.y), shown, level), `v${name}Light`);
   // Two corners' worth in each, as a card passes only so many.
   const list = [lamp ? sunward : view(vec3(xz.x, y, xz.y).sub(at)), ...joints.map(view)];
   const shines = lamp && varying(vec4(light0.xyz, lampFar), `v${name}Lamp`);
@@ -114,11 +114,14 @@ export class Shadows {
 
   build(light) {
     this.mesh = this.strip('Shadow', this.count, light);
+    return this.mesh;
+  }
+
+  /** The shadows that lamps cast, only seen at night. */
+  buildLamps(light) {
     this.lampMesh = this.strip('LampShadow', BY_LAMP, light, attribute('lamp', 'float').toInt());
     this.lampMesh.geometry.setAttribute('lamp', new THREE.InstancedBufferAttribute(new Float32Array(BY_LAMP), 1).setUsage(THREE.DynamicDrawUsage));
-    const both = new THREE.Group();
-    both.add(this.mesh, this.lampMesh);
-    return both;
+    return this.lampMesh;
   }
 
   strip(name, count, light, lamp = null) {

@@ -1,8 +1,8 @@
 // A slalom course down whatever path is chosen, and the clock for it. The course is invented: where each gate stands
 // comes from the shape of the path and the room between the trees.
 import * as THREE from 'three/webgpu';
-import { attribute, mix, normalLocal, positionGeometry, select, uniform, varying, vec3 } from 'three/tsl';
-import { Shape, painted } from './painted.js';
+import { attribute, mix, normalLocal, positionGeometry, select, varying, vec3 } from 'three/tsl';
+import { Shape, painted, solidThing } from './painted.js';
 
 export const WIDE = 6.5; // metres between the poles of a gate
 const APART = [30, 46]; // metres between gates along the path, on the steepest and gentlest snow
@@ -167,13 +167,9 @@ export class Gates {
       }
       return s;
     };
-    this.arches = [false, true].map((chequered, k) => {
-      const shape = arch(chequered).geometry(THREE.BufferGeometry);
-      const stands = uniform(new THREE.Vector4());
-      const wide = uniform(1); // stretches it to the gate's own width
-      const spin = (v) => vec3(v.x.mul(stands.w.cos()).sub(v.z.mul(stands.w.sin())), v.y, v.x.mul(stands.w.sin()).add(v.z.mul(stands.w.cos())));
-      const mesh = new THREE.Mesh(shape, painted(`Arch${k}`, { place: spin(positionGeometry.mul(vec3(wide, 1, 1))).add(stands.xyz), facing: spin(normalLocal), colour: varying(attribute('paint', 'vec4'), `vArch${k}Paint`).rgb, settles: 0 }, light));
-      Object.assign(mesh, { stands, wide, half: HALF });
+    this.arches = [false, true].map((chequered) => {
+      const mesh = solidThing(arch(chequered), { pose: new THREE.Matrix4(), settles: 0 }, light);
+      mesh.half = HALF;
       return mesh;
     });
     group.add(this.poles, ...this.arches);
@@ -198,8 +194,8 @@ export class Gates {
     this.poles.geometry.instanceCount = between.length * 2;
     this.place.needsUpdate = this.look.needsUpdate = true;
     [gates[0], gates.at(-1)].forEach((g, k) => {
-      this.arches[k].stands.value.set(g.x, this.heightAt(g.x, g.z), g.z, Math.atan2(g.dx, -g.dz));
-      this.arches[k].wide.value = g.half / this.arches[k].half;
+      const { userData, half } = this.arches[k];
+      userData.pose.makeRotationY(-Math.atan2(g.dx, -g.dz)).scale(new THREE.Vector3(g.half / half, 1, 1)).setPosition(g.x, this.heightAt(g.x, g.z), g.z); // as wide as the gate
     });
   }
 

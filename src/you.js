@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu';
 import { cameraPosition, normalize, positionGeometry, smoothstep, uniform, varying, vec3 } from 'three/tsl';
 import { painted } from './painted.js';
 import { wrap } from './path.js';
-import { boarder, figure, standing } from './people.js';
+import { boarder, figure, people, putPerson, standing } from './people.js';
 
 const LOOKS = 0.152; // the number that gives the blue jacket and red skis seen from inside
 const GHOST = [0.3, 0.62, 1.1];
@@ -17,33 +17,37 @@ export class You {
   }
 
   build(light) {
-    const [at, stance, style] = (this.pose = [0, 1, 2].map(() => uniform(new THREE.Vector4())));
-    const name = this.ghost ? 'Ghost' : 'You';
+    const shapes = [figure(), boarder()];
+    this.pose = [0, 1, 2].map(() => uniform(new THREE.Vector4())); // place, stance and style
     this.grab = uniform(0);
-    const worn = standing(name, at, stance, style, this.grab);
-    const bodies = [figure(), boarder()].map((shape) => shape.geometry(THREE.BufferGeometry));
     const group = new THREE.Group();
-    this.sorts = bodies.map(() => new THREE.Group()); // on skis, and on a board
+    this.sorts = shapes.map(() => new THREE.Group()); // on skis, and on a board
     group.add(...this.sorts);
-    const add = (material, order) => bodies.forEach((g, k) => {
-      const mesh = new THREE.Mesh(g, material);
-      mesh.frustumCulled = false;
-      mesh.renderOrder = order;
-      this.sorts[k].add(mesh);
-    });
-    if (!this.ghost) add(painted(name, worn, light), 0);
-    else {
+    if (!this.ghost) {
+      this.bodies = shapes.map((shape) => people(shape, 1, light));
+      this.bodies.forEach((mesh, k) => this.sorts[k].add(mesh));
+    } else {
+      const [at, stance, style] = this.pose;
+      const worn = standing('Ghost', at, stance, style, this.grab);
+      const bodies = shapes.map((shape) => shape.geometry(THREE.BufferGeometry));
+      const add = (material, order) => bodies.forEach((g, k) => {
+        const mesh = new THREE.Mesh(g, material);
+        mesh.frustumCulled = false;
+        mesh.renderOrder = order;
+        this.sorts[k].add(mesh);
+      });
       // Only the nearest surface shows, not the insides: depth goes first, a hair behind, then the colour.
       const depth = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, colorWrite: false, transparent: true });
       depth.positionNode = worn.place.add(normalize(worn.place.sub(cameraPosition)).mul(0.012));
       add(depth, 3);
-      const m = painted(name, { ...worn, colour: vec3(...GHOST), settles: 0 }, light);
+      const m = painted('Ghost', { ...worn, colour: vec3(...GHOST), settles: 0 }, light);
       Object.assign(m, { transparent: true, forceSinglePass: true, depthWrite: false });
       // It thins out toward the skis, and as you ski into it.
       const near = varying(smoothstep(1, 3.5, worn.place.sub(cameraPosition).length()), 'vGhostNear');
       m.opacityNode = varying(smoothstep(-0.4, 1.1, positionGeometry.y), 'vGhostTall').mul(near).mul(THICK);
       add(m, 4);
     }
+    group.visible = false; // until there is somebody to show
     this.group = group;
     return group;
   }
@@ -92,6 +96,10 @@ export class You {
     this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35 + (set * 0.1 - light * 0.16) * moving) * upright, board ? 0 : this.brake * 0.12 * (1 - Math.abs(edge)) * upright, (board ? slip * 0.45 : this.off * 0.55) * upright, board ? 0 : this.sway);
     this.grab.value = grab * upright;
     const [place, stance, style] = this.pose.map((p) => p.value.toArray());
+    this.bodies?.forEach((mesh) => {
+      putPerson(mesh, 0, { place, stance, style });
+      mesh.userData.grab = this.grab.value;
+    });
     shadows?.put(place, stance, style, { grab: grab * upright, board, own: true });
   }
 }

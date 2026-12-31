@@ -119,7 +119,7 @@ export function buildLodges(lodges, { toSun, sunlight, around, throughAir, light
   const place = varying(positionGeometry, 'vLodgePlace');
   const facing = varying(attribute('normal', 'vec3'), 'vLodgeFacing');
   const about = varying(attribute('about', 'vec4'), 'vLodgeAbout');
-  const flatLight = varying(lightAt(positionGeometry.xz), 'vLodgeLight');
+  const flatLight = varying(lightAt(positionGeometry.xz, positionGeometry.y), 'vLodgeLight');
   m.colorNode = Fn(() => {
     const n = normalize(facing).toVar();
     const [kind, along, up, gap] = [made.x, made.y, made.z, made.w];

@@ -2,10 +2,10 @@
 // tips and poles in front of the camera. All of it is invented, but driven by how each skier is really moving.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, exp, float, max, mix, normalLocal, normalize, positionGeometry, smoothstep, uniform, varying,
+  Fn, abs, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, exp, float, max, mix, normalize, positionGeometry, smoothstep, uniform, varying,
   vec2, vec3, vec4,
 } from 'three/tsl';
-import { Shape, painted } from './painted.js';
+import { Shape, solidThing } from './painted.js';
 import { wrap } from './path.js';
 import { CROWD } from './skiers.js';
 import { BROADSIDE } from './you.js';
@@ -94,6 +94,10 @@ const hand = (shape, way) => {
   shape.bar(at(-0.004, 0.065, -0.01), at(0.0, -0.05, 0.004), 0.013, glove, 8, 0.014).ball(at(-0.004, 0.066, -0.01), 0.0145, glove);
   shape.bar(at(0, -0.05, 0.004), at(0.12, -1.05, 0.3), 0.009, pole, 6, 0.007);
 };
+
+const [turn, shift] = [new THREE.Matrix4(), new THREE.Matrix4()];
+/** Stand something at [x, y, z, heading], tipped up ahead and rolled over to the right, in radians. */
+const stood = (pose, [x, y, z, heading], tip, roll) => pose.makeTranslation(x, y, z).multiply(turn.makeRotationY(-heading)).multiply(turn.makeRotationX(tip)).multiply(turn.makeRotationZ(-roll));
 
 export class Marks {
   /** crowd: how many other skiers there can be. */
@@ -242,39 +246,21 @@ export class Marks {
   /** One's own skis lie along the snow; the hands follow the eye. */
   buildGear(light) {
     const group = new THREE.Group();
-    this.skiAt = uniform(new THREE.Vector4()); // x, y, z, heading
-    this.skiPose = uniform(new THREE.Vector4()); // slope ahead, edge angle, slope across
-    this.handAt = uniform(new THREE.Vector4());
-    this.handPose = uniform(new THREE.Vector4()); // tip, swing, roll
-    const level = (v, w) => vec3(v.x.mul(w.cos()).sub(v.z.mul(w.sin())), v.y, v.x.mul(w.sin()).add(v.z.mul(w.cos())));
-    const tip = (v, a) => vec3(v.x, v.y.mul(a.cos()).sub(v.z.mul(a.sin())), v.y.mul(a.sin()).add(v.z.mul(a.cos())));
-    const roll = (v, a) => vec3(v.x.mul(a.cos()).add(v.y.mul(a.sin())), v.y.mul(a.cos()).sub(v.x.mul(a.sin())), v.z);
     this.kit = { skis: new THREE.Group(), board: new THREE.Group() };
     group.add(...Object.values(this.kit));
-    const mesh = (shape, name, place, facing, kit = 'skis') => {
-      const paint = varying(attribute('paint', 'vec4'), `v${name}Paint`).rgb;
-      const it = new THREE.Mesh(shape.geometry(THREE.BufferGeometry), painted(name, { place, facing, colour: paint, settles: 0 }, light));
-      it.frustumCulled = false;
-      this.kit[kit].add(it);
+    const mesh = (kit, how, draw, x = 0) => {
+      const shape = new Shape();
+      draw(shape, x);
+      const pose = new THREE.Matrix4();
+      this.kit[kit].add(solidThing(shape, { pose, settles: 0 }, light));
+      return { how, pose, x };
     };
-    const { skiAt, skiPose, handAt, handPose } = this;
-    const skis = new Shape();
-    for (const x of [-HALF_STANCE - 0.02, HALF_STANCE + 0.02]) ski(skis, x);
-    // Each ski rolls about its own middle, then both lie down on the slope.
-    const centre = vec3(positionGeometry.x.sign().mul(HALF_STANCE + 0.02), 0, 0);
-    const onSlope = (v) => level(tip(roll(v, skiPose.z), skiPose.x), skiAt.w);
-    mesh(skis, 'OwnSki', onSlope(roll(positionGeometry.sub(centre), skiPose.y).add(centre)).add(skiAt.xyz), onSlope(roll(normalLocal, skiPose.y)));
-    const hands = new Shape();
-    for (const way of [-1, 1]) hand(hands, way);
-    const swing = vec3(0, positionGeometry.x.sign().mul(handPose.y), 0);
-    mesh(hands, 'OwnHand', level(tip(roll(positionGeometry.add(swing), handPose.z), handPose.x), handAt.w).add(handAt.xyz), level(tip(roll(normalLocal, handPose.z), handPose.x), handAt.w));
-    const deck = new Shape();
-    plank(deck);
-    mesh(deck, 'OwnBoard', onSlope(roll(positionGeometry, skiPose.y)).add(skiAt.xyz), onSlope(roll(normalLocal, skiPose.y)), 'board');
-    const arm = new Shape();
-    lead(arm);
-    const follow = (v) => level(tip(roll(v, handPose.z), handPose.x), handAt.w);
-    mesh(arm, 'OwnArm', follow(positionGeometry.add(vec3(0, handPose.y, 0))).add(handAt.xyz), follow(normalLocal), 'board');
+    this.pieces = [
+      ...[-HALF_STANCE - 0.02, HALF_STANCE + 0.02].map((x) => mesh('skis', 'underfoot', ski, x)),
+      ...[-1, 1].map((way) => mesh('skis', 'held', hand, way)),
+      mesh('board', 'underfoot', plank),
+      mesh('board', 'held', lead, 1),
+    ];
     this.gear = group;
     return group;
   }
@@ -388,9 +374,14 @@ export class Marks {
     this.skiY = (this.skiY ?? want) + (want - (this.skiY ?? want)) * ease;
     const pitch = Math.atan2(front - tail, 2);
     this.skiTilt = ease === 1 ? pitch : this.skiTilt + (pitch - this.skiTilt) * ease;
-    this.skiAt.value.set(sx, Math.max(this.skiY, ground) + 0.015 - SINK * deep * (air ? 0 : 1), sz, heading + edge * 0.1 + this.slip);
-    this.skiPose.value.set(this.skiTilt, edge * (board ? 0.5 : 0.42), -tilt * 0.8);
-    this.handAt.value.set(eye.x, eye.y, eye.z, rider.faces ?? heading);
-    this.handPose.value.set(Math.max(-0.35, Math.min(0.2, this.skiTilt * 0.5)), edge * 0.05 + Math.sin(this.clock * 1.7) * 0.004 * Math.min(1, speed / 5), (eye.roll ?? 0) * 0.8, 0);
+    const skiAt = [sx, Math.max(this.skiY, ground) + 0.015 - SINK * deep * (air ? 0 : 1), sz, heading + edge * 0.1 + this.slip];
+    const lean = edge * (board ? 0.5 : 0.42);
+    const handAt = [eye.x, eye.y, eye.z, rider.faces ?? heading];
+    const swing = edge * 0.05 + Math.sin(this.clock * 1.7) * 0.004 * Math.min(1, speed / 5);
+    for (const { how, pose, x } of this.pieces ?? []) {
+      // Each ski rolls about its own middle, then both lie down on the slope. The hands follow the eye.
+      if (how === 'underfoot') stood(pose, skiAt, this.skiTilt, -tilt * 0.8).multiply(shift.makeTranslation(x, 0, 0)).multiply(turn.makeRotationZ(-lean)).multiply(shift.makeTranslation(-x, 0, 0));
+      else stood(pose, handAt, Math.max(-0.35, Math.min(0.2, this.skiTilt * 0.5)), (eye.roll ?? 0) * 0.8).multiply(shift.makeTranslation(0, swing * x, 0));
+    }
   }
 }

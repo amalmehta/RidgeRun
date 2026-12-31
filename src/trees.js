@@ -337,7 +337,7 @@ export class Trees {
     return {
       place, raw, away, distance, thinned: listed.sub(number.mul(THINNED)), air: airTo(place.xyz, 'Tree'),
       shaded: about.x, own: about.y, dead: about.z, pine: about.w,
-      flatLight: varying(lightAt(place.xz), 'vTreeLight'),
+      flatLight: varying(lightAt(place.xz, place.y), 'vTreeLight'),
     };
   }
 

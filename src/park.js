@@ -1,8 +1,7 @@
 // What stands in the park: boxes and rails, dye on the snow, and flags. All invented; jumps.js has the snow itself.
 import * as THREE from 'three/webgpu';
-import { attribute, normalLocal, positionGeometry, varying } from 'three/tsl';
 import { EDGE, HALF, layRails } from './jumps.js';
-import { Shape, painted } from './painted.js';
+import { Shape, solidThing } from './painted.js';
 
 const POLES = 1.5; // metres tall
 const [ORANGE, BLUE, DARK, STEEL, TOP] = [[0.75, 0.16, 0.02], [0.02, 0.13, 0.5], [0.05, 0.05, 0.06], [0.42, 0.44, 0.47], [0.72, 0.62, 0.08]];
@@ -55,8 +54,7 @@ export class Park {
     }
     const { x, z, dx, dz } = this.entry;
     for (const c of [-1, 1]) flag(x + dx * 14 - dz * 3.4 * c, z + dz * 14 + dx * 3.4 * c, [-dz * c, dx * c], ORANGE);
-    this.mesh = new THREE.Mesh(s.geometry(THREE.BufferGeometry), painted('Park', { place: positionGeometry, facing: normalLocal, colour: varying(attribute('paint', 'vec4'), 'vParkPaint').rgb, settles: 0 }, light));
-    this.mesh.frustumCulled = false;
+    this.mesh = solidThing(s, { settles: 0 }, light);
     return this.mesh;
   }
 }

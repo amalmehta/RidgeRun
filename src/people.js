@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, clamp, float, fract, mix, normalLocal, positionGeometry, select, smoothstep, varying, vec2, vec3 } from 'three/tsl';
 import { jacketOf } from './lifts.js';
 import { outside } from './cloth.js';
-import { Shape } from './painted.js';
+import { Shape, ofThing, onePerScene, painted } from './painted.js';
 
 const TROUSERS = [[0.05, 0.055, 0.07], [0.12, 0.1, 0.075], [0.03, 0.06, 0.13], [0.2, 0.2, 0.2], [0.06, 0.09, 0.06]];
 const HELMETS = [[0.03, 0.03, 0.035], [0.55, 0.55, 0.54], [0.05, 0.14, 0.3], [0.34, 0.05, 0.04], [0.09, 0.1, 0.11]];
@@ -208,3 +208,24 @@ const posed = (style, grab, blown) => {
     facing: twisted(vec3(n.x, n.y.add(bowed), n.z), mix(smoothstep(0.95, 1.3, v.y), 1, smoothstep(0, 0.4, downArm())).mul(style.z), 0),
   };
 };
+
+/** The material of everyone on skis or a board. A mesh brings their place, stance and style, and in its userData how far they have reached for a grab. */
+const person = onePerScene((light) => painted('Person', standing('Person', attribute('place', 'vec4'), attribute('stance', 'vec4'), attribute('style', 'vec4'), ofThing('grab', 0)), light));
+
+/** Room for `most` people of one shape, to be moved every frame with putPerson(). */
+export function people(shape, most, light) {
+  const g = shape.geometry();
+  for (const label of ['place', 'stance', 'style']) g.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  g.instanceCount = most;
+  const mesh = new THREE.Mesh(g, person(light));
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/** Put a body in the at-th place of what people() made. body: {place, stance, style}, four numbers each. */
+export function putPerson({ geometry }, at, body) {
+  for (const [label, values] of Object.entries(body)) {
+    geometry.attributes[label].array.set(values, at * 4);
+    geometry.attributes[label].needsUpdate = true;
+  }
+}

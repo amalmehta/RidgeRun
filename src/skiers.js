@@ -1,11 +1,9 @@
 // Other people skiing the mapped runs. All of them are invented: who they are, where on each run they ski and how
 // fast. They keep clear of the ride's own path, the trees, the lodges and the lift towers.
 import * as THREE from 'three/webgpu';
-import { attribute } from 'three/tsl';
 import { sightOf } from './lifts.js';
-import { painted } from './painted.js';
 import { Ride, blur, curveThrough, resample, wrap } from './path.js';
-import { boarder, figure, standing } from './people.js';
+import { boarder, figure, people, putPerson } from './people.js';
 import { RIVALS } from './rivals.js';
 
 export const CROWD = 44; // how many skiers there are
@@ -181,17 +179,8 @@ export class Skiers {
 
   build(light) {
     const group = new THREE.Group();
-    const [g, planks] = [figure().geometry(), boarder().geometry()];
-    const at = attribute('place', 'vec4'); // x, y, z, heading
-    [this.figures, this.boarders] = [[g, 'Skier'], [planks, 'Boarder']].map(([body, name]) => {
-      for (const label of ['place', 'stance', 'style']) body.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array((CROWD + RIVALS) * 4), 4).setUsage(THREE.DynamicDrawUsage));
-      return new THREE.Mesh(body, painted(name, standing(name, at, attribute('stance', 'vec4'), attribute('style', 'vec4')), light));
-    });
-
-    for (const mesh of [this.figures, this.boarders]) {
-      mesh.frustumCulled = false;
-      group.add(mesh);
-    }
+    [this.figures, this.boarders] = [figure(), boarder()].map((shape) => people(shape, CROWD + RIVALS, light));
+    group.add(this.figures, this.boarders);
     return group;
   }
 
@@ -210,7 +199,7 @@ export class Skiers {
       if (!this.figures || Math.hypot(p.x - eye.x, p.z - eye.z) > sightOf(tall, p.own)) return;
       shadows?.put(body.place, body.stance, body.style, p);
       const [mesh, at] = p.board ? [this.boarders, boards++] : [this.figures, skis++];
-      for (const [label, values] of Object.entries(body)) mesh.geometry.attributes[label].array.set(values, at * 4);
+      putPerson(mesh, at, body);
     };
     racers.forEach(draw);
     people.forEach((p, i) => {
@@ -241,9 +230,6 @@ export class Skiers {
       Object.assign(p, { body });
       draw(p);
     });
-    for (const [mesh, count] of this.figures ? [[this.figures, skis], [this.boarders, boards]] : []) {
-      mesh.geometry.instanceCount = count;
-      for (const label of ['place', 'stance', 'style']) mesh.geometry.attributes[label].needsUpdate = true;
-    }
+    for (const [mesh, count] of this.figures ? [[this.figures, skis], [this.boarders, boards]] : []) mesh.geometry.instanceCount = count;
   }
 }

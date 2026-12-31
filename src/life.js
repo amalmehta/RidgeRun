@@ -1,9 +1,9 @@
 // People standing about, and the things round them: decks, tables, ski racks and signs at the lodges, and lift lines.
 // Where the lodges and lifts are is mapped. Everything here is invented.
 import * as THREE from 'three/webgpu';
-import { attribute, normalLocal, positionGeometry, smoothstep, uniform, varying, vec3 } from 'three/tsl';
+import { attribute, normalLocal, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl';
 import { GAUGE, sightOf } from './lifts.js';
-import { Shape, painted } from './painted.js';
+import { Shape, painted, solidThing } from './painted.js';
 import { wrap } from './path.js';
 import { clothes, downArm, figure, folds } from './people.js';
 
@@ -246,12 +246,8 @@ export class Life {
 
   build(light) {
     const group = new THREE.Group();
-    const things = new THREE.Mesh(
-      furnish(this.decks, this.lodges, this.heightAt).geometry(THREE.BufferGeometry),
-      painted('Deck', { place: positionGeometry, facing: normalLocal, colour: varying(attribute('paint', 'vec4'), 'vDeckPaint').rgb }, light),
-    );
-    group.add(things);
-    let shared; // walkers are drawn just as the other guests are
+    group.add(solidThing(furnish(this.decks, this.lodges, this.heightAt), {}, light));
+    let shared; // they are all drawn the same way
     this.sets = ['Waiting', 'Guest', 'Walker'].map((name) => {
       const [skis, walks] = [name === 'Waiting', name === 'Walker'];
       const list = this.people.filter((p) => p.skis === skis && Boolean(p.walks) === walks);
@@ -281,11 +277,11 @@ export class Life {
       const talk = this.now.mul(stance.x.mul(1.2).add(1.6)).add(stance.x.mul(90)).sin().mul(this.now.mul(0.4).add(stance.x.mul(50)).sin().max(0));
       const hand = smoothstep(0.4, 1, down).mul(smoothstep(0, 0.05, v.x)).mul(stance.w).mul(talk);
       const moved = v.add(leaning).add(vec3(0, hand.mul(0.13), swing.add(hand.mul(-0.05))));
-      shared = walks ? shared : painted(name, {
+      shared ??= painted('Guest', {
         place: turned(moved.mul(stance.y)).add(at.xyz),
         facing: turned(normalLocal),
-        colour: clothes(name, stance.x),
-        crease: folds(name),
+        colour: clothes('Guest', stance.x),
+        crease: folds('Guest'),
         settles: 0.5,
       }, light);
       const mesh = new THREE.Mesh(g, shared);

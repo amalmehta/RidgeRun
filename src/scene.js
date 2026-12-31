@@ -284,15 +284,20 @@ export class RidgeScene {
     [this.you, this.ghost] = [new You(heightAt), new You(heightAt, true)];
     await breathe();
     const woods = this.trees.build(shared);    await breathe();
-    // What is close by comes first. People take long to make, so they are left as functions until the ride can go on.
+    // What everyone sees comes first. On a first visit each kind of thing keeps the graphics card busy for a second or more, so
+    // what is seldom needed waits until last, unless it is wanted now. People take long to make, so they are left as functions until the ride can go on.
     this.waiting = [
-      [this.marks.build(shared), this.shadows.build(shared), this.park.build(shared), this.gates.build(shared)],
-      [() => this.you.build(shared), () => this.ghost.build(shared)],
-      [buildTown(town, near, heightAt, shared), ...(lodges.length ? [buildLodges(lodges, shared)] : []), () => this.life.build(shared)],
-      [() => this.lifts.build(shared, stations)],
-      [() => this.skiers.build(shared)],
-      [this.wild.build(shared), this.groomer.build(shared)],
-      [this.snowfall.mesh],
+      [this.marks.build(shared), this.shadows.build(shared), this.park.build(shared)],
+      [() => this.you.build(shared), () => this.skiers.build(shared), () => this.lifts.build(shared, stations)],
+      [...(lodges.length ? [buildLodges(lodges, shared)] : []), () => this.life.build(shared), buildTown(town, near, heightAt, shared)],
+    ];
+    this.seldom = [
+      { things: [() => this.ghost.build(shared)], wanted: () => this.friend || this.ghost.group?.visible },
+      { things: [this.gates.build(shared)], wanted: () => this.gates.group.visible },
+      { things: [this.shadows.buildLamps(shared)], wanted: () => this.light.night },
+      { things: [this.groomer.build(shared)], wanted: () => this.dusk },
+      { things: [this.snowfall.mesh], wanted: () => this.snowing },
+      { things: [this.wild.build(shared)], wanted: () => false },
     ];
     this.gates.show([]);
     await breathe();    const ready = this.early.ready.then(() => this.prepare(woods));
@@ -322,7 +327,7 @@ export class RidgeScene {
 
   /** Make what is still to be made, one thing at a time, in between everything else. */
   async makeSome() {
-    for (const things of [...this.waiting])
+    for (const things of [...this.waiting, ...this.seldom.map((s) => s.things)])
       for (let i = 0; i < things.length; i++) {
         if (typeof things[i] !== 'function') continue;
         await new Promise((done) => setTimeout(done, 30));
@@ -344,17 +349,30 @@ export class RidgeScene {
     return ready;
   }
 
-  /** Bring in the lodges, lifts and people, a few at a time, while the ride goes on. On a first visit this takes seconds. */
-  async furnish(breathe, raceable) {
-    if (this.snowing) this.waiting.unshift(this.waiting.pop());
-    for (const things of this.waiting) {
+  /**
+   * Bring in the lodges, lifts and people, a few at a time, while the ride goes on, and then what is seldom needed. On a first
+   * visit this takes many seconds. raceable: called once a ghost can be drawn. done: called once all but the seldom needed is in.
+   */
+  async furnish(breathe, raceable, done) {
+    while (this.waiting.length || this.seldom.length) {
+      const wanted = this.seldom.find((s) => s.wanted()) ?? (this.waiting.length ? null : this.seldom[0]);
+      const things = wanted ? wanted.things : this.waiting.shift();
+      if (wanted) this.seldom.splice(this.seldom.indexOf(wanted), 1);
       for (let i = 0; i < things.length; i++) make(things, i);
       await Promise.all(things.map((thing) => this.prepare(thing)));
       if (this.gone) return;
       this.scene.add(...things);
       if (things.includes(this.ghost.group)) raceable();
+      if (!this.waiting.length && !this.furnished) {
+        this.finish();
+        done();
+      }
       await breathe();
     }
+  }
+
+  /** The last touches, once everything that is always there is in. */
+  finish() {
     // The roads are far below, so they can come last.
     const roads = drawRoads(this.town);
     const { roadMap } = this;
@@ -720,10 +738,11 @@ export class RidgeScene {
     this.ground.frustumCulled = false;
     this.scene.add(this.ground);
 
-    const lightAt = (xz) => {
+    /** The sun's and the sky's share there. y: how high it is, if that is known already. */
+    const lightAt = (xz, y = groundHeight(xz)) => {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
       const light = mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
-      return light.mul(vec2(clouds.sunAt(vec3(xz.x, groundHeight(xz), xz.y)), 1));
+      return light.mul(vec2(clouds.sunAt(vec3(xz.x, y, xz.y)), 1));
     };
     this.shared = { toSun, sunlight, around, throughAir, airTo, lightAt, groundHeight, skyColour, shade, snow: SNOW, ice: ICE, rough: (at) => texture(grainMap, at).rg, curve: EARTH_CURVE, clearness, settled, survives, night: this.night, clouds };
     this.snowfall = new Snowfall(this.small ? 4000 : 9000);
@@ -928,9 +947,9 @@ export class RidgeScene {
       const tall = this.canvas.height * (pose.zoom ?? 1); // zooming in is as good as a bigger picture
       this.lifts.move(this.clock, pose, tall);
       const { shadows } = this;
-      this.groomer.working = Boolean(this.dusk);
+      this.groomer.working = Boolean(this.dusk && this.groomer.group.parent);
       this.groomer.step(dt, rider);
-      this.night.step(pose, this.groomer.out && this.furnished ? { ...xyz(this.groomer.at.value), heading: this.groomer.heading } : null, this.headlamp, racers);
+      this.night.step(pose, this.groomer.out ? { ...xyz(this.groomer.at.value), heading: this.groomer.heading } : null, this.headlamp, racers);
       shadows.clear();
       this.skiers.step(dt, pose, rider, tall, shadows, racers);
       this.marks.step(dt, pose, [...this.skiers.people, ...racers.map((r) => ({ ...r, who: CROWD + r.who }))], rider);

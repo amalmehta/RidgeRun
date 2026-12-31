@@ -1852,11 +1852,12 @@ async function main() {
   try {
     await planted.finally(() => ($('growing').hidden = true));
     lap('grown');
-    await scene.furnish(breathe, () => readLink());
+    scene.friend = holdsRace(location.hash);
+    await scene.furnish(breathe, () => readLink(), () => lap('furnished'));
   } catch (error) {
     console.error(error); // the ride goes on without them
   }
-  lap('furnished');
+  lap('all in');
 }
 
 // Browsers only offer WebGPU over https, and the site also answers on plain http.

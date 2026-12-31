@@ -3,10 +3,9 @@ import test from 'node:test';
 import { Marks } from '../src/marks.js';
 
 const column = () => ({ rows: new Map(), begin() {}, put(i, v) { this.rows.set(i, [...v]); } });
-const uniform = () => ({ value: { set(...v) { this.now = v; } } });
 function marks() {
   const m = new Marks(2, () => 0);
-  Object.assign(m, { from: column(), to: column(), how: column(), when: column(), start: column(), thrown: column(), gear: {}, skiAt: uniform(), skiPose: uniform(), handAt: uniform(), handPose: uniform() });
+  Object.assign(m, { from: column(), to: column(), how: column(), when: column(), start: column(), thrown: column(), gear: {} });
   return m;
 }
 const eye = { x: 0, y: 1.7, z: 0 };

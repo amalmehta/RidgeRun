@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, cross, dot, float, max, mix, normalLocal, normalize, positionGeometry, screenSize, select, varying, vec3, vec4,
 } from 'three/tsl';
-import { Shape, painted } from './painted.js';
+import { Shape, ofThing, painted, solidThing } from './painted.js';
 
 export const SPEED = 5; // metres per second; usual for a fast chairlift
 export const APART = 29; // metres between chairs, near what Sky Express needs for its mapped 2,400 people an hour
@@ -216,12 +216,6 @@ export class Lifts {
   /** stations: from findStations(). */
   build(light, stations) {
     const group = new THREE.Group();
-    const still = (shape, name) => {
-      const g = shape.geometry(THREE.BufferGeometry);
-      const mesh = new THREE.Mesh(g, painted(name, { place: positionGeometry, facing: normalLocal, colour: varying(attribute('paint', 'vec4'), `v${name}Paint`).rgb, clear: 0.8 }, light));
-      mesh.frustumCulled = false;
-      group.add(mesh);
-    };
     const frame = new Shape();
     for (const { posts } of this.lifts)
       posts.forEach((p, i) => {
@@ -251,11 +245,13 @@ export class Lifts {
       part(0, 5.75, [long - 0.3, 0.5, wide - 0.3], WHITE);
       for (const along of [-long * 0.27, long * 0.27]) part(along, -1.5, [1.1, 11, 1.1], STEEL);
     }
-    still(frame, 'Tower');
+    group.add(solidThing(frame, { clear: 0.8 }, light));
     group.add(this.ropes(light));
 
     // Chairs and riders: one entry each, moved every frame.
-    const moving = (shape, count, name, tinted) => {
+    let shared; // all of them look their own number up, but only riders wear it, and only chairs swing by it
+    const tinted = ofThing('tinted', 0);
+    const moving = (shape, count, wears) => {
       const g = shape.geometry();
       const place = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count) * 4), 4).setUsage(THREE.DynamicDrawUsage);
       const own = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count)), 1).setUsage(THREE.DynamicDrawUsage);
@@ -266,24 +262,25 @@ export class Lifts {
       const [s, c] = [at.w.sin(), at.w.cos()];
       // A chair hangs from its grip, which is the origin, so it swings about it. Its own number is how far.
       const hung = (v) => {
-        if (tinted) return v;
-        const a = attribute('own', 'float');
+        const a = attribute('own', 'float').mul(tinted.oneMinus());
         return vec3(v.x, v.y.mul(a.cos()).sub(v.z.mul(a.sin())), v.y.mul(a.sin()).add(v.z.mul(a.cos())));
       };
       const turned = (v) => vec3(v.x.mul(c).sub(v.z.mul(s)), v.y, v.x.mul(s).add(v.z.mul(c)));
-      const paint = varying(attribute('paint', 'vec4'), `v${name}Paint`);
-      const colour = tinted ? mix(paint.rgb, varying(jacketOf(attribute('own', 'float')), `v${name}Jacket`), paint.w) : paint.rgb;
-      const mesh = new THREE.Mesh(g, painted(name, { place: turned(hung(positionGeometry)).add(at.xyz), facing: turned(hung(normalLocal)), colour, settles: 0.4 }, light));
+      const paint = varying(attribute('paint', 'vec4'), 'vMovingPaint');
+      const colour = mix(paint.rgb, varying(jacketOf(attribute('own', 'float')), 'vMovingJacket'), paint.w.mul(tinted));
+      shared ??= painted('Moving', { place: turned(hung(positionGeometry)).add(at.xyz), facing: turned(hung(normalLocal)), colour, settles: 0.4 }, light);
+      const mesh = new THREE.Mesh(g, shared);
+      mesh.userData.tinted = Number(wears);
       mesh.frustumCulled = false;
       group.add(mesh);
       return { mesh, place, own };
     };
     this.sets = [...new Set(this.lifts.map((l) => l.seats))].map((seats) => {
       const chairs = this.chairs.filter((c) => c.lift.seats === seats);
-      return { chairs, ...moving(chair(seats), chairs.length, `Chair${seats}`, false) };
+      return { chairs, ...moving(chair(seats), chairs.length, false) };
     });
-    this.riders = moving(rider(), this.chairs.reduce((n, c) => n + c.riders.length, 1), 'Rider', true);
-    this.legs = moving(rider(false), 1, 'Legs', true);
+    this.riders = moving(rider(), this.chairs.reduce((n, c) => n + c.riders.length, 1), true);
+    this.legs = moving(rider(false), 1, true);
     this.legs.own.array[0] = BLUE_JACKET;
     this.move(0);
     return group;
