@@ -175,6 +175,12 @@
           <button id="undo" type="button">Undo point</button>
           <button id="use-mapped" type="button">Cancel</button>
           <button id="trace" type="button">Trace a new path</button>
+          <button id="plan" type="button">Plan a trip</button>
+          <select id="limit" aria-label="How hard the trip may be" hidden>
+            <option value="green">Only green runs</option>
+            <option value="blue" selected>Up to blue runs</option>
+            <option value="black">Any run</option>
+          </select>
           <button id="ride-path" class="main" type="button">Start from the top</button>
         </div>
       </div>

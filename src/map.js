@@ -44,7 +44,9 @@ export class TrailMap {
     this.trails = trails;
     this.onChange = onChange;
     this.points = [];
-    this.tracing = false;
+    this.ends = []; // where on the runs a trip's two points really are
+    this.tracing = this.planning = false;
+    this.trip = null; // from planTrip(), when one is being planned or ridden
     this.hover = null;
     this.rider = null;
     this.images = {};
@@ -84,6 +86,11 @@ export class TrailMap {
     Math.min(this.tier.maxX - EDGE, Math.max(this.tier.x + EDGE, x / this.scale + this.left)),
     Math.min(this.tier.maxZ - EDGE, Math.max(this.tier.z + EDGE, y / this.scale + this.top)),
   ];
+
+  /** Whether a click puts down a point. */
+  get placing() {
+    return this.tracing || this.planning;
+  }
 
   /** The run that can be ridden nearest a spot on the screen, if one is within `reach` pixels. */
   runAt(x, y, reach) {
@@ -128,7 +135,7 @@ export class TrailMap {
       if (fingers.size > 1) return;
       const near = e.pointerType === 'touch' ? 22 : HANDLE + 5; // a fingertip covers more than a pointer
       let [grabbed, closest] = [-1, near];
-      if (this.tracing) this.points.forEach((p, i) => {
+      if (this.placing) (this.planning ? this.ends : this.points).forEach((p, i) => {
         const [px, py] = this.toScreen(p);
         const off = Math.hypot(px - x, py - y);
         if (off < closest) [grabbed, closest] = [i, off];
@@ -152,7 +159,7 @@ export class TrailMap {
       if (!press) {
         const mouse = e.pointerType !== 'touch';
         this.hover = this.tracing && mouse ? this.toGround(x, y) : null;
-        this.pointed = !this.tracing && mouse ? this.runAt(x, y, 10) : null;
+        this.pointed = !this.placing && mouse ? this.runAt(x, y, 10) : null;
         canvas.style.cursor = this.pointed ? 'pointer' : '';
         this.draw();
         return;
@@ -178,10 +185,12 @@ export class TrailMap {
     };
     canvas.addEventListener('pointerup', (e) => {
       lift(e);
-      if (press && !press.moved && press.grabbed < 0 && this.tracing) {
-        this.points.push(this.toGround(press.x, press.y));
+      if (press && !press.moved && press.grabbed < 0 && this.placing) {
+        const spot = this.toGround(press.x, press.y);
+        if (this.planning && this.points.length > 1) this.points[1] = spot; // a trip has only a start and a finish
+        else this.points.push(spot);
         this.changed();
-      } else if (press && !press.moved && !this.tracing) {
+      } else if (press && !press.moved && !this.placing) {
         const run = this.runAt(press.x, press.y, e.pointerType === 'touch' ? 22 : 10);
         if (run) this.onRun(run.name);
       }
@@ -215,13 +224,25 @@ export class TrailMap {
       const ratio = Math.min(2, devicePixelRatio);
       canvas.width = canvas.clientWidth * ratio;
       canvas.height = canvas.clientHeight * ratio;
-      this.frame(this.points.length > 1 ? this.points : this.trails.ridgeRun);
+      this.frame(this.trip ? this.trip.parts.flatMap((p) => p.points ?? []).concat([[this.trip.from.x, this.trip.from.z], [this.trip.to.x, this.trip.to.z]]) : this.points.length > 1 ? this.points : this.trails.ridgeRun);
       this.draw(true);
     }).observe(canvas);
   }
 
   startTracing() {
-    this.tracing = true;
+    this.place('tracing');
+  }
+
+  /** Click a start and a finish. */
+  startPlanning() {
+    this.place('planning');
+  }
+
+  place(what) {
+    this.tracing = this.planning = false;
+    this[what] = true;
+    this.trip = null;
+    this.ends = [];
     this.pointed = null;
     this.canvas.style.cursor = '';
     this.points = [];
@@ -229,14 +250,16 @@ export class TrailMap {
   }
 
   undo() {
-    if (!this.tracing || !this.points.length) return;
+    if (!this.placing || !this.points.length) return;
     this.points.pop();
     this.changed();
   }
 
-  setPath(points, line) {
+  /** trip, optional: the one the path is part of. */
+  setPath(points, line, trip = null) {
     this.letGo();
-    this.tracing = false;
+    this.tracing = this.planning = false;
+    this.trip = trip;
     this.points = points.map((p) => [...p]);
     this.line = line;
     this.draw();
@@ -305,13 +328,18 @@ export class TrailMap {
       c.fillText(text, x, y);
     };
 
-    const path = this.line ?? [];
+    const path = this.trip || this.planning ? [] : this.line ?? [];
+    for (const [width, colour] of this.trip ? [[8, halo], [4.5, dark ? '#8db8ea' : '#1f5fae']] : [])
+      for (const part of this.trip.parts) {
+        const lift = part.lift && this.trails.lifts.find((l) => l.name === part.lift);
+        stroke(lift ? lift.line : part.points, width, colour, lift && width < 8 ? [2, 8] : []);
+      }
     if (path.length > 1) {
       stroke(path, 8, halo);
       stroke(path, 4.5, dark ? '#8db8ea' : '#1f5fae');
     }
     if (this.pointed) name(this.pointed.name, this.pointed.line, ink, 700);
-    if (!this.tracing) name('Ridge Run', this.trails.ridgeRun, ink, 700);
+    if (!this.placing) name('Ridge Run', this.trails.ridgeRun, ink, 700);
     const seen = new Set(['Ridge Run', this.pointed?.name]);
     for (const lift of this.trails.lifts) if (!seen.has(lift.name) && seen.add(lift.name)) name(lift.name, lift.line, ink, 650);
     if (scale > 0.45)
@@ -321,6 +349,11 @@ export class TrailMap {
     if (this.tracing) {
       if (this.hover && this.points.length) stroke([this.points.at(-1), this.hover], 2, ink, [2, 6]);
       this.points.forEach((p) => this.dot(p, HANDLE, dark ? '#18202a' : '#fff', ink));
+    } else if (this.trip || this.planning) {
+      const [from, to] = this.planning ? this.ends : [this.trip.from, this.trip.to].map(({ x, z }) => [x, z]);
+      if (from) this.dot(from, HANDLE + 1, '#fff', '#1f5fae');
+      if (to) this.dot(to, HANDLE + 1, '#1f5fae', '#fff');
+      if (this.rider && !this.planning) this.dot(this.rider, 7, '#c2512f', '#fff');
     } else if (path.length) {
       this.dot(path[0], 6, '#fff', '#1f5fae');
       if (this.rider) this.dot(this.rider, 7, '#c2512f', '#fff');

@@ -10,6 +10,7 @@ import { fetched, letGo as dropEarly } from './fetched.js';
 import { loadGround } from './load.js';
 import { courseOfTheDay, medalFor, pace, targets, withoutOldDays } from './medals.js';
 import { TrailMap } from './map.js';
+import { LIMITS, joinUp, placeNear, planTrip, runsIn, tell } from './trip.js';
 import { Guide, gather } from './guide.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample, steepness, wrap } from './path.js';
 import { listRuns } from './runs.js';
@@ -145,10 +146,11 @@ async function main() {
   // mine: the last path traced, kept while mapped runs are ridden. traced: the same when it is being ridden, or null.
   let { settings, cups, mine, own: onMine, run, best, tricks } = readStore(terrain.near, runs);
   let traced = onMine ? mine : null;
+  let trip = null; // { from, to, parts, k: which part is under way, left: whether it was given up, moved: when it last went on to the next }. `traced` is then that part's path.
   const save = () => {
     $('forget').textContent = 'Delete my path, times and settings';
     try {
-      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced), run: run.name, best, tricks, cups }));
+      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced && traced === mine), run: run.name, best, tricks, cups }));
     } catch {
       // Private windows can refuse storage; the ride still works, it just isn't remembered.
     }
@@ -283,7 +285,7 @@ async function main() {
     path = ride = null; // so that the lake is looked for from the top of the new one
     chooseWay();
     ride = new Ride(path.length);
-    trailMap.setPath(points, path.traced);
+    trailMap.setPath(points, path.traced, trip);
   };
   /** Skied, with turns and changes of speed, or a steady glide. */
   function chooseWay() {
@@ -327,6 +329,8 @@ async function main() {
   }
   function begins(next) {
     putAway();
+    // A race is on a run of its own, not on part of a trip.
+    if (trip && next === 'race') chooseRun((trip.parts[trip.k].runs ?? []).find((r) => runs.some((q) => q.name === r.name))?.name ?? run.name);
     mode = next;
     $('finish').hidden = true; // if it opens again, it is for this
     $('ui').classList.remove('done');
@@ -345,6 +349,7 @@ async function main() {
   function startAgain() {
     if (cup && mode === 'race' && race?.state === 'finished') return nextInCup(); // once finished, it counts
     if (mode === 'jumps') return toTheJumps();
+    if (trip?.parts[trip.k].lift && !trip.left) return goOn(trip.k);
     putAway();
     if (mode === 'race' && !course.length) {
       begins('ski');
@@ -887,6 +892,35 @@ async function main() {
     showButton();
     view.focus({ preventScroll: true });
   });
+  // ---- A trip by lifts and runs ----
+  /** Set out on a trip. It is ridden or skied, whichever one was doing. */
+  function setOut(planned) {
+    begins(mode === 'ride' ? 'ride' : 'ski');
+    stopSteering();
+    trip = { ...planned, k: 0, left: false, moved: 0 };
+    goOn(0);
+  }
+  /** Start one part of the trip. */
+  function goOn(k) {
+    const part = trip.parts[k];
+    Object.assign(trip, { k, left: false });
+    if (part.lift) takeLift(scene.lifts.lifts.find((l) => l.name === part.lift));
+    else {
+      traced = part.points;
+      usePath(traced);
+      startAgain();
+    }
+    showRun();
+  }
+  /** At the end of one part, on to the next. */
+  function onward() {
+    if (performance.now() - trip.moved < 1000 || !playing || mapOpen()) return; // under way already, or not now
+    trip.moved = performance.now();
+    const mine = trip;
+    const k = trip.k + 1;
+    if (trip.parts[k].lift) goOn(k);
+    else veil(() => trip === mine && goOn(k));
+  }
   function showLift(dt) {
     const { lift } = aloft;
     if (aloft.top) return Object.assign(seen, aloft.top, { yaw: aloft.top.yaw + look.yaw, pitch: aloft.top.pitch + look.pitch });
@@ -940,7 +974,8 @@ async function main() {
       look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
       $('gauge').hidden = true;
       $('ui').classList.add('away');
-      $('next-says').textContent = `The top of ${lift.name}. Where next?`;
+      if (trip && !trip.left && trip.parts[trip.k + 1]) return goOn(trip.k + 1);
+      $('next-says').textContent = trip && !trip.left ? `The top of ${lift.name}, and the end of your trip. Where next?` : `The top of ${lift.name}. Where next?`;
       const here = runsFrom(lift, runs);
       // The run just skied first, if it starts here.
       here.sort((a, b) => (b === run) - (a === run));
@@ -986,12 +1021,17 @@ async function main() {
   }
   $('replay').addEventListener('click', watchRun);
   $('stop').addEventListener('click', () => (aloft ? arrive() : putAway()));
+  /** A lift picked by hand. If a trip was to take another, that is the end of the trip. */
+  const pickLift = (lift) => {
+    if (trip) trip.left = true;
+    takeLift(lift);
+  };
   $('board').addEventListener('click', () => {
-    if (!stayed) return offered[0] && takeLift(offered[0]);
+    if (!stayed) return offered[0] && pickLift(offered[0]);
     stayed = false;
     showButton();
   });
-  $('again').addEventListener('click', () => (cup && race?.state === 'finished' ? nextInCup() : mode === 'ride' ? startAgain() : veil(startAgain)));
+  $('again').addEventListener('click', () => (trip && !trip.left ? veil(() => goOn(0)) : cup && race?.state === 'finished' ? nextInCup() : mode === 'ride' ? startAgain() : veil(startAgain)));
   $('another').addEventListener('click', () => openMap());
   // ---- The cup ----
   let level = settings.crowd === 'none' ? 'medium' : settings.crowd; // how good the others last were
@@ -1047,7 +1087,7 @@ async function main() {
   new ResizeObserver(() => document.documentElement.style.setProperty('--buttons', `${$('skiing').offsetHeight}px`)).observe($('skiing'));
   const liftButtons = [...document.querySelectorAll('.lift')];
   let offered = [];
-  liftButtons.forEach((button, i) => button.addEventListener('click', () => offered[i] && takeLift(offered[i])));
+  liftButtons.forEach((button, i) => button.addEventListener('click', () => offered[i] && pickLift(offered[i])));
   let stayed = false; // whether the card at the bottom was put away
   let ended = 0; // when the bottom was reached, or 0
   const AGAIN = { ride: 'Ride again', ski: 'Ski again', race: 'Race again', jumps: 'Through the park again' };
@@ -1064,6 +1104,7 @@ async function main() {
     $('ui').classList.toggle('busy', busy);
     say($('stop'), replay ? 'Stop the replay' : aloft ? 'Skip to the top' : '');
     offered = busy || !scene.furnished || (cup && !cup.over) || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
+    if (trip && !trip.left && atEnd && !busy && !lost && trip.parts[trip.k + 1]) return onward();
     const card = atEnd && !stayed && !busy && !lost && $('friend').hidden;
     say($('board'), atEnd && stayed && !busy ? 'What next?' : !atEnd && offered[0] ? `Ride ${offered[0].name} up` : '');
     const { outside: from } = settings;
@@ -1072,7 +1113,7 @@ async function main() {
     if ($('top').hidden !== !(steering || atEnd)) $('top').hidden = !(steering || atEnd);
     if (card) {
       const next = mode === 'race' && cup;
-      say($('again'), !next ? AGAIN[mode] : cup.over ? 'Race the cup again' : CUP_RUNS[raced()] ? `Next: ${CUP_RUNS[raced()]}` : 'See who won');
+      say($('again'), trip && !trip.left ? 'Do the trip again' : !next ? AGAIN[mode] : cup.over ? 'Race the cup again' : CUP_RUNS[raced()] ? `Next: ${CUP_RUNS[raced()]}` : 'See who won');
       liftButtons.forEach((button, i) => say(button, offered[i] && `Take ${offered[i].name} back up`));
       say($('replay'), toWatch() ? 'Watch your run' : '');
       say($('send'), steering && linkToMine() ? 'Challenge a friend' : '');
@@ -1110,6 +1151,11 @@ async function main() {
     if (cup?.over) {
       $('finish-says').textContent = cup.place === 1 ? 'You won the cup!' : `${nth(cup.place)} in the cup`;
       $('finish-more').textContent = `${CUP_RUNS.length} races against ${cup.level} racers.${cups[cup.level] < cup.place ? ` Your best is ${nth(cups[cup.level])}.` : ''}`;
+      return;
+    }
+    if (trip && !trip.left) {
+      $('finish-says').textContent = 'The end of your trip';
+      $('finish-more').textContent = sizeOf(trip);
       return;
     }
     const drop = metres(Math.abs(path.ground[0] - path.ground.at(-1)));
@@ -1401,11 +1447,12 @@ async function main() {
     for (const r of runs) if (r.colour === colour) group.append(new Option(`${r.name}, ${km(r.length)}`, r.name));
     if (group.children.length) $('run').append(group);
   }
-  $('run').append(new Option('A path of your own', 'own'));
+  $('run').append(new Option('A path of your own', 'own'), new Option('Your trip', 'trip'));
   const showRun = () => {
-    $('run').value = traced ? 'own' : run.name;
+    $('run').value = trip ? 'trip' : traced ? 'own' : run.name;
+    $('run').querySelector('[value=trip]').hidden = $('run').querySelector('[value=trip]').disabled = !trip;
     $('run').querySelector('[value=own]').hidden = $('run').querySelector('[value=own]').disabled = !mine;
-    $('where').textContent = cup?.over ? 'The cup' : cup ? `The cup, race ${cup.at + 1} of ${CUP_RUNS.length}: ${run.name}` : today ? `Course of the day: ${run.name}` : traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
+    $('where').textContent = cup?.over ? 'The cup' : cup ? `The cup, race ${cup.at + 1} of ${CUP_RUNS.length}: ${run.name}` : today ? `Course of the day: ${run.name}` : trip ? (trip.parts.length > 1 ? `Your trip, part ${trip.k + 1} of ${trip.parts.length}` : 'Your trip, Heavenly') : traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
   };
   /** Ride a mapped run, from the list or the map, or 'own' for the path last traced. */
   const chooseRun = (name) => {
@@ -1413,6 +1460,7 @@ async function main() {
     if (!picked && !(name === 'own' && mine)) return;
     if (picked) run = picked;
     traced = picked ? null : mine;
+    trip = null;
     $('bests').hidden = true;
     save();
     usePath(traced ?? run.line);
@@ -1421,14 +1469,50 @@ async function main() {
     trailMap.frame(clicked);
     describe(trailMap.points);
   };
+  /** How big a trip is, in words. */
+  const sizeOf = ({ parts }) => {
+    const [lifts, snow] = [parts.filter((p) => p.lift), parts.filter((p) => !p.lift)];
+    const sum = (what) => snow.reduce((all, p) => all + p[what], 0);
+    return [lifts.length && `${lifts.length} ${lifts.length > 1 ? 'lifts' : 'lift'}`, snow.length && `${km(sum('length'))} on snow, ${metres(sum('drop'))} down`].filter(Boolean).join(', ') + '.';
+  };
+  let places = null; // everywhere the lifts and runs lead, worked out the first time a trip is planned
+  /** The trip between the points on the map, and what to say of it. */
+  const describeTrip = (points) => {
+    places ??= joinUp(trails, lifts, (x, z) => terrain.near.inset(x, z), height);
+    const limit = $('limit').value;
+    const [start, finish] = points;
+    const click = TOUCH ? 'tap' : 'click';
+    const planned = (trailMap.trip = finish ? planTrip(places, start, finish, limit) : null);
+    // Shown where the trip really starts and ends.
+    const at = ({ x, z }) => [x, z];
+    trailMap.ends = planned ? [at(planned.from), at(planned.to)] : start ? [at(placeNear(places, start, limit)), ...(finish ? [finish] : [])] : [];
+    const early = planned?.parts.some((p) => p.lift) && !scene.furnished;
+    $('ride-path').disabled = !planned || early;
+    const says = () => {
+      if (!start) return `${click === 'tap' ? 'Tap' : 'Click'} where the trip should start, on any run or lift.`;
+      if (!finish) return `Now ${click} where it should finish.`;
+      if (planned) return `${tell(planned.parts)} ${sizeOf(planned)}${early ? ' The lifts are still being brought in.' : ' Drag either end to move it.'}`;
+      const harder = LIMITS.slice(LIMITS.indexOf(limit) + 1).find((l) => planTrip(places, start, finish, l));
+      return harder ? `The mapped way there takes a ${harder} run. Allow those, or pick somewhere else.` : 'No mapped lifts and runs lead from the one to the other. Pick somewhere else.';
+    };
+    $('map-says').textContent = says();
+    return [];
+  };
   const describe = (points) => {
-    const tracing = trailMap.tracing;
-    $('map').classList.toggle('tracing', tracing);
-    $('undo').hidden = !tracing;
+    const { tracing, planning, placing } = trailMap;
+    $('map').classList.toggle('tracing', placing);
+    $('undo').hidden = !placing;
     $('undo').disabled = !points.length;
-    $('trace').hidden = tracing;
-    $('run').hidden = tracing;
-    $('use-mapped').hidden = !tracing;
+    $('trace').hidden = $('plan').hidden = $('run').hidden = placing;
+    $('limit').hidden = !planning;
+    $('use-mapped').hidden = !placing;
+    $('ride-path').textContent = planning ? 'Ride the trip' : trip ? 'Start the trip again' : 'Start from the top';
+    if (planning) return describeTrip(points);
+    if (trip && !tracing) {
+      $('ride-path').disabled = false;
+      $('map-says').textContent = `${tell(trip.parts)} ${sizeOf(trip)}`;
+      return path.traced;
+    }
     const enough = points.length > 1;
     const draft = enough ? new RidePath(points, height) : null;
     const long = draft && draft.length >= SHORTEST;
@@ -1454,7 +1538,7 @@ async function main() {
     $('gauge').hidden = true;
     $('map').hidden = false;
     $('ui').inert = view.inert = $('next').inert = $('finish').inert = true;
-    trailMap.setPath(traced ?? run.line, path.traced);
+    trailMap.setPath(traced ?? run.line, path.traced, trip);
     showRun();
     trailMap.rider = [pose.x, pose.z];
     describe(trailMap.points);
@@ -1465,7 +1549,7 @@ async function main() {
     $('gauge').hidden = !(steering || replay || (aloft && !aloft.top));
     $('map').hidden = true;
     $('ui').inert = view.inert = $('next').inert = $('finish').inert = false;
-    trailMap.tracing = false;
+    trailMap.tracing = trailMap.planning = false;
     view.focus({ preventScroll: true });
   };
   /** Back to the mountain. If another run was picked, carry on with that one. */
@@ -1476,17 +1560,25 @@ async function main() {
   $('open-map').addEventListener('click', openMap);
   $('close-map').addEventListener('click', closeMap);
   $('trace').addEventListener('click', () => trailMap.startTracing());
+  $('plan').addEventListener('click', () => trailMap.startPlanning());
+  $('limit').addEventListener('change', () => trailMap.changed());
   $('undo').addEventListener('click', () => trailMap.undo());
   $('use-mapped').addEventListener('click', () => {
     // Give up tracing and go back to what was being ridden.
-    trailMap.setPath(traced ?? run.line, path.traced);
+    trailMap.setPath(traced ?? run.line, path.traced, trip);
     trailMap.frame(trailMap.points);
     describe(trailMap.points);
   });
   $('run').addEventListener('change', () => chooseRun($('run').value));
   const ridePath = () => {
     if ($('ride-path').disabled) return;
+    if (trailMap.planning || (trip && !trailMap.tracing)) {
+      const going = trailMap.planning ? trailMap.trip : trip;
+      shutMap();
+      return setOut(going);
+    }
     if (trailMap.tracing) {
+      trip = null;
       traced = mine = trailMap.points.map((p) => p.map((v) => Math.round(v * 10) / 10));
       save();
       usePath(traced);
@@ -1699,7 +1791,7 @@ async function main() {
     mine = null;
     showRun();
     if (traced || run !== runs[0]) {
-      [run, traced] = [runs[0], null];
+      [run, traced, trip] = [runs[0], null, null];
       usePath(run.line);
       showRun();
     }
@@ -1846,14 +1938,17 @@ async function main() {
   dropEarly();
   wake();
   if (checking)
-    window.ridgeRun = { chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { trailMap, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
   try {
     await planted.finally(() => ($('growing').hidden = true));
     lap('grown');
     scene.friend = holdsRace(location.hash);
-    await scene.furnish(breathe, () => readLink(), () => lap('furnished'));
+    await scene.furnish(breathe, () => readLink(), () => {
+      lap('furnished');
+      if (trailMap.planning) trailMap.changed(); // a trip may have been waiting for its lifts
+    });
   } catch (error) {
     console.error(error); // the ride goes on without them
   }
