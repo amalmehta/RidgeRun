@@ -165,6 +165,15 @@ The controls fade after four seconds. Move the mouse, or tap, to bring them back
 
 Press M, then click a run on the map or pick one from the list, and press **Start from the top**. The bar at the bottom gives the run's difficulty, length, drop and steepness. Only the parts of runs inside the detailed snow are offered, so some start or end short of the real ones.
 
+## Planning a trip
+
+1. Press M, then **Plan a trip**.
+2. Click where it should start and where it should finish, on any run or lift, or pick both from the lists. Drag either end to move it.
+3. Pick how hard it may be: only green runs, up to blue runs, or any run.
+4. Press **Ride the trip**. It takes you down each run and up each lift in turn, whether you ride or ski.
+
+It knows the mapped lifts and runs only, not opening hours or snow reports. Where a lift's end lies off the detailed snow, the trip skips the walk between.
+
 ## Tracing your own path
 
 1. Press M, then **Trace a new path**.

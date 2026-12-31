@@ -211,6 +211,14 @@ What you are doing is one word: ride, ski, race or jumps (shown as Park). Starti
 
 Each named run is trimmed to its longest stretch at least 65 m inside the detailed snow, turned to run downhill, started from the highest spot in its first 100 m, and offered if at least 250 m are left. Pieces with the same name count as one run, the longest. That leaves 24. The map and the list offer the same ones.
 
+## Trips from one place to another
+
+The mapped runs become a net of places, one every 12 m, joined downhill. Runs join where they pass within 45 m, and a lift joins its bottom to its top and to runs near either end. Lifts whose end lies past the edge of the detailed snow join to runs up to 330 m away. Dijkstra's method then finds the quickest way that uses no run harder than you allow. If there is none, it looks again with harder runs, so it can say what would help.
+
+The result is a list of parts, each a lift or a stretch of snow. Only the snow on mapped runs is skied: the few steps to or from a lift may climb, or leave the detailed snow, so the picture fades across them. Each part starts when the one before ends. Trips aren't kept between visits.
+
+It uses mapped lifts and runs only. It knows nothing of opening hours, closures or snow.
+
 ## Timed gates
 
 1. Gates stand 30 to 46 m apart along the straight path, closer on steeper snow, on alternate sides, up to 5.5 m off it. Each needs open snow for 9 m before and behind; where there is none, it moves in or is left out. The start and finish slide up to 60 m to find room.
@@ -351,7 +359,7 @@ It works with each time of day, and nothing extra is downloaded.
 
 A third choice of weather. All of it is invented, nothing is downloaded, and it changes neither the snow nor how you ski, so times still compare.
 
-1. **Clouds** come from one map of soft lumps, made in the browser when first wanted. It lies 4,300 m above the sea and drifts at 14 m/s with the usual wind. The sky looks up through it in five slices over a depth of 560 m, each a little further along the line of sight and with less cloud than the one below, so clouds have sides, a flat grey foot and bright tops. A phone takes two slices. The ground looks up through the lowest of them toward the sun, so a cloud and its shadow belong together.
+1. **Clouds** come from one map of piled-up heaps, big ones carrying smaller ones, made in the browser a piece at a time once everything else is in. It lies 4,300 m above the sea and drifts at 14 m/s with the usual wind. Each line of sight looks at the map in eight places, three on a phone, and works out where between them it meets a cloud's face. The smallest heaps are laid on that face as light and shade. Sides toward the sun take its colour, and thin edges near it glow. The ground looks up at the same map toward the sun, so a cloud and its shadow belong together.
 2. **Fog** lies across the middle of the run you are on, about a tenth of its drop deep, and drifts up and down. Its thickness follows 1/cosh² with height, because that adds up exactly along any line of sight: no steps are needed. At its thickest you see about 130 m. It is only counted within 1,100 m of you, so the lake still shows over it from the top. Less sun reaches the snow below it. Its top rises and falls with the same map of lumps, which leaves wisps; within 20 m of you it is left level, so that the view doesn't flicker. On a phone it is level everywhere: with wisps, a simulated iPhone took 63 s to bring in everything, and without them 18 s.
 3. **Wind** depends on how far you stand above the land 120 m around you, and comes in gusts. It is heard, thickens the snow blowing off the crests, and sends grains along the ground past you.
 
@@ -364,7 +372,8 @@ How much sun and air each surface gets is worked out at its corners, not at ever
 3. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake. The path is worked out meanwhile, not after.
 4. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
 5. The ride starts when the path is ready and that picture has been drawn. It no longer waits for the trees: on a first visit they grow in a few seconds later, with their shadows, and nothing can be hit before then. The graphics card takes its jobs in order, so the trees are asked for only after the first picture. The last step of every picture, colours for the screen, is asked for right behind the land; otherwise the first ride froze for 3 to 5 seconds behind the trees.
-6. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. People's clothes are worked out then too. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
+6. Everything else arrives while you ride, a group at a time. What everyone sees comes first: your own skis, town, lodges, lifts and other skiers. What few need comes last: gates, the ghost, lamp shadows, groomer, falling snow, birds. If you ask for one of those, it comes at once. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
+7. Most of that wait is the graphics card's programs being made, so things share them: all people wear one, and lifts, gates, signs and the groomer share a few. Each thing's own place and colour is handed over as numbers instead. A first visit makes 31 instead of 52.
 
 The trees are planted in the background while the ground downloads. That used to hold up the page for over a second.
 
@@ -481,6 +490,7 @@ A traced path, the chosen run, best times, ghosts and the settings live in `loca
 | Sound made from noise | Recordings | Nothing to download or license, and it follows the speed smoothly |
 | Sky from scattering physics | A gradient or photo | The haze and the blue in shadows come from the same calculation, so they agree |
 | Lake floor sloping down under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
+| A tone curve that keeps a little of the haze | Three.js's neutral curve as it is | That curve takes out the faint light over dark things, which made the lake and forest darker and richer than in photographs |
 | Elevation profile as the scrubber | A plain progress bar | It shows the shape of the run and where you are on it |
 
 The one non-obvious idea is the gaze that knows where the lake is. The obvious version points the camera straight ahead, which looks away from the lake for most of the first 900 m.
@@ -551,6 +561,10 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Frames at 1280 × 657 with WebGPU against the version before, opened in the other order: 13.6 ms by day against 14.0, 15.6 with weather against 15.9, 14.9 at night against 15.2, and 17.8 on a night with weather against 17.3. The page opened last always comes out quicker, so they count as equal.
 - With edges that grip and let go, the automatic skier finishes every course on skis and on a board. Most paces moved by less than 7%, but Double Down, a mogul run, went from 35 to 45 s. Medal times follow. Best times from before are kept.
 - Safari on a Mac loads and rides without errors. On a simulated iPhone 17: by day and on a night with weather, upright and sideways, with place names, and a race started and steered by touch. One earlier build lost its picture there on a night with weather, on a very busy Mac. The lighter clouds and fog came after that, and it has not happened since, in two goes; what set it off isn't known for certain.
+- First visit with nothing ready on the graphics card, against the version before, one after the other on a very busy Mac, one run each: riding after 7.1 and 7.0 s; lifts, people and town in after 36.8 s against 87.7; 25.8 s of processor time spent making graphics programs, against 62.7.
+- Night with the new clouds and fog, WebGPU, against the version before in the same run: 18.2 ms a frame against 23.6 (best 17.3 against 19.5), on a very busy Mac. In an earlier pair, 18.8 against 19.9. That is still over the 16.7 ms that 60 pictures a second allow.
+- Trips: every one tried in the tests goes down on snow, keeps to the difficulty chosen and stays on the detailed snow. In the page, trips were ridden and skied, jumping to the end of each part, with WebGPU, and skied at phone size with WebGL 2.
+- On a simulated iPhone 17 the page loaded, rode the whole run, and kept its picture for 40 s on a night with the new clouds and fog.
 - Going to the start of a race held a simulated iPhone's page for about 2.4 s each time. It is now 0.2 s, or two holds of 0.4 and 0.2 s the first time, as what one can run into is listed only once.
 
 ## Privacy and security

@@ -58,27 +58,37 @@ export class TrailMap {
   /** Fit the given points, with room around them, in the canvas. */
   frame(points) {
     const { clientWidth: w, clientHeight: h } = this.canvas;
+    const { room } = this;
     const xs = points.map((p) => p[0]);
     const zs = points.map((p) => p[1]);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
     this.left = this.top = 0;
-    this.scale = Math.min(w / (x1 - x0 + (w < h ? 160 : 500)), (h - 130) / (z1 - z0 + 260), 3);
+    this.scale = Math.min(w / (x1 - x0 + (w < h || room ? 160 : 500)), (room ? h - room.above - room.below : h - 130) / (z1 - z0 + (room ? 80 : 260)), 3);
     this.settle(); // may change the scale, which the centring below depends on
     this.left = (x0 + x1) / 2 - w / 2 / this.scale;
-    this.top = (z0 + z1) / 2 - (h - 90) / 2 / this.scale;
+    this.top = (z0 + z1) / 2 - (room ? h + room.above - room.below : h - 90) / 2 / this.scale;
     this.settle();
+  }
+
+  /** A trip may end at the map's very edge, so with one the map can slide clear of the buttons above and the bar below. */
+  get room() {
+    const { canvas } = this;
+    return this.planning || this.trip ? { above: canvas.clientWidth < 640 ? 170 : 80, below: canvas.parentElement.querySelector('#map-bar').offsetHeight + 40 } : null;
   }
 
   settle() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
-    const { tier } = this;
+    const { tier, room } = this;
+    const { above, below } = room ?? { above: 0, below: 0 };
     const [across, down] = [tier.maxX - tier.x, tier.maxZ - tier.z];
-    // The map fills the screen, except on one held upright, where it may shrink until its full width shows.
-    const least = w < h ? w / across : Math.max(w / across, h / down);
+    // The map fills the screen, except on one held upright, where it may shrink until its full width shows, and with a trip, until all of it does.
+    const least = room ? Math.min(w / across, (h - above - below) / down) : w < h ? w / across : Math.max(w / across, h / down);
     this.scale = Math.min(6, Math.max(least, this.scale));
-    this.left = Math.min(tier.maxX - w / this.scale, Math.max(tier.x, this.left));
-    const spare = h / this.scale - down;
-    this.top = spare > 0 ? tier.z - spare * 0.4 : Math.min(tier.maxZ - h / this.scale, Math.max(tier.z, this.top));
+    const beside = w / this.scale - across;
+    this.left = beside > 0 ? tier.x - beside / 2 : Math.min(tier.maxX - w / this.scale, Math.max(tier.x, this.left));
+    const spare = (h - above - below) / this.scale - down;
+    const highest = tier.z - above / this.scale;
+    this.top = spare > 0 ? highest - spare * 0.4 : Math.min(tier.maxZ - (h - below) / this.scale, Math.max(highest, this.top));
   }
 
   toScreen = ([x, z]) => [(x - this.left) * this.scale, (z - this.top) * this.scale];
@@ -229,7 +239,7 @@ export class TrailMap {
       const ratio = Math.min(2, devicePixelRatio);
       canvas.width = canvas.clientWidth * ratio;
       canvas.height = canvas.clientHeight * ratio;
-      this.frame(this.trip ? this.trip.parts.flatMap((p) => p.points ?? []).concat([[this.trip.from.x, this.trip.from.z], [this.trip.to.x, this.trip.to.z]]) : this.points.length > 1 ? this.points : this.trails.ridgeRun);
+      this.fit();
       this.draw(true);
     }).observe(canvas);
   }
@@ -239,6 +249,12 @@ export class TrailMap {
   }
 
   /** Click a start and a finish. */
+  /** Moves the map so all of the trip or path shows. */
+  fit() {
+    const { trip, points, trails } = this;
+    this.frame(trip ? trip.parts.flatMap((p) => p.points ?? []).concat([[trip.from.x, trip.from.z], [trip.to.x, trip.to.z]]) : points.length > 1 ? points : trails.ridgeRun);
+  }
+
   startPlanning() {
     this.place('planning');
   }
@@ -267,6 +283,7 @@ export class TrailMap {
     this.trip = trip;
     this.points = points.map((p) => [...p]);
     this.line = line;
+    this.settle();
     this.draw();
   }
 

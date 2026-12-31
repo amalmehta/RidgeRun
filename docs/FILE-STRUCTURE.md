@@ -44,16 +44,18 @@ src/
   night.js            moonlight, stars, lamps, your headlamp and the town's lights and glow
   blocked.js          how far a lamp's light gets before trees and walls
   weather.js          grey sky, falling snow, and snow blown along the ground
-  clouds.js           drifting clouds, fog and wind
+  clouds.js           piled-up clouds, fog and wind
   foliage.js          branches, needles and the snow on them
   trees.js            draws trees: whole close by, as pictures further off
   terrain-data.js     height at any point
   lod.js              which squares of ground to draw
   path.js             clicked points to camera move; ski turns, pace, turn toward the lake
   sky.js              light-scattering physics
+  tone.js             bright light to screen colours
   sound.js            wind, skis, thumps and gates, made as they play
   sharpness.js        pixels drawn, to stay smooth
-  map.js              trail map, choosing runs and tracing
+  map.js              trail map: choosing runs, tracing and planning trips
+  trip.js             finds a way from a start to a finish, by lifts and runs
   guide.js            names the peaks, lake, towns and lifts in view
   style.css
 tools/

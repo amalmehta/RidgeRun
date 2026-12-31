@@ -1570,6 +1570,10 @@ async function main() {
       if ($(id).value === '') trailMap.points.length = Math.min(trailMap.points.length, i);
       else trailMap.points[i] = spots[$(id).value].at;
       trailMap.changed();
+      if (trailMap.trip) {
+        trailMap.fit(); // a spot picked by name may be out of view
+        trailMap.draw();
+      }
     });
   }
   $('plan').addEventListener('click', () => {

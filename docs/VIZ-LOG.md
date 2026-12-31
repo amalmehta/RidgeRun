@@ -251,3 +251,31 @@
 4. Ground drawn with half the detail saved no time on a computer, so only phones have it.
 
 **What still gives it away.** Clouds are still soft shapes, not billows. The gaps that let light through trees are made up, not those of the branches you see.
+
+## 2026-12-31: colours against photographs, clouds that pile up, trips
+
+![Before, and after](images/colours.jpg)
+
+![Clouds near sunset](images/heaps.jpg)
+
+![A trip on the map](images/trip.jpg)
+
+**How the colours were set.** The page was compared with photographs taken around Heavenly on clear winter days. None are kept here or shown on the page. Values are red, green and blue, out of 255.
+
+| | Photographs | Before | Now |
+| --- | --- | --- | --- |
+| Sky, high up | 43, 86, 144 and 35, 70, 123 | 28, 75, 131 | 41, 80, 134 |
+| Lake | 35, 71, 111 | 19, 83, 144 | 35, 83, 139 |
+| Forest | 92, 93, 92 and 121, 116, 115 | 79, 88, 88 | 88, 95, 94 |
+
+Snow already matched, so it was left alone. Cameras differ, so this is a nudge toward the photographs, not a match.
+
+**What changed after looking.**
+
+1. Most of the difference came from one step: turning bright light into screen colours took the haze out of dark things. It now leaves part of it in.
+2. Needles first came out too brown, so half that change was taken back.
+3. The first piled-up clouds had terraces and combs along their edges. The view now follows the large heaps only, and the small ones are painted on.
+4. The sun's disc shone through thick cloud. It no longer does.
+5. A trip's start or finish could hide under the map's buttons. The map now makes room for all of it.
+
+**What still gives it away.** The lake is still bluer than in the photograph. Near the edge of a cloud overhead, faint doubled lines can show. A phone looks at clouds in fewer places, so theirs are softer.

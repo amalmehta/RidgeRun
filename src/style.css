@@ -195,6 +195,7 @@ progress { width: 190px; height: 5px; accent-color: #1f5fae; }
   #bests { top: var(--top); max-height: calc(100% - var(--top) - var(--bottom)); }
   #map-bar div { width: 100%; }
   #map-bar button { flex: 1 1 auto; }
+  #from, #to { flex: 1 1 100%; }
 }
 /* A phone on its side has little height: the open panel may cover the ride's controls. */
 @media (max-height: 480px) {
