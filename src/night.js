@@ -69,8 +69,11 @@ export class Night {
       const sum = vec3(0).toVar();
       If(this.on.greaterThan(0), () => {
         Loop(LAMPS, ({ i }) => {
-          const [at, way] = [this.at.element(i).toVar(), this.way.element(i).toVar()];
-          If(at.w.greaterThan(0), () => {
+          const at = this.at.element(i).toVar();
+          const to = at.xyz.sub(p).toVar();
+          // Most of what is in view lies beyond every lamp, so that is ruled out first.
+          If(at.w.greaterThan(0).and(dot(to, to).lessThan(FARTHEST * FARTHEST)), () => {
+            const way = this.way.element(i).toVar();
             const its = this.lampOn(at, way, p, n).toVar();
             // What is too faint to see needn't be looked up.
             If(its.y.greaterThan(this.lamp.mul(0.0015)), () => {

@@ -19,6 +19,7 @@ function plant(n) {
   const trees = new Trees(new Forest({ count: n, x: pick((s) => s[0]), z: pick((s) => s[1]), y: new Float32Array(n), tall: pick(() => 12), wide: pick(() => 2) }, terrain), null, []);
   const set = () => ({ ids: new THREE.InstancedBufferAttribute(new Float32Array(n), 1), mesh: { geometry: {} }, room: n, used: 0 });
   trees.full = [set(), set(), set(), set()];
+  trees.further = [set(), set(), set(), set()];
   trees.boards = set();
   return trees;
 }
@@ -44,7 +45,7 @@ test('no tree in view is ever missing or drawn twice, however fast the view move
     // The lists are being rewritten while a choice is worked out; the card keeps what it was last sent.
     if (trees.chosen !== sent) {
       sent = trees.chosen;
-      const [full, boards] = [listed(trees.full), listed([trees.boards])];
+      const [full, boards] = [listed([...trees.full, ...trees.further]), listed([trees.boards])];
       for (const list of [full, boards]) assert.equal(new Set(list).size, list.length);
       there = new Set([...full, ...boards]);
       // Both, only where one turns into the other.

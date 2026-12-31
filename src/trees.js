@@ -22,6 +22,7 @@ const GREY = [0.17, 0.155, 0.14]; // weathered dead wood
 // Trees closer than this are drawn branch by branch. Further off, each is a board that always faces the camera, with a
 // picture of the same tree on it, taken once at the start.
 const CLOSE = 60; // metres
+const STRAIGHT = 18; // metres; from here on branches are straight, with half the corners: how they bend would be a pixel or two
 const FADE = 0.3; // over this last share of that distance, one turns into the other
 const ROOM = 8000; // close trees of each kind, at most
 const VIEWS = 8; // pictures of each kind, from all round
@@ -222,10 +223,11 @@ export class Trees {
   build(light) {
     this.buildShade(light.groundHeight);
     const group = new THREE.Group();
-    if (this.early) Object.assign(this, { spray: this.early.spray, shapes: this.early.shapes, pictures: this.early.pictures });
+    if (this.early) Object.assign(this, { spray: this.early.spray, shapes: this.early.shapes, plain: this.early.plain, pictures: this.early.pictures });
     else {
       this.spray = sprayTexture();
       this.shapes = KINDS.map((kind) => treeShape(kind, this.fine ? SEGMENTS : SEGMENTS - 1));
+      this.plain = KINDS.map((kind) => treeShape(kind, 1));
       this.buildPictures();
     }
     const put = (geometry, material, room) => {
@@ -240,6 +242,7 @@ export class Trees {
     const every = KINDS.map((_, kind) => this.kind.reduce((n, k) => n + (k === kind), 0));
     const full = this.fullMaterial(light);
     this.full = this.shapes.map((shape, k) => put(shape, full, Math.min(every[k], ROOM)));
+    this.further = this.plain.map((shape, k) => put(shape, full, Math.min(every[k], ROOM)));
     const board = new THREE.InstancedBufferGeometry();
     board.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
     board.setIndex([0, 1, 2, 1, 3, 2]);
@@ -451,8 +454,8 @@ export class Trees {
 
   /** Work out which trees in view are drawn in full and which as boards, stopping every PART trees. Nothing shows until the end. */
   *choose(x, z, frustum) {
-    const { x: tx, z: tz, own, kind, full, boards, box } = this;
-    for (const s of [...full, boards]) s.used = 0;
+    const { x: tx, z: tz, own, kind, full, further, boards, box } = this;
+    for (const s of [...full, ...further, boards]) s.used = 0;
     const spots = [];
     for (const b of this.blocks) {
       box.min.set(b.x - 10, b.low - 6, b.z - 10);
@@ -486,18 +489,18 @@ export class Trees {
       handled += b.end - b.start;
       for (let i = b.start; i < b.end; i++) {
         const away = Math.hypot(tx[i] - x, tz[i] - z) * (0.87 + own[i] * 0.26); // as in tree()
-        const set = full[kind[i]];
+        const set = (away < STRAIGHT ? full : further)[kind[i]];
         if (away < until && set.used < set.room) set.ids.array[set.used++] = i * THINNED;
         if (away > from) ids[boards.used++] = i * THINNED;
       }
     }
     yield;
-    for (const { mesh, ids: list, used } of [...full, boards]) {
+    for (const { mesh, ids: list, used } of [...full, ...further, boards]) {
       mesh.geometry.instanceCount = used;
       list.clearUpdateRanges();
       list.addUpdateRange(0, used);
       list.needsUpdate = true;
     }
-    this.drawn = [full.map((s) => s.used), boards.used];
+    this.drawn = [full.map((s) => s.used), further.map((s) => s.used), boards.used];
   }
 }

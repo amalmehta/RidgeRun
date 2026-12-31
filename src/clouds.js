@@ -218,8 +218,10 @@ export class Clouds {
       const facing = piled(from.add(along.mul(high)).add(toSun.xz.mul(SUNWARD)), blur.add(0.5)).sub(this.least).sub(high.pow(1.6).mul(DOMES)).toVar();
       const bright = smoothstep(0.16, -0.05, facing).toVar();
       // Leaning with height, or on an upright side they would be drawn out into stripes.
-      const knob = texture(this.map, from.add(along.mul(high)).add(high.mul(DEEP)).sub(this.shift).div(TILE)).level(blur).b.sub(0.66).toVar();
-      most.addAssign(knob.mul(KNOBBLY));
+      const knobAt = (height) => texture(this.map, from.add(along.mul(height)).add(height.mul(DEEP)).sub(this.shift).div(TILE)).level(blur).b.sub(0.66);
+      const knob = knobAt(high).toVar();
+      // The outline is roughened by those where the line runs deepest. Where it goes in jumps at the outline itself, which would leave a crack of sky along it.
+      most.addAssign(knobAt(clamp(closest, 0, 1)).mul(KNOBBLY));
       const cover = smoothstep(-0.03, 0.09, most).toVar();
       const thin = smoothstep(0.2, 0, most).toVar();
       const near = max(d.dot(toSun), 0).toVar();
