@@ -1,15 +1,18 @@
 // Night: moonlight, stars, lit windows, the lamps on the snow and the lights of South Lake Tahoe. The buildings and roads
 // are mapped, so the town's lights stand where real ones could; which are lit, their colours, the moon and the stars are invented.
 import * as THREE from 'three/webgpu';
+import { ACROSS, FARTHEST, HIGHEST, LOWEST, SPREAD, STEEPS } from './blocked.js';
 import {
-  Fn, If, Loop, attribute, cameraPosition, cross, dFdx, dFdy, dot, float, floor, fract, max, min, normalize, positionGeometry, screenSize, sin, smoothstep, uniform,
-  uniformArray, varying, vec3, vec4,
+  Fn, If, Loop, atan, attribute, cameraPosition, clamp, cross, dFdx, dFdy, dot, float, floor, fract, max, min, normalize, positionGeometry, screenSize, select, sin, smoothstep, texture, uniform,
+  uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 
 export const DIMMER = 0.55; // how much darker the picture is left than the camera would make it. Set by eye.
 const MOON = 0.02; // the moon's light as a share of the sun's: far more than real, as the camera makes up for it anyway
 const [ON_SNOW, IN_SKY] = [[0.74, 0.9, 1.22], [0.42, 0.56, 0.82]]; // how moonlight looks to the eye next to sunlight
 export const LAMPS = 8; // the most that light the snow at once; the last is the one on your helmet
+const WORN = 3; // racers' lamps lit at once, the nearest, which leaves room for the lodges'
+const RACERS = 150; // how strong a racer's own lamp is
 const HEADLAMP = 230; // how strong that is, next to a lodge's lamp at 62. Set by eye.
 const GLOWS = 10; // patches of town whose light is added up
 const PATCH = 1100; // metres across each
@@ -30,6 +33,8 @@ export function moonlit({ sun, pixels, balance }) {
 export class Night {
   constructor() {
     this.on = uniform(0); // 1 at night
+    this.pictures = 0;
+    this.carried = new Map(); // for each lamp that moves, how far its light gets, and when that was worked out
     this.lamp = uniform(0); // what makes a light come out as bright on the screen as it is written, whatever the camera does
     this.bulbs = uniform(1); // the same for lights that are also on by day
     const list = () => Array.from({ length: LAMPS }, () => new THREE.Vector4());
@@ -44,19 +49,38 @@ export class Night {
       const reaches = smoothstep(70, 8, far).div(far.mul(far).add(way.w.mul(60)).add(5));
       return vec3(...WARM).mul(way.w.oneMinus()).add(vec3(...WHITE).mul(way.w)).mul(max(dot(n, ray), 0).mul(0.85).add(0.15)).mul(at.w).mul(beam).mul(reaches).mul(this.lamp);
     });
-    /** Light from all the lamps there, ready to be multiplied by the surface's colour. */
-    this.lampsOn = Fn(([p, n]) => {
+    // How far each lamp's light gets, from blocked.js: a band of the map for each.
+    this.reach = new THREE.DataTexture(new Uint8Array(ACROSS * STEEPS * LAMPS).fill(255), ACROSS, STEEPS * LAMPS, THREE.RedFormat, THREE.UnsignedByteType);
+    this.reach.magFilter = this.reach.minFilter = THREE.LinearFilter;
+    this.reach.wrapS = THREE.RepeatWrapping;
+    /** 1 where the light of lamp i gets to `p`, 0 behind a tree or a wall. slack: metres past the front of what stops it that are still lit. */
+    this.reaches = Fn(([i, at, way, p, slack]) => {
+      const off = p.sub(at.xyz).toVar();
+      const far = max(off.xz.length(), 0.05).toVar();
+      const turn = fract(atan(off.x, off.z.negate()).sub(atan(way.x, way.z.negate())).div(2 * Math.PI).add(0.5)).sub(0.5);
+      const beam = clamp(turn.mul((2 * Math.PI) / SPREAD).add(0.5), 0.5 / ACROSS, 1 - 0.5 / ACROSS);
+      const up = clamp(off.y.div(far).sub(LOWEST).div(HIGHEST - LOWEST), 0.5 / STEEPS, 1 - 0.5 / STEEPS);
+      const gets = texture(this.reach, vec2(select(way.w.greaterThan(0.5), beam, turn.add(0.5)), float(i).add(up).div(LAMPS))).level(0).r.toVar();
+      return max(smoothstep(0.35, 0, far.sub(gets.mul(FARTHEST)).sub(slack)), smoothstep(0.96, 1, gets));
+    });
+    const lampsOn = Fn(([p, n, slack]) => {
       const sum = vec3(0).toVar();
       If(this.on.greaterThan(0), () => {
         Loop(LAMPS, ({ i }) => {
           const [at, way] = [this.at.element(i).toVar(), this.way.element(i).toVar()];
           If(at.w.greaterThan(0), () => {
-            sum.addAssign(this.lampOn(at, way, p, n));
+            const its = this.lampOn(at, way, p, n).toVar();
+            // What is too faint to see needn't be looked up.
+            If(its.y.greaterThan(this.lamp.mul(0.0015)), () => {
+              sum.addAssign(its.mul(this.reaches(i, at, way, p, slack)));
+            });
           });
         });
       });
       return sum;
     });
+    /** Light from all the lamps there, ready to be multiplied by the surface's colour. slack: as above. */
+    this.lampsOn = (p, n, slack = 0.4) => lampsOn(p, n, float(slack));
     this.town = uniformArray(Array.from({ length: GLOWS }, () => new THREE.Vector4()), 'vec4'); // x, z, how bright
     /** The town's light, spread through the air above it, on level ground or water at `xz`. */
     this.townOn = Fn(([xz]) => {
@@ -112,16 +136,28 @@ export class Night {
     most.forEach(([x, z, all], k) => this.town.array[k].set(x / all, z / all, all / most[0][2], 0));
   }
 
-  /** Light the lamps nearest the eye. groomer, optional: {x, y, z, heading} of one at work. head, optional: {x, y, z, way, tip}, the lamp on your helmet. */
-  step(eye, groomer, head = null) {
+  /** Trees and walls that stop the light. blocked: from blocked.js. Call again when other trees are left out. */
+  among(blocked) {
+    this.blocked = blocked;
+    for (const l of this.hung ?? []) l.map = null; // these don't move, so theirs is kept
+  }
+
+  /** Light the lamps nearest the eye. groomer, optional: {x, y, z, heading} of one at work. head, optional: {x, y, z, way, tip}, the lamp on your helmet. racers: from Rivals.bodies(), who wear one each. */
+  step(eye, groomer, head = null, racers = []) {
+    this.pictures++;
     this.lit = []; // those lighting anything, for the shadows they cast
     if (!this.on.value) return;
     const lamps = [];
     if (groomer) {
       const [dx, dz] = [Math.sin(groomer.heading), -Math.cos(groomer.heading)];
-      for (const way of [1, -1]) lamps.push({ x: groomer.x + dx * way * 1.6, y: groomer.y + 3.2, z: groomer.z + dz * way * 1.6, strong: way > 0 ? 170 : 90, way: [dx * way * 0.94, -0.34, dz * way * 0.94] });
+      for (const way of [1, -1]) lamps.push({ of: way > 0 ? 'front' : 'back', x: groomer.x + dx * way * 1.6, y: groomer.y + 3.2, z: groomer.z + dz * way * 1.6, strong: way > 0 ? 170 : 90, way: [dx * way * 0.94, -0.34, dz * way * 0.94] });
     }
-    for (const l of this.hung ?? []) lamps.push({ ...l, strong: 62 });
+    const close = racers.map((r) => ({ ...r, away: Math.hypot(r.x - eye.x, r.z - eye.z) })).sort((a, b) => a.away - b.away).slice(0, WORN);
+    for (const { who, x, z, faces, body } of close) {
+      const [dx, dz] = [Math.sin(faces), -Math.cos(faces)];
+      lamps.push({ of: who, x: x + dx * 0.25, y: body.place[1] + 1.55, z: z + dz * 0.25, strong: RACERS, way: [dx * 0.96, -0.28, dz * 0.96] });
+    }
+    for (const hung of this.hung ?? []) lamps.push({ ...hung, hung, strong: 62 });
     for (const l of lamps) l.away = Math.hypot(l.x - eye.x, l.z - eye.z);
     lamps.sort((a, b) => a.away - b.away);
     lamps.length = Math.min(lamps.length, LAMPS - 1);
@@ -134,9 +170,26 @@ export class Night {
       const near = l ? Math.min(1, Math.max(0, (FADES[1] - l.away) / (FADES[1] - FADES[0]))) : 0;
       if (l) this.at.array[k].set(l.x, l.y, l.z, l.strong * near);
       else this.at.array[k].w = 0;
-      if (l) this.way.array[k].set(...(l.way ?? [0, 0, 0]), l.way ? 1 : 0);
-      if (l && near) this.lit.push({ ...l, k });
+      if (l) this.way.array[k].set(...(l.way ?? [0, 0, -1]), l.way ? 1 : 0);
+      if (!l || !near) continue;
+      this.lit.push({ ...l, k });
+      if (!this.blocked) continue;
+      const { data } = this.reach.image;
+      const [start, size] = [k * ACROSS * STEEPS, ACROSS * STEEPS];
+      if (l.head) this.blocked.cast(data, start, l);
+      else if (!l.hung) {
+        // Those others carry are worked out afresh for every second picture.
+        if (!this.carried.has(l.of)) this.carried.set(l.of, { map: new Uint8Array(size), at: -9 });
+        const its = this.carried.get(l.of);
+        if (this.pictures - its.at > 1) this.blocked.cast(its.map, 0, l), (its.at = this.pictures);
+        data.set(its.map, start);
+      }
+      else {
+        if (!l.hung.map) this.blocked.cast((l.hung.map = new Uint8Array(size)), 0, l);
+        data.set(l.hung.map, start);
+      }
     }
+    if (this.lit.length) this.reach.needsUpdate = true;
   }
 }
 

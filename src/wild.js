@@ -29,7 +29,7 @@ export function birdAt(i, time, { x, y, z }) {
 export class Wild {
   /** wind: [east, south] it blows toward. */
   constructor(heightAt, wind) {
-    Object.assign(this, { heightAt, wind, now: uniform(0) });
+    Object.assign(this, { heightAt, wind, now: uniform(0), hard: uniform(1) });
   }
 
   build(light) {
@@ -91,7 +91,7 @@ export class Wild {
       const gust = smoothstep(-0.9, 0.4, sin(this.now.mul(0.35).sub(spot.x.mul(1.6)).add(spot.z.mul(40))));
       const edge = smoothstep(0, 0.15, spot.y).mul(smoothstep(1, 0.2, spot.y)).mul(smoothstep(0, 0.06, spot.x)).mul(smoothstep(1, 0.15, spot.x));
       const lit = sunlight.mul(max(toSun.y, 0).mul(0.5).add(0.25)).add(max(around(vec3(0, 1, 0)), 0)).mul(0.9).div(Math.PI);
-      return vec4(throughAir(lit, point), thick.clamp(0, 1).mul(edge).mul(gust).mul(clearness).mul(across).mul(1.5).min(0.95));
+      return vec4(throughAir(lit, point), thick.clamp(0, 1).mul(edge).mul(gust).mul(clearness).mul(across).mul(this.hard).mul(1.5).min(0.95));
     })();
     this.plumes = new THREE.Mesh(sheet, m);
     this.plumes.frustumCulled = false;
@@ -111,8 +111,9 @@ export class Wild {
     return best;
   }
 
-  /** eye: {x, z, yaw}. calm: no birds or blowing snow, as in snowfall. */
-  step(dt, eye, calm) {
+  /** eye: {x, z, yaw}. calm: no birds or blowing snow, as in snowfall. hard: how hard it blows, 1 for an ordinary day. */
+  step(dt, eye, calm, hard = 1) {
+    this.hard.value = hard;
     this.now.value = (this.now.value + dt) % 7200;
     this.birds.visible = this.plumes.visible = !calm;
     if (calm) return;

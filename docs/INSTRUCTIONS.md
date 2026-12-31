@@ -75,9 +75,13 @@ Races are always on freshly groomed snow, even while it snows, so times can be c
 
 ### Racing a crowd
 
-On the card after a race, press **Race a crowd**, or turn it on in Settings. Up to five others, on skis and snowboards, line up near you and go when you do. They race the same gates, get in each other's way, and sometimes fall. The clock shows your place. Misses cost them 3 seconds too.
+On the card after a race, press **Race a crowd**, or pick **easy**, **medium** or **hard** under **Racing against** in Settings. Up to five others, on skis and snowboards, line up beside you and go when you do. They race the same gates, get in each other's way, and sometimes fall. The clock shows your place. Misses cost them 3 seconds too.
 
-How good they are is set by judgement: roughly from gold pace to a little slower than bronze. Your medals, best times and ghost work as before. A narrow start has room for fewer.
+On the cup's runs, easy racers finish near bronze, medium near silver and hard near gold. The card lists everyone, with the gap behind the first. Your medals, best times and ghost work as before. A narrow start has room for fewer.
+
+### Racing the cup
+
+Press **Race the cup** on the card after a race, or on the map. It is three races against the same five people: Powderbowl Run, Mombo and Maggie's. First place earns 10 points, then 7, 5, 3, 2 and 1. The blue button takes you to the next race, and after the last to the final table. Your best place for each level is listed under **Your bests**. Picking another run leaves the cup.
 
 ### Racing a friend
 
@@ -150,8 +154,8 @@ In Settings you can also choose:
 - **Wind and ski sounds:** off until you turn them on. Includes landings, falls, scraping skis and the gates.
 - **Time of day:** morning, midday, near sunset, or night by moonlight.
 - **Headlamp at night:** on until you turn it off.
-- **Race against five others:** off until you turn it on.
-- **Weather:** clear, or snowing with grey light and short views. Snow builds up on roofs, decks, stairs and branches over about two minutes.
+- **Racing against:** only your ghost, or five others at easy, medium or hard.
+- **Weather:** clear; snowing, with grey light and short views; or clouds, fog and wind. When it snows, snow builds up on roofs, decks, stairs and branches over about two minutes. Fog lies across the middle of the run, so you ski into it and out again.
 
 The controls fade after four seconds. Move the mouse, or tap, to bring them back.
 
@@ -171,6 +175,6 @@ The path is kept in your browser. It stays in the list as **A path of your own**
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests loading, clothing, tilt and controllers, ghosts, race links, medals, the course of the day, powder and ice, the park, tricks and combos, computer racers, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
+| `npm test` | Tests loading, clothing, tilt and controllers, ghosts, race links, medals, the course of the day, powder and ice, the park, tricks and combos, computer racers, the cup, clouds and fog, what stops lamp light, the groomer, walkers and birds, replays, the ride, ground, trees, lodges, lifts, other skiers, steering, falls, runs, timed gates, tracks, moguls, decks and lift lines, town, sky, times of day, weather and sound |
 | `npm run check-terrain` | Compares the shipped heights with a separate USGS service (needs internet) |
 | `npm run terrain` | Rebuilds everything in `public/data` from the sources |

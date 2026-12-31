@@ -24,6 +24,7 @@ flowchart TD
   Q --> R[29 Dec 2026: fuller trees, powder and ice, medals, course of the day]
   R --> S[30 Dec 2026: worn snow, snowboard, night]
   S --> T[30 Dec 2026: smaller download, headlamp, park, computer racers]
+  T --> U[31 Dec 2026: sooner start, a cup, moving weather, lamp shadows]
 ```
 
 - **Spec.** Asked for Heavenly's Ridge Run from USGS lidar, with a midday sky, the lake, far peaks and a camera on a traced path. No trees, moguls, physics or sound.
@@ -44,6 +45,7 @@ flowchart TD
 - **Snow with character.** Trees got real branches, and pictures of themselves further off. Snow became packed, deep or icy underfoot. An automatic skier sets medal times, and each day has its own course. Browsers without WebGPU got a shorter way to draw.
 - **Night, a board, worn snow.** Tracks became trenches in powder and scrapes on the hard. You can ride a snowboard, or go out by moonlight with the town lit below. The page now gets the graphics card ready while the data downloads.
 - **Glow, a park, a crowd.** The download is a fifth smaller. A headlamp lights the night and lamps cast shadows. The jumps grew into a park with boxes, a rail, named grabs and combos. Five computer racers can line up beside you.
+- **A cup, moving weather, honest lamps.** The ride no longer waits for the trees. Racers have names, three levels and a cup. Clouds shade the slopes and fog lies across the run. Trees and walls stop lamp light. The page had been showing through the edges of the trees; it no longer does.
 
 ## Code map
 
@@ -87,7 +89,9 @@ flowchart TD
 | Outside view | `src/watch.js`, `src/you.js` | The camera behind you, replays, and how you look |
 | Moguls | `src/moguls.js` | Bumps added to the height grid |
 | Decks and queues | `src/life.js` | Decks, signs, racks and people standing about |
-| Weather | `src/weather.js` | Grey sky and falling flakes |
+| Weather | `src/weather.js`, `src/clouds.js` | Snowfall; clouds, fog and wind |
+| Lamp shadows | `src/blocked.js` | How far each lamp's light gets |
+| The cup | `src/cup.js` | Points over three races |
 | Sound | `src/sound.js` | Wind and skis from filtered noise |
 | Level of detail | `src/lod.js` | Chooses which squares of ground to draw |
 | Camera path | `src/path.js` | Clicks to a smooth ride |

@@ -21,7 +21,8 @@ import { loadTown } from './town-data.js';
 import { HOME, PUSH } from './jumps.js';
 import { Tally } from './tricks.js';
 import { fromHash, holdsRace, toHash } from './share.js';
-import { Rivals } from './rivals.js';
+import { LEVELS, Rivals } from './rivals.js';
+import { Cup, POINTS, RUNS as CUP_RUNS } from './cup.js';
 import { Film, Follower, filmRun, track } from './watch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -30,7 +31,7 @@ const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
 const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gear: 'skis', gates: false, crowd: false, headlamp: true, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gear: 'skis', gates: false, crowd: 'none', headlamp: true, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
@@ -56,10 +57,12 @@ function readStore(tier, runs) {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['ski', 'lean', 'grain', 'sound', 'tilt', 'crowd', 'headlamp', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'lean', 'grain', 'sound', 'tilt', 'headlamp', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset', 'night'].includes(saved.time)) settings.time = saved.time;
-    if (['clear', 'snow'].includes(saved.weather)) settings.weather = saved.weather;
+    if (Object.hasOwn(LEVELS, saved.crowd)) settings.crowd = saved.crowd;
+    else if (saved.crowd === true) settings.crowd = 'medium'; // from before there was a choice
+    if (['clear', 'snow', 'moving'].includes(saved.weather)) settings.weather = saved.weather;
     if (['auto', 'sharp', 'fast'].includes(saved.quality)) settings.quality = saved.quality;
     if (Object.hasOwn(FEEL, saved.steering)) settings.steering = saved.steering;
     if (Object.hasOwn(GEAR, saved.gear)) settings.gear = saved.gear;
@@ -71,14 +74,16 @@ function readStore(tier, runs) {
       saved.path.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite) && tier.inset(...p) > 10) &&
       resample(saved.path, 1).length >= SHORTEST;
     const tricks = Number.isFinite(saved.tricks) && saved.tricks > 0 && saved.tricks < 1e6 ? Math.round(saved.tricks) : 0;
-    return { settings, mine: good ? saved.path : null, own: good && saved.own !== false, run, best, tricks };
+    const cups = Object.fromEntries(Object.keys(LEVELS).map((level) => [level, saved.cups?.[level]]).filter(([, place]) => Number.isInteger(place) && place > 0 && place < 7));
+    return { settings, cups, mine: good ? saved.path : null, own: good && saved.own !== false, run, best, tricks };
   } catch {
-    return { settings: { ...DEFAULTS }, mine: null, own: false, run: runs[0], best: {}, tricks: 0 };
+    return { settings: { ...DEFAULTS }, cups: {}, mine: null, own: false, run: runs[0], best: {}, tricks: 0 };
   }
 }
 
 const checking = import.meta.env.DEV || new URLSearchParams(location.search).has('check'); // ?check opens the scene to the console
 let lost = false; // whether the graphics chip dropped the picture
+let failed = false; // whether starting up went wrong
 let trouble = 'load'; // tells the error screen what start-up was busy with: 'load' or 'draw'
 const pause = new MessageChannel();
 /** Lets the browser draw and answer between two long pieces of work. A timer would be held back in a hidden tab. */
@@ -123,6 +128,7 @@ async function main() {
   const ground = await loadGround(base, (share) => ($('loading').value = share * 0.9));
   const rest = ground.arrived.then(() => lists).then(([trails, , , cover]) => Promise.all([ground.refine(), ground.sow(cover, trails.lifts), loadTown(`${base}town.bin`)]));
   rest.catch(() => {});
+  rest.then(() => lap('rest in'), () => {});
   // The graphics card gets ready to draw all this before any of it is here.
   const primed = card.then(() => {
     if (lost) return;
@@ -136,12 +142,12 @@ async function main() {
   const height = (x, z) => terrain.heightAt(x, z);
   let runs = listRuns(trails, terrain.near, height);
   // mine: the last path traced, kept while mapped runs are ridden. traced: the same when it is being ridden, or null.
-  let { settings, mine, own: onMine, run, best, tricks } = readStore(terrain.near, runs);
+  let { settings, cups, mine, own: onMine, run, best, tricks } = readStore(terrain.near, runs);
   let traced = onMine ? mine : null;
   const save = () => {
     $('forget').textContent = 'Delete my path, times and settings';
     try {
-      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced), run: run.name, best, tricks }));
+      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced), run: run.name, best, tricks, cups }));
     } catch {
       // Private windows can refuse storage; the ride still works, it just isn't remembered.
     }
@@ -192,12 +198,7 @@ async function main() {
   // ---- The first picture: a still of the bare mountain, from high above where the ride begins ----
   trouble = 'draw';
   scene.pixelRatio = 1;
-  await scene.land(sky, cover);
-  if (lost) return;
-  choosePixels();
-  if (settings.weather === 'snow') scene.setWeather(true);
-  await chooseTime();
-  if (lost) return;
+  const landing = scene.land(sky, cover);
   let still;
   const lookOut = () => {
     if (lost) return;
@@ -208,18 +209,29 @@ async function main() {
     scene.render(still);
   };
   let rolling = false; // once the ride draws every frame
+  let pictured = false; // once there is a first picture
   addEventListener('resize', () => {
+    if (!pictured) return;
     if (devicePixelRatio === display) scene.resize();
     else choosePixels();
     if (!rolling) lookOut();
   });
-  lookOut();
-  lap('first picture');
-  $('loading').value = 1;
-  $('opening').classList.add('gone');
-  setTimeout(() => ($('opening').hidden = $('opening').classList.contains('gone')), 800);
-  $('growing').hidden = false;
-  await breathe();
+  // The graphics card can take seconds to get ready for this. The rest of the mountain is put together meanwhile.
+  const first = landing.then(async () => {
+    if (lost || failed) return;
+    choosePixels();
+    if (settings.weather !== 'clear') scene.setWeather(settings.weather);
+    await chooseTime();
+    if (lost || failed) return; // the page says so, and mustn't be covered up
+    pictured = true;
+    lookOut();
+    lap('first picture');
+    $('loading').value = 1;
+    $('opening').classList.add('gone');
+    setTimeout(() => ($('opening').hidden = $('opening').classList.contains('gone')), 800);
+    $('growing').hidden = false;
+  });
+  first.catch(() => {}); // dealt with where it is waited for
 
   // ---- The rest of the mountain ----
   trouble = 'load';
@@ -230,7 +242,7 @@ async function main() {
   scene.refine();
   runs = listRuns(trails, terrain.near, height);
   run = runs.find((r) => r.name === run.name) ?? runs[0];
-  lookOut();
+  if (pictured) lookOut();
   await breathe();
   const { bumpyAt } = terrain.near;
   const forest = growForest(sown, cover, terrain, trails.lifts, town);
@@ -238,7 +250,8 @@ async function main() {
   await breathe();
   const lakeAt = lakeFinder(terrain, forest);
   let begin; // sets out the path, once everything the page needs for it is known
-  const planted = scene.grow({ forest, trails, lifts, town }, breathe, () => begin());
+  let planted; // settles when the trees stand, which on a first visit can be seconds after the ride has begun
+  const ready = new Promise((done) => (planted = scene.grow({ forest, trails, lifts, town }, breathe, () => done(begin()))));
 
   // ---- The ride ----
   let path;
@@ -254,7 +267,7 @@ async function main() {
   let nudge = 0; // radians the view is still behind, after a better look at where the lake is
   const bothWays = (points) => [false, true].map((way) => new RidePath(points, height, null, way, bumpyAt).line);
   const usePath = (points) => {
-    today = null;
+    today = cup = null;
     clicked = points;
     // Clear of trees for both ways down, so switching between them changes only the camera.
     const both = bothWays(points);
@@ -302,7 +315,7 @@ async function main() {
   function setGates(up) {
     if (settings.gates === up) return;
     settings.gates = up;
-    if (!up) today = null;
+    if (!up) today = cup = null;
     planCourse();
     scene.setGates(course);
   }
@@ -329,6 +342,7 @@ async function main() {
   }
   /** From the start of whatever one is doing. */
   function startAgain() {
+    if (cup && mode === 'race' && race?.state === 'finished') return nextInCup(); // once finished, it counts
     if (mode === 'jumps') return toTheJumps();
     putAway();
     if (mode === 'race' && !course.length) {
@@ -401,6 +415,7 @@ async function main() {
   /** Line up at the start, with the ghost if there is one. */
   function lineUp() {
     result = null;
+    if (cup?.over) leaveCup();
     race = course.length ? new Race(course) : null;
     if (race) race.board = boarding();
     if (race) aims = aimsFor(courseName(), course, courseLine);
@@ -409,13 +424,14 @@ async function main() {
     friendly = Boolean(race && rival && rival.course === courseName(false)); // whichever each of them rides
     ghost = race && (friendly ? rival.ghost : ghosts.of(courseName(), course));
     if (ghost && !friendly) ghost.board = boarding();
-    rivals = race && settings.crowd ? new Rivals(course, courseLine, { heightAt: height, touching: hits, inset: (x, z) => terrain.near.inset(x, z), snowAt: (x, z) => scene.snow.at(x, z, true) }, open) : null;
+    const against = cup?.level ?? settings.crowd;
+    rivals = race && against !== 'none' ? new Rivals(course, courseLine, { heightAt: height, touching: hits, inset: (x, z) => terrain.near.inset(x, z), snowAt: (x, z) => scene.snow.at(x, z, true) }, open, against) : null;
     scene.marks.liftRacers();
   }
-  /** Anything solid, once it can be seen: lodges and lifts are drawn a little after the ride starts. */
+  /** Anything solid, once it can be seen: trees, lodges and lifts are drawn a little after the ride starts. */
   const hits = (x, z) => {
     const all = solid()(x, z);
-    return scene.furnished ? all : all.filter((t) => t.tree !== undefined);
+    return scene.furnished ? all : all.filter((t) => t.tree !== undefined && scene.planted.value);
   };
   const nth = (n) => `${n}${['th', 'st', 'nd', 'rd'][n] ?? 'th'}`;
   let tally = new Tally(); // of this run's jumps
@@ -433,6 +449,7 @@ async function main() {
     }
     showRace();
   }
+  let cup = null; // the cup being raced, or null
   let result = null; // the race just finished: its time, and what to say about it
   let flash = ''; // the last thing the course said, and for how much longer it stays up
   let flashing = 0;
@@ -967,10 +984,41 @@ async function main() {
     stayed = false;
     showButton();
   });
-  $('again').addEventListener('click', () => (mode === 'ride' ? startAgain() : veil(startAgain)));
+  $('again').addEventListener('click', () => (cup && race?.state === 'finished' ? nextInCup() : mode === 'ride' ? startAgain() : veil(startAgain)));
   $('another').addEventListener('click', () => openMap());
+  // ---- The cup ----
+  let level = settings.crowd === 'none' ? 'medium' : settings.crowd; // how good the others last were
+  const leaveCup = () => {
+    cup = null;
+    showRun();
+  };
+  const newCup = () => {
+    settings.crowd = level;
+    applySettings();
+    const fresh = new Cup(level);
+    raceOn(fresh.run, null, fresh);
+  };
+  /** Give out the points for the race just finished, and go on to the next, or to the final table. Whoever is still on the way counts as they stand. */
+  function nextInCup() {
+    if (cup.over) return performance.now() - cup.settled > 700 && newCup(); // not on the second press of a double click
+    if (cup.counted !== race) cup.award(rivals.standings(race, free));
+    cup.counted = race;
+    if (!cup.over) return raceOn(cup.run, null, cup);
+    if ((cups[cup.level] ?? 9) > cup.place) {
+      cups = { ...cups, [cup.level]: cup.place };
+      save();
+    }
+    cup.settled = performance.now();
+    fillCard();
+    showButton();
+    showRun();
+    $('again').focus({ preventScroll: true });
+  }
+  $('race-cup').addEventListener('click', newCup);
+  $('cup').addEventListener('click', newCup);
   $('crowd-race').addEventListener('click', () => {
-    settings.crowd = !settings.crowd;
+    settings.crowd = cup || settings.crowd !== 'none' ? 'none' : level;
+    leaveCup();
     applySettings();
     save();
     veil(startAgain);
@@ -996,6 +1044,8 @@ async function main() {
   let stayed = false; // whether the card at the bottom was put away
   let ended = 0; // when the bottom was reached, or 0
   const AGAIN = { ride: 'Ride again', ski: 'Ski again', race: 'Race again', jumps: 'Through the park again' };
+  /** Races of the cup run so far, the one just finished included. */
+  const raced = () => cup.at + (cup.counted === race ? 0 : 1);
   const say = (button, text) => {
     if (button.hidden === Boolean(text)) button.hidden = !text;
     if (text && button.textContent !== text) button.textContent = text;
@@ -1006,7 +1056,7 @@ async function main() {
     for (const b of modeButtons) if (b.ariaPressed !== String(b.dataset.mode === mode)) b.ariaPressed = String(b.dataset.mode === mode);
     $('ui').classList.toggle('busy', busy);
     say($('stop'), replay ? 'Stop the replay' : aloft ? 'Skip to the top' : '');
-    offered = busy || !scene.furnished || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
+    offered = busy || !scene.furnished || (cup && !cup.over) || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
     const card = atEnd && !stayed && !busy && !lost && $('friend').hidden;
     say($('board'), atEnd && stayed && !busy ? 'What next?' : !atEnd && offered[0] ? `Ride ${offered[0].name} up` : '');
     const { outside: from } = settings;
@@ -1014,22 +1064,51 @@ async function main() {
     if ($('outside').hidden !== Boolean(replay)) $('outside').hidden = Boolean(replay);
     if ($('top').hidden !== !(steering || atEnd)) $('top').hidden = !(steering || atEnd);
     if (card) {
-      say($('again'), AGAIN[mode]);
+      const next = mode === 'race' && cup;
+      say($('again'), !next ? AGAIN[mode] : cup.over ? 'Race the cup again' : CUP_RUNS[raced()] ? `Next: ${CUP_RUNS[raced()]}` : 'See who won');
       liftButtons.forEach((button, i) => say(button, offered[i] && `Take ${offered[i].name} back up`));
       say($('replay'), toWatch() ? 'Watch your run' : '');
       say($('send'), steering && linkToMine() ? 'Challenge a friend' : '');
-      say($('crowd-race'), mode === 'race' && course.length ? (settings.crowd ? 'Race on your own' : 'Race a crowd') : '');
+      say($('crowd-race'), mode === 'race' && course.length ? (cup && !cup.over ? 'Leave the cup' : settings.crowd !== 'none' ? 'Race on your own' : 'Race a crowd') : '');
+      say($('race-cup'), mode === 'race' && !cup ? 'Race the cup' : '');
+      showResults();
     }
     if ($('finish').hidden !== card) return;
     $('finish').hidden = !card;
     $('ui').classList.toggle('done', card);
     if (!card) return;
-    const drop = metres(Math.abs(path.ground[0] - path.ground.at(-1)));
-    const [says, more] = (mode === 'race' && result && [result[0], placed() + result[1]]) || (mode === 'jumps' && tally.count ? [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'tricks' : 'trick'}${tally.longest > 1 ? `, up to ${tally.longest} in a row` : ''}. ${tally.total >= tricks ? 'Your best yet.' : `Your best is ${tricks.toLocaleString('en-US')}.`}`] : [`The bottom of ${traced ? 'your path' : run.name}`, `${km(path.length)} long, ${drop} down.`]);
-    $('finish-says').textContent = says;
-    $('finish-more').textContent = more;
+    fillCard();
     closeSettings();
     if (!mapOpen()) $('again').focus({ preventScroll: true });
+  }
+
+  /** Everyone's times while the race is fresh, or the cup's table once it is over. It is rewritten only when something in it changes. */
+  let listed = '';
+  function showResults() {
+    const racing = mode === 'race' && race && rivals?.people.length;
+    const all = racing ? rivals.standings(race, free) : [];
+    const rows = !racing ? [] : cup?.over ? cup.table().map((s) => [s.name, `${s.points} points`]) : all.map((p, k) => [p.name, p.out ? 'gave up' : p.time === null ? 'on the way' : (k ? `+${(p.comes - all[0].comes).toFixed(1)} s` : 'first') + (cup ? ` · ${POINTS[k]} ${POINTS[k] === 1 ? 'pt' : 'pts'}` : '')]);
+    const now = JSON.stringify(rows);
+    if (now === listed) return;
+    listed = now;
+    $('results').hidden = !rows.length;
+    $('results').replaceChildren(...rows.map(([name, says], k) => {
+      const row = cell('li', '', name === 'You' ? 'me' : '');
+      row.append(cell('i', `${k + 1}`), cell('b', name), cell('span', says));
+      return row;
+    }));
+  }
+  function fillCard() {
+    showResults();
+    if (cup?.over) {
+      $('finish-says').textContent = cup.place === 1 ? 'You won the cup!' : `${nth(cup.place)} in the cup`;
+      $('finish-more').textContent = `${CUP_RUNS.length} races against ${cup.level} racers.${cups[cup.level] < cup.place ? ` Your best is ${nth(cups[cup.level])}.` : ''}`;
+      return;
+    }
+    const drop = metres(Math.abs(path.ground[0] - path.ground.at(-1)));
+    const [says, more] = (mode === 'race' && result && [result[0], `${cup ? `Race ${raced()} of ${CUP_RUNS.length}. ` : ''}${placed()}${result[1]}`]) || (mode === 'jumps' && tally.count ? [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'tricks' : 'trick'}${tally.longest > 1 ? `, up to ${tally.longest} in a row` : ''}. ${tally.total >= tricks ? 'Your best yet.' : `Your best is ${tricks.toLocaleString('en-US')}.`}`] : [`The bottom of ${traced ? 'your path' : run.name}`, `${km(path.length)} long, ${drop} down.`]);
+    $('finish-says').textContent = says;
+    $('finish-more').textContent = more;
   }
 
   /** Move everything on by dt seconds, and say where the camera is. */
@@ -1163,6 +1242,7 @@ async function main() {
       replay.k = -1;
       return;
     }
+    if (cup && mode === 'race' && race?.state === 'finished') return nextInCup();
     putAway();
     ride.s = clamp(s, 0, path.length);
     ride.v = 0;
@@ -1318,7 +1398,7 @@ async function main() {
   const showRun = () => {
     $('run').value = traced ? 'own' : run.name;
     $('run').querySelector('[value=own]').hidden = $('run').querySelector('[value=own]').disabled = !mine;
-    $('where').textContent = today ? `Course of the day: ${run.name}` : traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
+    $('where').textContent = cup?.over ? 'The cup' : cup ? `The cup, race ${cup.at + 1} of ${CUP_RUNS.length}: ${run.name}` : today ? `Course of the day: ${run.name}` : traced ? 'Your own path, Heavenly' : run.name === 'Ridge Run' ? 'Heavenly, Lake Tahoe' : `${run.name}, Heavenly`;
   };
   /** Ride a mapped run, from the list or the map, or 'own' for the path last traced. */
   const chooseRun = (name) => {
@@ -1423,13 +1503,13 @@ async function main() {
     }
     return null;
   }
-  const raceOn = (name, day = null) => veil(() => {
+  const raceOn = (name, day = null, inCup = null) => veil(() => {
     shutMap();
     putAway();
     stopSteering();
     setGates(false);
     chooseRun(name);
-    today = day;
+    [today, cup] = [day, inCup];
     mode = 'race';
     setGates(true);
     showRun();
@@ -1488,6 +1568,8 @@ async function main() {
       const medal = medalFor(best[name], aimsFor(name, gates, line));
       if (medal) won[medal]++;
     }
+    const stood = Object.entries(cups).map(([on, place]) => `${on} ${nth(place)}`);
+    if (stood.length) $('bests-list').append(cell('li', `Best in the cup: ${stood.join(', ')}.`, 'without'));
     const some = Object.entries(won).filter(([, n]) => n).map(([medal, n]) => `${n} ${medal}`);
     $('bests-says').textContent = raced ? `${raced} of ${runs.length - without.length} runs raced${boarding() ? ' on a snowboard' : ''}${some.length ? `: ${some.join(', ')}` : ''}.` : `Pick a run to race it${boarding() ? ' on your snowboard' : ''}.`;
     if (without.length) $('bests-list').append(cell('li', `No room for gates: ${without.join(', ')}.`, 'without'));
@@ -1527,14 +1609,13 @@ async function main() {
       free.gear = GEAR[settings.gear];
       if (race && race.state !== 'finished') veil(startAgain); // half a race on each would be neither
     }
-    $('crowd').checked = settings.crowd;
+    $('crowd').value = settings.crowd;
     $('headlamp').checked = settings.headlamp;
     $('weather').value = settings.weather;
     $('quality').value = settings.quality;
     scene.grain.value = settings.grain ? 1 : 0;
     if (settings.quality !== chosen) choosePixels();
-    $('ui').classList.toggle('snowing', settings.weather === 'snow');
-    if ((settings.weather === 'snow') !== scene.snowing) scene.setWeather(!scene.snowing);
+    if (settings.weather !== scene.weather) scene.setWeather(settings.weather);
     if (settings.ski !== skied) chooseWay();
     if (settings.sound !== sound.on && (settings.sound ? navigator.userActivation?.hasBeenActive : true)) sound.turn(settings.sound);
     return chooseTime();
@@ -1559,10 +1640,15 @@ async function main() {
   });
   for (const kind of ['touchend', 'click']) addEventListener(kind, () => canTilt && settings.tilt && !sensor.listening && !sensor.asking && listen());
   $('settings').addEventListener('input', () => {
-    settings = { ...settings, steering: $('steering').value, gear: $('gear').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, crowd: $('crowd').checked, headlamp: $('headlamp').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
+    settings = { ...settings, steering: $('steering').value, gear: $('gear').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, crowd: $('crowd').value, headlamp: $('headlamp').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
     save();
-    if (race && race.state !== 'finished' && settings.crowd !== Boolean(rivals)) veil(startAgain); // the others can't join halfway
+    if (settings.crowd !== 'none') level = settings.crowd;
+    if (cup && settings.crowd !== cup.level) {
+      cup = null;
+      showRun();
+    }
+    if (race && race.state !== 'finished' && settings.crowd !== (rivals?.level ?? 'none')) veil(startAgain); // the others can't join halfway
   });
   $('forget').addEventListener('click', () => {
     try {
@@ -1575,6 +1661,8 @@ async function main() {
     ghosts.forget();
     ghost = null;
     best = {};
+    cups = {};
+    cup = null;
     tricks = 0;
     tally = new Tally();
     rival = null;
@@ -1632,7 +1720,7 @@ async function main() {
       return; // steering leaves the other controls faded
     }
     if (e.key.toLowerCase() === 'm') openMap();
-    else if (e.key.toLowerCase() === 'r') startAgain();
+    else if (e.key.toLowerCase() === 'r') e.repeat || startAgain();
     else if ('1234'.includes(e.key) && !replay && !aloft) setMode(modeButtons[e.key - 1].dataset.mode);
     else if (e.key.toLowerCase() === 'v') setOutside();
     else if (e.key.toLowerCase() === 'l' && hour === 'night') {
@@ -1668,8 +1756,8 @@ async function main() {
     showRun();
     lap('path ready');
   };
-  await planted;
-  lap('grown');
+  await Promise.race([ready, planted]); // the second only settles first if it fails
+  await first;
   if (lost) return;
   place(0);
   await applySettings();
@@ -1704,15 +1792,18 @@ async function main() {
     scene.render(seen, still ? 0 : dt, own(), haunting(), rivals && !replay ? rivals.bodies(height, playing ? dt : 0) : []);
     const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
     const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
-    sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0, (replay ? replay.now : steering ? free.under : 0).deep, (replay ? replay.now : steering ? free.under : 0).ice);
+    sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing ? 1 : scene.clouds.blow * 3, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0, (replay ? replay.now : steering ? free.under : 0).deep, (replay ? replay.now : steering ? free.under : 0).ice);
+    // White all round, in snow or in fog, needs dark words.
+    const white = scene.snowing || scene.clouds.foggy(seen.y) > (whitish ? 0.3 : 0.45);
+    if (white !== whitish) $('ui').classList.toggle('snowing', (whitish = white));
     showPlace();
   };
+  let whitish = false;
 
   // The ride picks up from the still.
   if (!calmMotion) [handBack] = [1, Object.assign(from, still, { takes: 3.4 })];
   place(0);
   scene.render(seen);
-  $('growing').hidden = true;
   $('ui').hidden = false;
   rolling = true;
   lap('riding');
@@ -1722,8 +1813,9 @@ async function main() {
     window.ridgeRun = { chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
-  await breathe();
   try {
+    await planted.finally(() => ($('growing').hidden = true));
+    lap('grown');
     await scene.furnish(breathe, () => readLink());
   } catch (error) {
     console.error(error); // the ride goes on without them
@@ -1737,6 +1829,7 @@ if (location.protocol === 'http:' && !isSecureContext)
 else main().catch((error) => {
   console.error(error);
   if (lost) return; // the page says so already
+  failed = true;
   $('loading').hidden = $('growing').hidden = $('ui').hidden = $('friend').hidden = $('finish').hidden = true;
   $('opening').hidden = false;
   $('opening').classList.remove('gone');

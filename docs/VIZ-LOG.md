@@ -217,3 +217,20 @@
 3. The town's glow first turned the lake maroon: warm light over deep blue. It is now closer to grey.
 
 **What still gives it away.** Trees and buildings cast no lamp shadows, so a headlamp shines straight through a trunk.
+
+## 2026-12-31: moving weather, lamp shadows, a cup
+
+![Above the fog](images/fog.jpg)
+
+![Lodges by lamplight](images/lamps.jpg)
+
+**What it adds.** The run changes as you go down it: sun, the shade of a cloud, then fog and out again. At night, light has edges.
+
+**What changed after looking.**
+
+1. In the first fog the trees were whiter than the fog itself. The page's background had been showing through their edges all along. Fixing that made them too dark by day, so their tips are frosted now, and a clear day looks as it did.
+2. Inside the fog there was a clear blue strip at the horizon, and from outside it far trees stayed dark. Both are gone.
+3. Snow blown along the ground was dark against the snow. The sun lights it now.
+4. The results first gave each racer's own clock, so someone slower could stand above someone quicker. They give the gap behind the first.
+
+**What still gives it away.** Clouds are flat, so they have no sides. Fog has a level top with no wisps. A crown stops all light or none, with no light coming through its branches.

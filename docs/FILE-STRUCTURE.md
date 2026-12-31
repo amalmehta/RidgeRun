@@ -28,6 +28,7 @@ src/
   jumps.js            the park's jumps and ramps, added to the ground; where its rails stand
   park.js             their dye lines and flags
   tricks.js           names and scores each landing
+  cup.js              three races with points
   watch.js            the camera behind you, and filming a replay
   you.js              yourself from outside, and the ghost
   free.js             skiing it yourself: slope, grip, air, collisions, falls
@@ -41,7 +42,9 @@ src/
   wild.js             ravens, and snow blowing off the ridges
   painted.js          boxes and bars for lifts and people, and their paint
   night.js            moonlight, stars, lamps, your headlamp and the town's lights and glow
-  weather.js          grey sky and falling snow
+  blocked.js          how far a lamp's light gets before trees and walls
+  weather.js          grey sky, falling snow, and snow blown along the ground
+  clouds.js           drifting clouds, fog and wind
   foliage.js          branches, needles and the snow on them
   trees.js            draws trees: whole close by, as pictures further off
   terrain-data.js     height at any point

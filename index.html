@@ -61,10 +61,12 @@
     <section id="finish" hidden aria-labelledby="finish-says" aria-describedby="finish-more">
       <h2 id="finish-says"></h2>
       <p id="finish-more" role="status"></p>
+      <ol id="results" role="list" hidden></ol>
       <button id="again" class="main" type="button"></button>
       <button id="replay" type="button">Watch your run</button>
       <button id="send" type="button">Challenge a friend</button>
-      <button id="crowd-race" type="button">Race a crowd</button>
+      <button id="crowd-race" type="button"></button>
+      <button id="race-cup" type="button"></button>
       <button class="lift" type="button"></button>
       <button class="lift" type="button"></button>
       <button id="another" type="button">Pick another run</button>
@@ -110,7 +112,14 @@
           <option value="lively">Lively: quick, tight turns</option>
         </select>
       </label>
-      <label class="check"><input id="crowd" type="checkbox" /> Race against five others, on skis and snowboards</label>
+      <label>Racing against
+        <select id="crowd">
+          <option value="none">Only your ghost</option>
+          <option value="easy">Five others, easy</option>
+          <option value="medium">Five others, medium</option>
+          <option value="hard">Five others, hard</option>
+        </select>
+      </label>
       <label class="check" id="tilts" hidden><input id="tilt" type="checkbox" /> <span>Steer by tilting the phone <output id="tilt-says" role="status"></output></span></label>
       <label class="check"><input id="sound" type="checkbox" /> Wind and ski sounds</label>
       <label>Time of day <output id="time-says" role="status"></output>
@@ -126,6 +135,7 @@
         <select id="weather">
           <option value="clear">Clear</option>
           <option value="snow">Snowing</option>
+          <option value="moving">Clouds, fog and wind</option>
         </select>
       </label>
       <label class="check"><input id="lean" type="checkbox" /> Turn toward the lake when it's in sight</label>
@@ -141,12 +151,12 @@
         <summary>What's real here</summary>
         <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, where each tree near the run stood in 2022 with its height and width, the height of most of the lift towers, and where the sun stands at each time of day on 10 February. At night the town's lights stand on its mapped buildings and roads.</p>
         <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics. Beyond about 500 m from the run, the forest follows a 2021 map of tree cover: the right amount of forest in each place, but not the actual trees. South Lake Tahoe's buildings are plain boxes on their mapped outlines. The hotels at Stateline have measured heights; most other heights are guesses.</p>
-        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the moguls on the black runs, the timed gates, the park beside Ridge Run and what a trick is worth, the computer racers, where the powder and ice lie and how they ski, the lodges' decks and signs, the moon, the stars, which lights are on at night and how far they reach, your headlamp, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (the park and moguls aside) and gravity are real, but grip and drag are set by feel. So is how a snowboard differs from skis. The medal times come from an automatic skier or snowboarder racing the same gates on the same snow. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the clouds, fog and wind, the moguls on the black runs, the timed gates, the park beside Ridge Run and what a trick is worth, the computer racers, their names and how good they are, where the powder and ice lie and how they ski, the lodges' decks and signs, the moon, the stars, which lights are on at night and how far they reach, everyone's headlamps, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (the park and moguls aside) and gravity are real, but grip and drag are set by feel. So is how a snowboard differs from skis. The medal times come from an automatic skier or snowboarder racing the same gates on the same snow. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
         <p>Elevation and trees: U.S. Geological Survey, 3D Elevation Program. Distant forest: USDA Forest Service and the National Land Cover Database. Runs, lifts, buildings and roads: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
       </details>
       <details>
         <summary>What's stored</summary>
-        <p>Your path, chosen run, settings, best times, medals (which follow from them), best score in the park, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
+        <p>Your path, chosen run, settings, best times, medals (which follow from them), best place in the cup, best score in the park, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
         <p>A link you copy for a friend holds only that run: its name, the time at each gate, the line you took and whether you were on skis or a snowboard. It goes where you send it and nowhere else.</p>
         <button id="forget" type="button">Delete my path, times and settings</button>
       </details>
@@ -168,6 +178,7 @@
       <button id="close-map" type="button">Back to the ride</button>
       <div id="races">
         <button id="day" type="button">Course of the day</button>
+        <button id="cup" type="button">Race the cup</button>
         <button id="open-bests" type="button">Your bests</button>
       </div>
       <aside id="bests" hidden aria-labelledby="bests-title">

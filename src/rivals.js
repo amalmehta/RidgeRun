@@ -4,17 +4,26 @@ import { FEEL, FreeSki, GEAR } from './free.js';
 import { PENALTY } from './gates.js';
 import { Pilot } from './medals.js';
 
-/** Who they are. holds: as for Pilot. nerve: the share of the speed they dare. close: metres kept from a gate's inside pole. slips: mistakes in a minute. */
+/** Who they are, by names nobody gave them but me. holds: as for Pilot. nerve: the share of the speed they dare. close: metres kept from a gate's inside pole. slips: mistakes in a minute. */
 const WHO = [
-  { holds: 5.4, nerve: 1.04, close: 1.2, slips: 0.2, board: false, own: 0.93 },
-  { holds: 4.8, nerve: 1, close: 1.3, slips: 0.3, board: true, own: 0.31 },
-  { holds: 4.5, nerve: 0.96, close: 1.6, slips: 0.4, board: false, own: 0.57 },
-  { holds: 4.4, nerve: 0.88, close: 1.4, slips: 0.5, board: false, own: 0.74 },
-  { holds: 4.3, nerve: 0.82, close: 1.9, slips: 0.6, board: true, own: 0.08 },
+  { name: 'Wren', holds: 5.4, nerve: 1.04, close: 1.2, slips: 0.2, board: false, own: 0.93 },
+  { name: 'Ash', holds: 4.8, nerve: 1, close: 1.3, slips: 0.3, board: true, own: 0.31 },
+  { name: 'Juno', holds: 4.5, nerve: 0.96, close: 1.6, slips: 0.4, board: false, own: 0.57 },
+  { name: 'Moss', holds: 4.4, nerve: 0.88, close: 1.4, slips: 0.5, board: false, own: 0.74 },
+  { name: 'Fern', holds: 4.3, nerve: 0.82, close: 1.9, slips: 0.6, board: true, own: 0.08 },
 ];
 export const RIVALS = WHO.length;
-// Where they line up: metres down the run from the top, where the rider sets off, and to the right of the middle.
-const PLACES = [[1, -2.4], [1, 2.4], [5, -2.4], [5, 2.4], [9, -2.6], [9, 2.6], [3, -4.8], [3, 4.8], [7, -5], [7, 5], [12, 0], [15, -3], [15, 3]];
+export const NAMES = WHO.map((w) => w.name);
+/** How good they all are: shares of the grip, the speed and the mistakes above. Set by trying them: near bronze, silver and gold. */
+export const LEVELS = {
+  easy: { holds: 0.8, nerve: 0.68, slips: 2 },
+  medium: { holds: 0.8, nerve: 0.9, slips: 1 },
+  hard: { holds: 1, nerve: 1.08, slips: 0.2 },
+};
+// Where they line up: metres down the run from the top, where the rider sets off, and to the right of the middle, which is
+// left to the rider for as long as there is room. The last two are for a narrow run.
+const PLACES = [[2, -3.2], [2, 3.2], [8, -3.4], [8, 3.4], [14, -3.2], [14, 3.2], [5, -5.6], [5, 5.6], [11, -5.8], [11, 5.8], [20, -2.6], [20, 2.6], [15, 0], [22, 0]];
+const LANES = [0.75, 0.5, 0.62]; // shares of half the starting line's width at which they cross it, from the front row back
 const ROOM = 1.1; // metres kept clear round each at the start
 const FALLS = 0.3; // share of mistakes that end in the snow; the rest are turns begun too late
 const LATE = [0.35, 0.9]; // seconds such a turn is late by
@@ -24,34 +33,41 @@ const COAST = 2.5; // metres per second squared they brake with past the finish
 const [STOPPED, OUT] = [1.2, 45]; // seconds of standing still before one walks back to the middle of the run, and of getting no nearer a gate before one gives up
 const WALKS = 1.6; // metres per second
 const BACK_ON = 14; // metres further down the run at which they may come out
+const ALONG = 12; // metres per second, near enough for all, for working out who is ahead
 const GONE = 14; // seconds after finishing at which one is out of the way
 
 export class Rivals {
   /**
    * course: the gates. line: the middle of the run, first point at the top. mountain: {heightAt, touching, inset, snowAt}, as FreeSki
-   * takes them. open(x, z): whether a spot is free. random: 0 to 1.
+   * takes them. open(x, z): whether a spot is free. level: from LEVELS. random: 0 to 1.
    */
-  constructor(course, line, { heightAt, touching, inset, snowAt }, open, random = Math.random) {
-    Object.assign(this, { line, open, random });
+  constructor(course, line, { heightAt, touching, inset, snowAt }, open, level = 'medium', random = Math.random) {
+    Object.assign(this, { line, open, level, random });
     this.clock = 0;
     this.mine = null; // when the rider finished, penalties and all
-        const places = PLACES.map(([down, across]) => {
+    const [start] = course;
+    const places = PLACES.map(([down, across]) => {
       let [k, left] = [0, down];
       const far = () => Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]);
       while (k < line.length - 2 && left > far()) left -= far(), k++;
       const [dx, dz] = [(line[k + 1][0] - line[k][0]) / far(), (line[k + 1][1] - line[k][1]) / far()];
-      return [line[k][0] + dx * left - dz * across, line[k][1] + dz * left + dx * across, Math.atan2(dx, -dz)];
+      return [line[k][0] + dx * left - dz * across, line[k][1] + dz * left + dx * across, Math.atan2(dx, -dz), Math.sign(across)];
     });
     const taken = [];
     this.people = [];
-    WHO.forEach((who, i) => {
+    WHO.forEach((person, i) => {
+      const who = Object.fromEntries(Object.entries(person).map(([k, v]) => [k, v * LEVELS[level][k] || v]));
       const clear = places.findIndex((p) => open(p[0], p[1]) && [0, 1, 2, 3].every((k) => open(p[0] + ROOM * Math.cos((k * Math.PI) / 2), p[1] + ROOM * Math.sin((k * Math.PI) / 2))) && taken.every((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 2 * ROOM));
       if (clear < 0) return; // a narrow run has fewer
-      const [[x, z, heading]] = places.splice(clear, 1);
+      const [[x, z, heading, side]] = places.splice(clear, 1);
       taken.push([x, z]);
       const skier = Object.assign(new FreeSki(heightAt, touching, inset, snowAt), { gear: GEAR[who.board ? 'board' : 'skis'], feel: FEEL.balanced });
       skier.start(x, z, heading, 2.5 + 0.5 * who.nerve);
-      this.people.push({ who, skier, pilot: new Pilot(skier, course, line, who.holds, who.close, open), late: 0, done: null, out: false, gate: -1, nearest: Infinity, waited: 0, still: 0, to: null, off: 0, brake: 0, own: who.own, board: who.board, i, room: 0.9, x, z, y: skier.y });
+      const pilot = new Pilot(skier, course, line, who.holds, who.close, open);
+      // Over the starting line side by side, not all through its middle.
+      const across = side * start.half * LANES[(i >> 1) % LANES.length];
+      pilot.aims[0] = { x: start.x - start.dz * across, z: start.z + start.dx * across };
+      this.people.push({ who, skier, pilot, late: 0, done: null, out: false, gate: -1, nearest: Infinity, waited: 0, still: 0, to: null, off: 0, brake: 0, own: who.own, board: who.board, i, room: 0.9, x, z, y: skier.y });
     });
   }
 
@@ -163,24 +179,31 @@ export class Rivals {
     this.mine = this.clock + missed * PENALTY;
   }
 
-  /**
-   * The rider's place, 1 for first. race: theirs. Everyone set off together, so what counts is when each comes to the
-   * finish, with the penalties. Whoever is still on the way counts by how soon they will be there.
-   */
-  place(race, rider) {
-    const { gates } = race;
-    const left = (skier, next) => {
-      let far = 0;
-      let [x, z] = [skier.x, skier.z];
-      for (let k = next; k < gates.length; k++) {
-        far += Math.hypot(gates[k].x - x, gates[k].z - z);
-        [x, z] = [gates[k].x, gates[k].z];
+  /** The clock when someone comes to the finish, penalties and all. Whoever is still on the way counts by how far they have to go. */
+  comes({ x, z }, race, done) {
+    let far = 0;
+    if (done === null)
+      for (let k = race.next; k < race.gates.length; k++) {
+        const g = race.gates[k];
+        far += Math.hypot(g.x - x, g.z - z);
+        [x, z] = [g.x, g.z];
       }
-      return far;
-    };
-    const { along = 12 } = this; // metres per second, near enough for all
-    const mine = this.mine ?? this.clock + left(rider, race.next) / along + race.missed * PENALTY;
-    return 1 + this.people.filter((p) => !p.out && (p.done ?? this.clock + left(p.skier, p.pilot.race.next) / along) + p.pilot.race.missed * PENALTY < mine).length;
+    return (done ?? this.clock + far / ALONG) + race.missed * PENALTY;
+  }
+
+  /**
+   * Everyone in the race, first one first: {name, i (which of NAMES, or -1 for the rider), time (theirs on their own clock, penalties
+   * and all; null while on the way), out}. race: the rider's. Everyone set off together, so what counts is when each comes to the finish.
+   */
+  standings(race, rider) {
+    const all = this.people.map((p) => ({ name: p.who.name, i: p.i, out: p.out, time: p.pilot.race.state === 'finished' ? p.pilot.race.total : null, comes: p.out ? Infinity : this.comes(p.skier, p.pilot.race, p.done) }));
+    all.push({ name: 'You', i: -1, out: false, time: race.state === 'finished' ? race.total : null, comes: this.mine ?? this.comes(rider, race, null) });
+    return all.sort((a, b) => a.comes - b.comes || a.i - b.i);
+  }
+
+  /** The rider's place, 1 for first. */
+  place(race, rider) {
+    return 1 + this.standings(race, rider).findIndex((p) => p.i < 0);
   }
 
   /** How each stands, for Skiers to draw: place, stance and style as people.js has them. */

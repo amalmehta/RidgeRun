@@ -22,13 +22,13 @@ function filter(context, type, frequency, Q = 0.7) {
 }
 
 /**
- * What to play: speed in metres per second, how hard the skis are turning, 0 to 1, whether it is snowing, how near a
+ * What to play: speed in metres per second, how hard the skis are turning, 0 to 1, how windy the weather is (1 while it snows, more on a ridge in a gust), how near a
  * lift tower is, 0 to 1, whether the skis are on the snow, how fast they slide sideways, in metres per second, and
  * how deep and how icy the snow is, 0 to 1.
  */
-export function mix(speed, edge, snowing = false, lift = 0, touching = true, skid = 0, deep = 0, ice = 0) {
+export function mix(speed, edge, windy = 0, lift = 0, touching = true, skid = 0, deep = 0, ice = 0) {
   const v = Math.min(1, Math.max(0, speed / LOUDEST));
-  return { wind: Math.min(0.55, 0.5 * v * v + (snowing ? 0.09 : 0)), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) * (1 - 0.35 * deep) * (1 + 0.8 * ice) : 0, tone: 5200 - 3900 * deep + 3000 * ice, lift: 0.09 * Math.min(1, Math.max(0, lift)), scrape: touching ? 0.2 * Math.min(1, Math.max(0, skid - 0.4) / 4) * (1 - 0.6 * deep) * (1 + ice) : 0 };
+  return { wind: Math.min(0.55, 0.5 * v * v + 0.09 * windy), pitch: 260 + 620 * v, skis: touching ? v * (0.05 + 0.16 * Math.min(1, Math.max(0, edge))) * (1 - 0.35 * deep) * (1 + 0.8 * ice) : 0, tone: 5200 - 3900 * deep + 3000 * ice, lift: 0.09 * Math.min(1, Math.max(0, lift)), scrape: touching ? 0.2 * Math.min(1, Math.max(0, skid - 0.4) / 4) * (1 - 0.6 * deep) * (1 + ice) : 0 };
 }
 
 /** The sounds, wired up. Returns a function that sets them for a speed and turn. */

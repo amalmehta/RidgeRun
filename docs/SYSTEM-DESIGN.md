@@ -36,6 +36,9 @@ flowchart TD
   lodge --> life[life.js: decks, guests, lift lines] --> scene
   lifts --> life
   weather[weather.js: cloud and snowfall] --> scene
+  clouds[clouds.js: drifting clouds, fog, wind] --> scene
+  blocked[blocked.js: what stops a lamp's light] --> night[night.js: moon, stars, lamps] --> scene
+  rivals[rivals.js: racers] --> cup[cup.js: points] --> main
   terrain --> scene[scene.js: ground, lake, sky]
   terrain --> path[path.js: camera move]
   map[map.js: clicked points] --> path
@@ -93,6 +96,7 @@ flowchart TD
 | `src/park.js` | Draws its boxes, rails, dye lines and flags |
 | `src/tricks.js` | Names and scores each landing, and counts combos |
 | `src/rivals.js` | Computer racers: their skill, mistakes, places at the start and in the race |
+| `src/cup.js` | Three races against the same people, with points |
 | `src/watch.js` | The camera behind you; films a run and picks where to replay it from |
 | `src/you.js` | You from outside, and the see-through ghost |
 | `src/free.js` | Skiing it yourself: slope, grip, air, collisions and falls |
@@ -105,7 +109,9 @@ flowchart TD
 | `src/wild.js` | Ravens, and snow blowing off the ridges |
 | `src/painted.js` | Joins boxes and bars into one shape, lit like the rest of the scene |
 | `src/night.js` | Moonlight, stars, lamps, the headlamp, and the town's lights and glow |
-| `src/weather.js` | The cloudy sky, and flakes that fall round the camera |
+| `src/blocked.js` | How far each lamp's light gets before a tree or a wall stops it |
+| `src/weather.js` | The cloudy sky, and flakes that fall round the camera or blow along the ground |
+| `src/clouds.js` | Clouds that drift, a bank of fog, and wind on the ridge |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
 | `src/path.js` | Clicked points to a smooth camera move: ski turns, pace and the turn toward the lake |
@@ -115,7 +121,7 @@ flowchart TD
 | `src/map.js` | The trail map and path tracing |
 | `src/main.js` | Page controls, settings and the frame loop |
 
-`lod.js`, `path.js`, `free.js`, `cloth.js`, `jumps.js`, `tricks.js`, `share.js`, `moguls.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
+`lod.js`, `path.js`, `free.js`, `cloth.js`, `jumps.js`, `tricks.js`, `share.js`, `moguls.js`, `cup.js`, `blocked.js`, `forest.js` and `sky.js` know nothing about Three.js or the page, so they are tested directly in Node.
 
 ## From a grid of heights to a slope you can see
 
@@ -212,12 +218,19 @@ Times from before there was powder and ice are kept, though the snow they were s
 
 ## Racing a crowd
 
-1. Up to five racers line up around you at the top of the run, so everyone has the same way to go to the starting line. They run on the skier's own physics, steered by the automatic skier that sets the medals. Each trusts their edges by a different amount, dares a different share of the speed, keeps a different distance from the poles, and is on skis or a snowboard.
+1. Up to five racers line up at the top of the run, in rows to your left and right. The middle is yours. Each crosses the starting line in a lane of their own, so nobody is in your way at the arch. They run on the skier's own physics, steered by the automatic skier that sets the medals. Each trusts their edges by a different amount, dares a different share of the speed, keeps a different distance from the poles, and is on skis or a snowboard.
 2. They look 1.6 seconds ahead for trees and take the clear way nearest the one they want. They steer round anyone just ahead.
 3. Now and then one makes a mistake: a late turn, or a fall. One who stops among the trees walks back to the run, straight through any branches. One who gets no nearer a gate in 45 seconds gives up.
 4. Places go by time and penalties. While people are still on the way, the distance left counts at 12 m/s for everyone, so a place can change late. If your card shows a place that could still change, it says "so far".
 
+5. Easy, medium and hard change three numbers for everyone: how much they trust their edges, how fast they dare to go, and how often they slip. They were set by trying them on the cup's runs. Trusting the edges more made racers slower, not faster, because they ran wide.
+6. The card lists everyone in the order they reach the finish, penalties added, with the gap behind the first. People set off at once but cross the starting line at different moments, so your own clock can differ from the gap.
+
 They never touch your best time, medals or ghost, though you can bump into each other.
+
+### The cup
+
+Three races: Powderbowl Run, Mombo and Maggie's, each with room for all six. A place earns 10, 7, 5, 3, 2 or 1 points. Points are given when you go on from the card, so anyone still on the way counts by how far they have to go. Level on points, more wins count, then more second places, then the last race. Each race is run once: starting again after the finish moves on. Picking another run, course or way to go ends the cup. Your best place for each level is kept.
 
 ## Racing your ghost
 
@@ -288,9 +301,10 @@ The camera's colour correction stays at its midday setting, so morning and eveni
 
 1. The moon stands where the sun does at midday, so the midday shadow maps serve again and nothing more is downloaded. Its light is a fiftieth of the sun's, far more than a real moon's. The camera makes up for most of that.
 2. About 13,000 lights stand on the town's mapped buildings and roads. Which are lit, and their colours, are invented. Each is never smaller than about a pixel.
-3. Up to eight lamps light the snow, people, trees, buildings, spray and falling flakes at once: the nearest of two on each lodge, the groomer's front and back lights, and the one on your helmet, which turns with your head. Only people block their light: buildings and trees cast no lamp shadows.
-4. The town's lights are gathered into ten patches. Each adds a soft warm glow to the lake and the snow around it. How bright it is and how far it reaches are set by eye. There is no mirrored streak on the water, because from the run the town is in front of the lake, not behind it.
-5. Stars are scattered at random. They are not the real sky.
+3. Up to eight lamps light the snow, people, trees, buildings, spray and falling flakes at once: the nearest of two on each lodge, the groomer's front and back lights, one on each of the three nearest racers, and the one on your helmet, which turns with your head.
+4. Trees and walls stop a lamp's light. They stand upright, so for each lamp a small map is worked out on the processor: 512 directions round it by 24 from low to high, each holding how far the light gets. A tree is a trunk with the dense inner 55% of its crown; a lodge is a box. Every lit spot looks up its direction and is dark if it is further. Lodge lamps never move, so theirs are worked out once; your own is worked out for every picture, and those of others for every second one. The mountain is not drawn again for any lamp. Your own headlamp is by your eyes, so you see its shadows mostly when you watch from outside.
+5. The town's lights are gathered into ten patches. Each adds a soft warm glow to the lake and the snow around it. How bright it is and how far it reaches are set by eye. There is no mirrored streak on the water, because from the run the town is in front of the lake, not behind it.
+6. Stars are scattered at random. They are not the real sky.
 
 ## Lodges
 
@@ -321,13 +335,23 @@ There are 44, all invented. About a quarter are learning (slow, wide turns, skis
 
 It works with each time of day, and nothing extra is downloaded.
 
+## Clouds, fog and wind
+
+A third choice of weather. All of it is invented, nothing is downloaded, and it changes neither the snow nor how you ski, so times still compare.
+
+1. **Clouds** come from one map of soft lumps, made in the browser when first wanted. It lies flat 4,300 m above the sea and drifts at 14 m/s with the usual wind. The sky looks up through it, and the ground looks up through it toward the sun, so a cloud and its shadow belong together.
+2. **Fog** lies across the middle of the run you are on, about a tenth of its drop deep, and drifts up and down. Its thickness follows 1/cosh² with height, because that adds up exactly along any line of sight: no steps are needed. At its thickest you see about 130 m. It is only counted within 1,100 m of you, so the lake still shows over it from the top. Less sun reaches the snow below it.
+3. **Wind** depends on how far you stand above the land 120 m around you, and comes in gusts. It is heard, thickens the snow blowing off the crests, and sends grains along the ground past you.
+
+How much sun and air each surface gets is worked out at its corners, not at every pixel.
+
 ## Starting up
 
 1. A tiny script asks for the data straight away, while the main program is still downloading.
 2. The graphics card needs seconds to get ready to draw the land and trees on a first visit. That starts as soon as the program is there, with blank ground and a forest of no trees, and goes on while the data arrives.
-3. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake.
+3. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake. The path is worked out meanwhile, not after.
 4. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
-5. The ride starts when the path and its trees are ready.
+5. The ride starts when the path is ready and that picture has been drawn. It no longer waits for the trees: on a first visit they grow in a few seconds later, with their shadows, and nothing can be hit before then. The graphics card takes its jobs in order, so the trees are asked for only after the first picture. The last step of every picture, colours for the screen, is asked for right behind the land; otherwise the first ride froze for 3 to 5 seconds behind the trees.
 6. Everything else arrives while you ride, a group at a time: gates and your own skis, then town and lodges, lifts, other skiers, birds and groomer. People's clothes are worked out then too. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
 
 The trees are planted in the background while the ground downloads. That used to hold up the page for over a second.
@@ -374,6 +398,8 @@ Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each 
 1. `foliage.js` grows four kinds: fir, pine, spire and dead. Each is a trunk with real branches, and every branch carries sprays of needles cut from one drawn picture. Snow lies on the upper sides.
 2. When the page starts, each kind is photographed from 8 sides: once for what it is made of, once for which way each bit faces. That lets a picture be lit by any sun and gather snow like the tree itself.
 3. Within about 60 m a tree is drawn whole. Beyond, it is one flat picture turned to the camera. Over the last 30% of the distance one fades into the other.
+
+The thin tips of the branches are white with frost. How see-through a tip is decides only how many of a pixel's samples it covers; it is kept out of the finished picture, which is solid. Before, the page's own pale background showed through every tree. By day that passed for snow; at night it glowed, and in fog the trees came out whiter than the fog.
 
 ## Without WebGPU
 
@@ -449,7 +475,7 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - **Mapped:** building outlines, roads, the runs' lines, and the lifts' lines, towers and seats.
 - **Measured for 34 of 56 lift towers:** their height.
 - **Measured for 175 buildings at Stateline, guessed for most others:** building heights.
-- **Invented:** the moon, the stars and which lights are on at night; how a snowboard handles; where powder and ice lie and how they ski; medal times; moguls; the park and what tricks earn; the computer racers; the headlamp and how far lamps and the town's glow reach; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
+- **Invented:** the moon, the stars and which lights are on at night; how a snowboard handles; where powder and ice lie and how they ski; medal times; moguls; the park and what tricks earn; the computer racers, their names and levels; the clouds, fog and wind; the headlamps and how far lamps and the town's glow reach; the ravens, blowing snow and groomer; the timed gates; falls; how fast snow settles; decks, signs and queues; grip and drag when steering; ski turns, changes of speed and sounds; the lodges' and lifts' looks and the lifts' speed; everyone skiing or riding a lift; the snowy weather; groomer lines, ski tracks, drifts, grain and sparkle; the kind and shape of each tree and the snow on it; building colours. Broad crowns are more often drawn as pines and slim ones as spires, but no species was measured. The haze is a third of the standard amount, for a clear winter day.
 
 ## Tested and measured
 
@@ -494,6 +520,11 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - The controls don't overlap at 320 × 640, 375 × 812, 667 × 375, 768 × 1024, 812 × 375, 950 × 700 or 1280 × 800, while riding, steering, at the bottom, in a replay, on a lift and at its top.
 
 **Known limits.** Frame rate on screen has not been measured, and nothing has been tried on a real phone or in Safari on a Mac. The mapped line may be a few metres off the real run.
+- Start, first visit, on a line held to 25 Mbit/s with nothing ready on the graphics card, in turns with the version before, twice: the ride began after 7.0 and 7.0 s, against 10.3 and 9.7. Trees stood 7.6 s later in one run. In that run no picture took longer than 0.37 s. Earlier, on a much busier Mac with both open at once, return visits took the same time as before.
+- Frames at 1280 × 657 with WebGPU, in turns with the version before, at three places, three times, middle values: 11.6 ms on a clear day against 11.5; 13.3 with clouds, fog and wind; 14.4 on a clear night against 13.4; 16.9 on a night with clouds and fog. The last is just over what 60 pictures a second allow.
+- Frames with WebGL 2 at 1088 × 558: 25 ms by day and 30 at night, against 27 and 31 before; 26 and 30 with the new weather. Measured before the last change to how tree edges are drawn.
+- Racers' levels, on the cup's three runs, from the simulation: easy 49 to 53, 77 to 97 and 110 to 117 s; medium 41 to 43, 70 to 78 and 90 to 92; hard 38 to 41, 64 to 72 and 82 to 87. The gold, silver and bronze times are 43/48/57, 67/76/90 and 81/91/108. On the first and last run, easy was tried with a pace very slightly slower than the one kept.
+- A scripted skier raced a whole cup in the page at phone size, jumping to each finish; the points, the final table and the kept place were right. It also skied two of the three races from the top.
 
 ## Privacy and security
 

@@ -74,6 +74,11 @@ nav { right: var(--right); top: var(--top); display: flex; gap: 8px; }
 #finish { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(300px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px 8px; }
 #finish h2 { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 #finish p { color: var(--quiet); margin-top: 3px; }
+#results { list-style: none; padding: 0; margin-top: 10px; font-variant-numeric: tabular-nums; }
+#results li { display: grid; grid-template-columns: 22px 1fr auto; line-height: 1.6; }
+#results i { font-style: normal; color: var(--quiet); }
+#results b { font-weight: 500; }
+#results .me b, #results .me span { font-weight: 700; color: var(--blue); }
 #finish button { display: block; width: 100%; text-align: left; background: none; border-width: 1px 0 0; border-radius: 0; padding: 11px 0 8px; }
 #finish button:hover { color: var(--blue); }
 #finish button.main { text-align: center; background: var(--blue); color: var(--on-blue); border: 0; border-radius: 5px; margin: 14px 0 8px; }

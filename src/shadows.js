@@ -71,7 +71,7 @@ export function shadowStrip(name, { at, joints, sticks, tall, wide, level = floa
   const list = [lamp ? sunward : view(vec3(xz.x, y, xz.y).sub(at)), ...joints.map(view)];
   const shines = lamp && varying(vec4(light0.xyz, lampFar), `v${name}Lamp`);
   const beams = lamp && varying(night.way.element(lamp), `v${name}Beam`);
-  const strong = lamp && varying(light0.w, `v${name}Strong`);
+  const strong = lamp && varying(vec2(light0.w, lamp), `v${name}Strong`); // and which lamp
   const packed = Array.from({ length: Math.ceil(list.length / 2) }, (_, k) => varying(vec4(list[k * 2], list[k * 2 + 1] ?? vec2(0)), `v${name}Joint${k}`));
   const get = (k) => (k % 2 ? packed[k >> 1].zw : packed[k >> 1].xy);
   m.colorNode = Fn(() => {
@@ -88,7 +88,7 @@ export function shadowStrip(name, { at, joints, sticks, tall, wide, level = floa
     if (lamp) {
       // It takes away this lamp's share of the light there, whatever it falls on: snow or a wooden deck.
       const flat = vec3(0, 1, 0);
-      const its = night.lampOn(vec4(shines.xyz, strong), beams, point, flat).y.toVar();
+      const its = night.lampOn(vec4(shines.xyz, strong.x), beams, point, flat).y.mul(night.reaches(strong.y.add(0.5).floor(), vec4(shines.xyz, strong.x), beams, point, float(0.4))).toVar();
       const rest = sunlight.mul(max(toSun.y, 0)).mul(light.x).mul(shade.onSnow(point.xz).x).add(max(around(flat), 0).mul(light.y)).add(night.lampsOn(point, flat)).y;
       return vec4(0, 0, 0, dark.mul(light.z).mul(its.div(max(rest, 1e-6))).min(1).mul(0.9));
     }

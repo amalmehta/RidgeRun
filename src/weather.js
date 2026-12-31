@@ -39,9 +39,12 @@ export class Snowfall {
     this.drift = uniform(new THREE.Vector3()); // how far the flakes have come, wrapped to the box
     this.streak = uniform(new THREE.Vector3()); // how far one moves past the eye while the shutter is open
     this.was = null;
+    this.moves = FALL;
+    this.low = uniform(0); // 1 for snow blown along the ground in place of falling
+    this.thick = uniform(1); // how much of it shows
   }
 
-  build({ around, night }) {
+  build({ around, night, groundHeight, sunlight }) {
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
@@ -67,14 +70,34 @@ export class Snowfall {
     m.positionNode = cameraPosition.add(middle).add(side.mul(positionGeometry.x).mul(wide)).add(up.mul(positionGeometry.y).mul(wide.add(stretch)));
     const spot = varying(positionGeometry.xy, 'vFlake');
     // Spread over its streak, a flake is fainter; near the eye and at the edge of the box it fades away.
-    const strength = varying(size.div(wide).mul(wide.div(wide.add(stretch)).sqrt()).mul(smoothstep(0.5, 1.6, away)).mul(smoothstep(BOX * 0.5, BOX * 0.36, away)), 'vFlakeStrength');
+    const strength = varying(size.div(wide).mul(wide.div(wide.add(stretch)).sqrt()).mul(smoothstep(0.5, 1.6, away)).mul(smoothstep(BOX * 0.5, BOX * 0.36, away)).mul(mix(float(1), this.hugs(cameraPosition.add(middle), groundHeight), this.low)).mul(this.thick), 'vFlakeStrength');
     const lamps = varying(night.lampsOn(cameraPosition.add(middle), normalize(middle).negate()), 'vFlakeLamps');
-    m.colorNode = Fn(() => vec4(around(vec3(0, 1, 0)).max(0).mul(1.3).add(lamps).div(Math.PI), smoothstep(1, 0.2, spot.length()).mul(strength)))();
+    m.colorNode = Fn(() => vec4(around(vec3(0, 1, 0)).max(0).mul(1.3).add(sunlight.mul(this.low).mul(0.6)).add(lamps).div(Math.PI), smoothstep(1, 0.2, spot.length()).mul(strength)))();
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 3;
     this.mesh.visible = false;
     return this.mesh;
+  }
+
+  /** How much of the snow blown along the ground there is at a point: most just over it. */
+  hugs(at, groundHeight) {
+    const over = at.y.sub(groundHeight(at.xz));
+    return smoothstep(-0.05, 0.1, over).mul(over.max(0).mul(-0.9).exp());
+  }
+
+  /** From falling flakes to snow blown along the ground, or back. */
+  blown(on) {
+    this.low.value = on ? 1 : 0;
+    this.thick.value = 1;
+    this.moves = FALL;
+  }
+
+  /** clouds: from clouds.js, for how hard it blows and which way. */
+  carry(clouds) {
+    this.moves = clouds.carries;
+    this.thick.value = Math.min(1, Math.max(0, (clouds.blow - 0.2) / 0.5));
+    this.mesh.visible = this.thick.value > 0;
   }
 
   /** Draw only a share of the flakes, 0 to 1. */
@@ -87,10 +110,10 @@ export class Snowfall {
     if (!this.mesh.visible) return;
     const { drift, streak } = this;
     const wrapped = (v) => ((v % (BOX * 1000)) + BOX * 1000) % (BOX * 1000);
-    drift.value.set(...FALL.map((v, k) => wrapped(drift.value.getComponent(k) + v * dt)));
+    drift.value.set(...this.moves.map((v, k) => wrapped(drift.value.getComponent(k) + v * dt)));
     const moved = this.was && dt > 0 ? [eye.x, eye.y, eye.z].map((v, k) => (v - this.was[k]) / dt) : [0, 0, 0];
     const jumped = Math.hypot(...moved) > 60; // the ride was moved, not ridden
-    streak.value.set(...FALL.map((v, k) => (v - (jumped ? 0 : moved[k])) * SHUTTER));
+    streak.value.set(...this.moves.map((v, k) => (v - (jumped ? 0 : moved[k])) * SHUTTER));
     this.was = [eye.x, eye.y, eye.z];
   }
 }

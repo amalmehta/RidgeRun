@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setCourse } from '../src/gates.js';
 import { dice, pace, targets } from '../src/medals.js';
-import { RIVALS, Rivals } from '../src/rivals.js';
+import { LEVELS, RIVALS, Rivals } from '../src/rivals.js';
 
 const line = Array.from({ length: 801 }, (_, i) => [0, i]);
 const hill = (x, z) => 500 - z * 0.2;
@@ -18,7 +18,7 @@ function run(rivals, rider = far, seconds = 300) {
 }
 
 test('they line up apart, and all reach the finish at different times, about as fast as the medals', () => {
-  const rivals = new Rivals(gates, line, mountain, () => true, dice(5));
+  const rivals = new Rivals(gates, line, mountain, () => true, 'medium', dice(5));
   assert.equal(rivals.people.length, RIVALS);
   for (const a of rivals.people) for (const b of rivals.people) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 2);
   const times = run(rivals).map((p) => p.done + p.pilot.race.missed * 3);
@@ -28,13 +28,13 @@ test('they line up apart, and all reach the finish at different times, about as 
 });
 
 test('a narrow start has room for fewer', () => {
-  const rivals = new Rivals(gates, line, mountain, (x) => Math.abs(x) < 3.4, dice(5));
+  const rivals = new Rivals(gates, line, mountain, (x) => Math.abs(x) < 3.4, 'medium', dice(5));
   assert.ok(rivals.people.length > 0 && rivals.people.length < RIVALS + 1);
-  assert.equal(new Rivals(gates, line, mountain, () => false, dice(5)).people.length, 0);
+  assert.equal(new Rivals(gates, line, mountain, () => false, 'medium', dice(5)).people.length, 0);
 });
 
 test('your place counts those ahead, and penalties move it', () => {
-  const rivals = new Rivals(gates, line, mountain, () => true, dice(5));
+  const rivals = new Rivals(gates, line, mountain, () => true, 'medium', dice(5));
   const race = { gates, next: 0, missed: 0 };
   run(rivals, far, 15);
   assert.equal(rivals.place(race, { x: 0, z: -20 }), RIVALS + 1, 'left behind at the start');
@@ -50,7 +50,7 @@ test('your place counts those ahead, and penalties move it', () => {
 
 test('one who falls among the trees walks back to the run', () => {
   const trees = (x) => Math.abs(x) < 9;
-  const rivals = new Rivals(gates, line, mountain, trees, dice(5));
+  const rivals = new Rivals(gates, line, mountain, trees, 'medium', dice(5));
   const [p] = rivals.people;
   run(rivals, far, 10);
   p.skier.start(14, p.skier.z, 0, 0);
@@ -61,7 +61,7 @@ test('one who falls among the trees walks back to the run', () => {
 });
 
 test('they are drawn as people are, some on boards, and gone once they have finished', () => {
-  const rivals = new Rivals(gates, line, mountain, () => true, dice(5));
+  const rivals = new Rivals(gates, line, mountain, () => true, 'medium', dice(5));
   run(rivals, far, 5);
   const bodies = rivals.bodies(hill, 1 / 60);
   assert.equal(bodies.length, RIVALS);
@@ -70,4 +70,25 @@ test('they are drawn as people are, some on boards, and gone once they have fini
   run(rivals);
   for (let t = 0; t < 20; t += 1 / 60) rivals.step(1 / 60, far);
   assert.equal(rivals.bodies(hill, 1 / 60).length, 0);
+});
+
+test('they keep to their own lanes at the start, and the middle is left free', () => {
+  const rivals = new Rivals(gates, line, mountain, () => true, 'medium', dice(5));
+  for (let t = 0; t < 30 && rivals.people.some((p) => p.pilot.race.state === 'ready'); t += 1 / 60) {
+    rivals.step(1 / 60, far);
+    for (const p of rivals.people) if (p.pilot.race.state === 'ready') assert.ok(Math.abs(p.x) > 1.2, `${p.who.name} is ${p.x} m from the middle`);
+  }
+  assert.ok(rivals.people.every((p) => p.pilot.race.state !== 'ready'), 'all of them start');
+});
+
+test('harder racers are quicker, and the results are in order', () => {
+  const took = Object.keys(LEVELS).map((level) => {
+    const rivals = new Rivals(gates, line, mountain, () => true, level, dice(5));
+    run(rivals);
+    const all = rivals.standings({ gates, next: 0, missed: 0, state: 'ready' }, { x: 0, z: 0 });
+    assert.equal(all.at(-1).i, -1, 'you have not set off');
+    assert.equal(new Set(all.map((p) => p.name)).size, RIVALS + 1);
+    return all.slice(0, -1).reduce((sum, p) => sum + p.time, 0) / RIVALS;
+  });
+  assert.ok(took[0] > took[1] * 1.05 && took[1] > took[2] * 1.02, took.join());
 });

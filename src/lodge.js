@@ -160,7 +160,7 @@ export function buildLodges(lodges, { toSun, sunlight, around, throughAir, light
     const reach = shade.shadeHeight(uv).toVar();
     const sun = smoothstep(0.35, 1.3, reach.sub(place.y.sub(groundHeight(spot)))).mul(0.94).oneMinus();
     const lit = colour.mul(sunlight.mul(max(dot(n, toSun), 0)).mul(flatLight.x).mul(sun)
-      .add(max(around(n), 0).mul(flatLight.y).mul(tucked)).add(night.lampsOn(place, n))).div(Math.PI).toVar();
+      .add(max(around(n), 0).mul(flatLight.y).mul(tucked)).add(night.lampsOn(place, n, 1))).div(Math.PI).toVar();
     If(glass.greaterThan(0), () => {
       const ray = normalize(point.sub(cameraPosition));
       const back = reflect(ray, n);

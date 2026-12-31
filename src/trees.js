@@ -12,6 +12,11 @@ import { shadeLodges } from './lodge.js';
 
 const NEEDLES = [0.03, 0.046, 0.027]; // approximate share of light a dark conifer reflects
 const PINE = [0.036, 0.049, 0.026]; // a little yellower
+// How see-through a branch is only decides how many of a pixel's samples it covers. Kept in the picture too, it would darken the edges later.
+const SOLID = {
+  blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+};
+const FROST = 1; // how white the tips of the needles are, at most. Set by eye.
 const BARK = [0.07, 0.05, 0.036];
 const GREY = [0.17, 0.155, 0.14]; // weathered dead wood
 // Trees closer than this are drawn branch by branch. Further off, each is a board that always faces the camera, with a
@@ -137,6 +142,14 @@ export class Trees {
     return [textureLoad(this.list, at), textureLoad(this.list, at.add(ivec2(1, 0)))];
   }
 
+  /** Get the graphics card ready to draw the shadow map. */
+  async readyShade(renderer) {
+    renderer.setRenderTarget(this.shade.target);
+    const ready = renderer.compileAsync(this.shadeScene, new THREE.OrthographicCamera()); // it lists what to do before it first waits
+    renderer.setRenderTarget(null);
+    await ready;
+  }
+
   /** Call after forest.clear(): redraws the shadows without the trees that were left out. */
   update(renderer) {
     const { forest, numbers, shadeScene } = this;
@@ -153,7 +166,6 @@ export class Trees {
     renderer.render(shadeScene, new THREE.OrthographicCamera());
     renderer.setRenderTarget(null);
     renderer.setClearColor(colour, 1);
-    this.shade.drawn.value = 1;
   }
 
   /** One rectangle per tree, laid along its shadow; where shadows overlap, the higher shade is kept. */
@@ -324,7 +336,8 @@ export class Trees {
   }
 
   /** The light a spot on a tree sends to the eye. above: metres over the foot. lamps: what falls on it from those at night. */
-  lit({ white, needles, open, bark, n }, { own, dead, pine, shaded, flatLight, air }, above, lamps, { toSun, sunlight, around, snow }) {
+  lit({ white: lying, needles, open, bark, n, cover }, { own, dead, pine, shaded, flatLight, air }, above, lamps, { toSun, sunlight, around, snow }) {
+    const white = max(lying, cover.min(1).oneMinus().mul(FROST)); // the thin tips are frosted
     const green = mix(vec3(...NEEDLES), vec3(...PINE), pine).mul(own.mul(0.5).add(0.75)).mul(needles.mul(1.5).add(0.25));
     const colour = mix(mix(green, vec3(...snow).mul(0.92), white), mix(vec3(...BARK), vec3(...GREY), dead), bark);
     const sun = smoothstep(-0.6, 2, shaded.sub(above)).mul(0.93).oneMinus();
@@ -337,7 +350,7 @@ export class Trees {
     const { settled, curve } = light;
     const tree = this.tree({ ...light, sunward: this.shade.sunward, climb: this.shade.climb });
     const { place, raw, away, distance } = tree;
-    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
+    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true, ...SOLID });
     const a = raw.y.mul(6.283);
     const [s, c] = [a.sin(), a.cos()];
     const turned = (v) => vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)));
@@ -351,7 +364,7 @@ export class Trees {
     const there = varying(smoothstep(1, 1 - FADE / 2, distance), 'vThere');
     const facing = varying(turned(attribute('normal', 'vec3')), 'vFacing');
     const flat = varying(turned(attribute('topside', 'vec3')), 'vFlat');
-    const lamps = varying(light.night.lampsOn(material.positionNode, normalize(turned(attribute('normal', 'vec3')))), 'vTreeLamps');
+    const lamps = varying(light.night.lampsOn(material.positionNode, normalize(turned(attribute('normal', 'vec3'))), raw.x.mul(0.6).add(0.6)), 'vTreeLamps');
     material.colorNode = Fn(() => {
       const leaf = this.leaf(facing, flat, normalize(cameraPosition.sub(point)), settled);
       return vec4(this.lit(leaf, tree, above, lamps, light), leaf.cover.mul(there));
@@ -363,7 +376,7 @@ export class Trees {
     const { settled, curve } = light;
     const tree = this.tree({ ...light, sunward: this.shade.sunward, climb: this.shade.climb });
     const { place, raw, away, distance, thinned } = tree;
-    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
+    const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, alphaToCoverage: true, ...SOLID });
     const wider = select(thinned.greaterThan(1.5), THIN[1].wider, select(thinned.greaterThan(0.5), THIN[0].wider, 1));
     const toward = away.negate().div(away.length().max(0.01));
     const right = vec2(toward.y, toward.x.negate());
@@ -380,7 +393,7 @@ export class Trees {
     const above = varying(y.mul(place.w), 'vBoardAbove');
     const there = varying(smoothstep(1 - FADE, 1 - FADE / 2, distance), 'vBoardThere');
     const look = varying(vec4(right, toward), 'vBoardLook');
-    const lamps = varying(light.night.lampsOn(material.positionNode, vec3(toward.x, 0, toward.y)), 'vBoardLamps');
+    const lamps = varying(light.night.lampsOn(material.positionNode, vec3(toward.x, 0, toward.y), raw.x.mul(0.6).add(0.6)), 'vBoardLamps');
     material.colorNode = Fn(() => {
       const [made, faces] = this.pictures.map(({ texture: t }) => mix(texture(t, here), texture(t, next), share).toVar());
       const cover = made.a.toVar();
@@ -389,7 +402,7 @@ export class Trees {
       const n = faces.rgb.div(cover).mul(2).sub(1).toVar();
       const open = clamp(faces.a.div(cover), 0, 1);
       const world = normalize(vec3(look.x.mul(n.x).add(look.z.mul(n.z)), n.y, look.y.mul(n.x).add(look.w.mul(n.z))));
-      const leaf = { white: of.r.add(settled.mul(0.4).mul(open).mul(of.b.oneMinus())).min(1), needles: of.g, bark: of.b, open, n: world };
+      const leaf = { white: of.r.add(settled.mul(0.4).mul(open).mul(of.b.oneMinus())).min(1), needles: of.g, bark: of.b, open, n: world, cover: cover.mul(1.2) };
       return vec4(this.lit(leaf, tree, above, lamps, light), cover.mul(1.2).min(1).mul(there));
     })();
     return material;

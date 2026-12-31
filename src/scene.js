@@ -29,6 +29,8 @@ import { buildTown, drawRoads } from './town.js';
 import { Shade, Trees } from './trees.js';
 import { You } from './you.js';
 import { BRIGHTER, Snowfall, THICK, overcast } from './weather.js';
+import { Clouds } from './clouds.js';
+import { Blocked } from './blocked.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
 const ICE = [0.71, 0.78, 0.84]; // approximate: old, scraped snow ice
@@ -140,11 +142,13 @@ export class RidgeScene {
     this.canvas = canvas;
     this.small = small;
     this.snowing = false;
+    this.weather = 'clear';
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.25, 90000);
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
     this.exposure = uniform(1);
     this.night = new Night();
+    this.clouds = new Clouds(WIND);
     this.pixelRatio = 1;
     this.level = 0;
   }
@@ -163,6 +167,7 @@ export class RidgeScene {
       forceWebGL: !adapter,
       reversedDepthBuffer: reversed,
       logarithmicDepthBuffer: !reversed,
+      alpha: false, // or the page would show through the edges of the trees
     });
     // Settled before init(), which only asks for smooth edges on the screen itself if it is to be drawn on directly.
     this.direct = !adapter;
@@ -196,13 +201,17 @@ export class RidgeScene {
     this.resize();
     this.compiled = this.renderer.compileAsync(this.scene, this.camera); // it lists what to do before it first waits
     this.compiled.catch(() => {}); // dealt with where it is waited for
+    // The last step of every picture, colours for the screen, is made on first use and holds up whatever is drawn with it.
+    // So it is used on nothing now, right behind the land in the card's queue.
+    if (!this.direct) this.renderer.render(new THREE.Scene(), new THREE.PerspectiveCamera());
     // The trees take as long again. What the card makes for these, which stand nowhere, serves the real ones.
-    this.early = new Trees(NONE, this.shade, [], this.reach, !this.small);
-    this.early.reversed = this.renderer.reversedDepthBuffer;
-    const woods = this.early.build(this.shared);
-    // After the land, not beside it: the card shares its time out, and the first picture would wait for both.
-    this.early.ready = this.compiled.then(() => Promise.all([this.prepare(woods), this.early.takePictures(this.renderer)]));
-    this.early.ready.catch(() => {});
+    const early = (this.early = new Trees(NONE, this.shade, [], this.reach, !this.small));
+    early.reversed = this.renderer.reversedDepthBuffer;
+    const woods = early.build(this.shared);
+    // After the first picture, not beside it: the card's last step for that would have to wait behind these.
+    const seen = new Promise((done) => (this.seen = done));
+    early.ready = Promise.all([this.compiled, seen]).then(() => Promise.all([this.prepare(woods), early.takePictures(this.renderer)]));
+    early.ready.catch(() => {});
   }
 
   /** Put in what lay() left blank, all but the fine tier. cover: the tree-cover map. */
@@ -236,7 +245,7 @@ export class RidgeScene {
   }
 
   /**
-   * Everything that stands on the land. The ride can start once this is done, though only the trees are drawn by then;
+   * Everything that stands on the land. The ride can start once `meanwhile` has run, before the trees are drawn;
    * furnish() brings in the rest. trails: from trails.json. lifts: from lifts.json. breathe: lets the page catch up
    * between parts. meanwhile: called while the graphics card gets the trees ready.
    */
@@ -249,6 +258,7 @@ export class RidgeScene {
     const { stations, lodges } = findStations(this.lifts.lifts, near);
     Object.assign(this, { stations, lodges });
     this.night.hang(lodges);
+    this.night.among(new Blocked(forest, lodges));
     const shades = [...stations, ...liftShades(this.lifts.lifts)];
     const built = [...lodges, ...shades];
     this.trees = new Trees(forest, this.shade, built, this.reach, !small, this.early);
@@ -294,9 +304,20 @@ export class RidgeScene {
     this.makeSome();
     await breathe();
     await ready;
+    await this.trees.readyShade(this.renderer);
+    this.standing = true;
+    this.shadeSnow();
     scene.add(woods);
     this.planted.value = 1;
     this.trees.grown.value = 0;
+  }
+
+  /**
+   * Leave out the trees in the way of the path, and draw the shadows of the rest. Not before the trees can be drawn: making the map's
+   * shaders holds up the graphics card, and there are no shadows without trees.
+   */
+  shadeSnow() {
+    if (this.standing && this.ridden) this.trees.update(this.renderer);
   }
 
   /** Make what is still to be made, one thing at a time, in between everything else. */
@@ -364,6 +385,8 @@ export class RidgeScene {
     const thick = uniform(0); // light lost per metre in falling snow
     const clearness = uniform(1); // 0 while it snows
     const settled = uniform(0); // how much new snow lies on things
+    const { clouds } = this;
+    clouds.build({ toSun, daylight });
     const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
@@ -375,7 +398,7 @@ export class RidgeScene {
     });
 
     /** Air between the eye and a far point: how much light survives it. */
-    const survives = Fn(([point]) => {
+    const thinAir = Fn(([point]) => {
       const distance = point.sub(cameraPosition).length();
       const middle = max(point.y.add(cameraPosition.y).mul(0.5), 0);
       const amount = vec3(...EXTINCTION.rayleigh)
@@ -383,16 +406,18 @@ export class RidgeScene {
         .add(exp(middle.div(-HAZE_HEIGHT)).mul(EXTINCTION.haze));
       return exp(amount.add(thick).mul(distance).negate());
     });
-    /** It dims what is behind it, and adds the horizon's own light. */
+    const survives = (point) => thinAir(point).mul(clouds.through(point));
+    /** What the air adds: the horizon's own light, and in front of it the fog's. */
+    const airLight = (point, share, fog) => skyColour(point.sub(cameraPosition), float(0.03)).mul(share.oneMinus()).mul(fog).add(clouds.white.mul(fog.oneMinus()));
     const throughAir = Fn(([colour, point]) => {
-      const share = survives(point).toVar();
-      return colour.mul(share).add(skyColour(point.sub(cameraPosition), float(0.03)).mul(share.oneMinus()));
+      const [share, fog] = [thinAir(point).toVar(), clouds.through(point).toVar()];
+      return colour.mul(share).mul(fog).add(airLight(point, share, fog));
     });
     /** The same, worked out at the corners only: for what is drawn in small enough pieces. Returns what to do to a colour. */
     const airTo = (point, name) => {
-      const share = survives(point);
-      const clear = varying(share, `v${name}Clear`);
-      const added = varying(skyColour(point.sub(cameraPosition), float(0.03)).mul(share.oneMinus()), `v${name}Air`);
+      const [share, fog] = [thinAir(point), clouds.through(point)];
+      const clear = varying(share.mul(fog), `v${name}Clear`);
+      const added = varying(airLight(point, share, fog), `v${name}Air`);
       return (colour) => colour.mul(clear).add(added);
     };
 
@@ -406,6 +431,10 @@ export class RidgeScene {
       If(this.night.on.greaterThan(0), () => {
         const veiled = smoothstep(0.35, 0.05, from).oneMinus(); // the moon outshines the stars round it
         sky.rgb.addAssign(this.night.stars(d).mul(this.night.lamp).mul(clearness).mul(veiled));
+      });
+      If(clouds.there.greaterThan(0), () => {
+        const over = clouds.overhead(d).toVar();
+        sky.rgb.assign(mix(clouds.white, mix(sky.rgb, over.rgb, over.a), clouds.above(d)));
       });
       return this.direct ? screenColour(sky, this.exposure) : sky;
     })();
@@ -503,6 +532,7 @@ export class RidgeScene {
     snow.positionNode = groundPoint();
     const point = varying(snow.positionNode, 'vGround');
     const snowAir = airTo(snow.positionNode, 'Snow');
+    const sunned = varying(clouds.sunAt(snow.positionNode), 'vSunned'); // the share of the sun that weather lets by
     const grainMap = grainTexture();
     const coverMap = (this.coverMap = filtered(new THREE.DataTexture(null, tiers[2].width, tiers[2].height, THREE.RedFormat, THREE.UnsignedByteType)));
     // Blank until grow() and pathChanged() fill them in.
@@ -541,7 +571,7 @@ export class RidgeScene {
         ));
       });
       const slope = both.xy.toVar();
-      const light = both.zw.mul(shade.onSnow(xz)).toVar();
+      const light = both.zw.mul(shade.onSnow(xz)).mul(vec2(sunned, 1)).toVar();
       const ray = point.sub(cameraPosition);
       const distance = ray.length().toVar();
 
@@ -691,9 +721,10 @@ export class RidgeScene {
 
     const lightAt = (xz) => {
       const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
-      return mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
+      const light = mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
+      return light.mul(vec2(clouds.sunAt(vec3(xz.x, groundHeight(xz), xz.y)), 1));
     };
-    this.shared = { toSun, sunlight, around, throughAir, airTo, lightAt, groundHeight, skyColour, shade, snow: SNOW, ice: ICE, rough: (at) => texture(grainMap, at).rg, curve: EARTH_CURVE, clearness, settled, survives, night: this.night };
+    this.shared = { toSun, sunlight, around, throughAir, airTo, lightAt, groundHeight, skyColour, shade, snow: SNOW, ice: ICE, rough: (at) => texture(grainMap, at).rg, curve: EARTH_CURVE, clearness, settled, survives, night: this.night, clouds };
     this.snowfall = new Snowfall(this.small ? 4000 : 9000);
     this.snowfall.build(this.shared);
 
@@ -750,7 +781,7 @@ export class RidgeScene {
       map.needsUpdate = true;
     });
     this.shade.setSun(sun);
-    if (this.ridden) this.trees.update(this.renderer);
+    this.shadeSnow();
     this.shine();
   }
 
@@ -768,9 +799,13 @@ export class RidgeScene {
     return { sun: this.midday.sun, sky: moonlit(this.midday.sky), planes: this.midday.planes, brighter: DIMMER, night: true };
   }
 
-  /** Clear sky, or falling snow: cloud instead of sun, and air one can't see far through. */
-  setWeather(snowing) {
+  /** 'clear'; 'snow': cloud instead of sun, falling snow, and air one can't see far through; or 'moving': as in clouds.js. */
+  setWeather(kind) {
+    const snowing = kind === 'snow';
+    this.weather = kind;
     this.snowing = snowing;
+    this.clouds.set(kind === 'moving');
+    this.snowfall.blown(kind === 'moving');
     this.snowfall.mesh.visible = snowing;
     this.day.settled.value = snowing ? 0.12 : 0; // it was snowing before you came, a little
     this.shine();
@@ -805,7 +840,10 @@ export class RidgeScene {
    */
   pathChanged(path, gates = [], run = null) {
     this.ridden = { path, run };
-    this.trees.update(this.renderer);
+    this.night.among(this.night.blocked);
+    const heights = path.map(([x, z]) => this.terrain.heightAt(x, z));
+    this.clouds.lay(heights.reduce((a, b) => Math.min(a, b)), heights.reduce((a, b) => Math.max(a, b)));
+    this.shadeSnow();
     Object.assign(this.pisteMap.image, { width: this.pistes.width, height: this.pistes.height });
     fill(this.pisteMap, clearPistes(this.pistes, this.trees.forest, this.town.buildings));
     this.setGates(gates, true);
@@ -891,7 +929,7 @@ export class RidgeScene {
       const { shadows } = this;
       this.groomer.working = Boolean(this.dusk);
       this.groomer.step(dt, rider);
-      this.night.step(pose, this.groomer.out && this.furnished ? { ...xyz(this.groomer.at.value), heading: this.groomer.heading } : null, this.headlamp);
+      this.night.step(pose, this.groomer.out && this.furnished ? { ...xyz(this.groomer.at.value), heading: this.groomer.heading } : null, this.headlamp, racers);
       shadows.clear();
       this.skiers.step(dt, pose, rider, tall, shadows, racers);
       this.marks.step(dt, pose, [...this.skiers.people, ...racers.map((r) => ({ ...r, who: CROWD + r.who }))], rider);
@@ -900,14 +938,17 @@ export class RidgeScene {
       this.life.step(dt, pose, tall, shadows);
       shadows.byLamps(this.night.lit ?? []);
       shadows.show();
-      this.wild.step(dt, pose, this.snowing);
+      this.wild.step(dt, pose, this.snowing, this.clouds.on ? 1 + this.clouds.blow : 1);
       this.gates.step(dt, this.brushed);
       this.brushed = -1;
       const { grown } = this.trees;
       if (grown.value < 1) grown.value = Math.min(1, grown.value + (dt || 1) / SPROUTS);
+      this.shade.drawn.value = this.planted.value * grown.value; // shadows come with what casts them
     }
     if (this.snowing) this.day.settled.value = Math.min(1, this.day.settled.value + dt / SETTLES);
     if (this.snow) this.snow.covered = this.day.settled.value;
+    this.clouds.step(dt, pose, (x, z) => this.terrain.heightAt(x, z));
+    if (this.clouds.on) this.snowfall.carry(this.clouds);
     this.snowfall.step(dt, pose);
     camera.position.set(pose.x, pose.y, pose.z);
     camera.rotation.set(pose.pitch, -pose.yaw, -pose.roll);
@@ -931,5 +972,10 @@ export class RidgeScene {
     this.ground.geometry.instanceCount = count;
     this.squares.needsUpdate = true;
     this.renderer.render(this.scene, camera);
+    if (!this.seen) return;
+    const { device } = this.renderer.backend;
+    if (device) device.queue.onSubmittedWorkDone().then(this.seen, this.seen);
+    else this.seen();
+    this.seen = null;
   }
 }
