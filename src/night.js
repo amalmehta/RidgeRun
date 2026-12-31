@@ -8,6 +8,7 @@ import {
 } from 'three/tsl';
 
 export const DIMMER = 0.55; // how much darker the picture is left than the camera would make it. Set by eye.
+const MORE = 0.25; // share of a lamp's light left behind a second lot of branches, whatever they are
 const MOON = 0.02; // the moon's light as a share of the sun's: far more than real, as the camera makes up for it anyway
 const [ON_SNOW, IN_SKY] = [[0.74, 0.9, 1.22], [0.42, 0.56, 0.82]]; // how moonlight looks to the eye next to sunlight
 export const LAMPS = 8; // the most that light the snow at once; the last is the one on your helmet
@@ -50,18 +51,19 @@ export class Night {
       return vec3(...WARM).mul(way.w.oneMinus()).add(vec3(...WHITE).mul(way.w)).mul(max(dot(n, ray), 0).mul(0.85).add(0.15)).mul(at.w).mul(beam).mul(reaches).mul(this.lamp);
     });
     // How far each lamp's light gets, from blocked.js: a band of the map for each.
-    this.reach = new THREE.DataTexture(new Uint8Array(ACROSS * STEEPS * LAMPS).fill(255), ACROSS, STEEPS * LAMPS, THREE.RedFormat, THREE.UnsignedByteType);
+    this.reach = new THREE.DataTexture(new Uint8Array(ACROSS * STEEPS * LAMPS * 4).fill(255), ACROSS, STEEPS * LAMPS, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.reach.magFilter = this.reach.minFilter = THREE.LinearFilter;
     this.reach.wrapS = THREE.RepeatWrapping;
-    /** 1 where the light of lamp i gets to `p`, 0 behind a tree or a wall. slack: metres past the front of what stops it that are still lit. */
+    /** 1 where the light of lamp i gets to `p`, less behind branches, 0 behind a trunk or a wall. slack: metres past the front of what stops it that are still lit. */
     this.reaches = Fn(([i, at, way, p, slack]) => {
       const off = p.sub(at.xyz).toVar();
       const far = max(off.xz.length(), 0.05).toVar();
       const turn = fract(atan(off.x, off.z.negate()).sub(atan(way.x, way.z.negate())).div(2 * Math.PI).add(0.5)).sub(0.5);
       const beam = clamp(turn.mul((2 * Math.PI) / SPREAD).add(0.5), 0.5 / ACROSS, 1 - 0.5 / ACROSS);
       const up = clamp(off.y.div(far).sub(LOWEST).div(HIGHEST - LOWEST), 0.5 / STEEPS, 1 - 0.5 / STEEPS);
-      const gets = texture(this.reach, vec2(select(way.w.greaterThan(0.5), beam, turn.add(0.5)), float(i).add(up).div(LAMPS))).level(0).r.toVar();
-      return max(smoothstep(0.35, 0, far.sub(gets.mul(FARTHEST)).sub(slack)), smoothstep(0.96, 1, gets));
+      const gets = texture(this.reach, vec2(select(way.w.greaterThan(0.5), beam, turn.add(0.5)), float(i).add(up).div(LAMPS))).level(0).toVar();
+      const past = (share, soft) => max(smoothstep(soft, 0, far.sub(share.mul(FARTHEST)).sub(slack)), smoothstep(0.96, 1, share));
+      return past(gets.b, 0.35).mul(max(past(gets.r, 1), gets.g)).mul(max(past(gets.a, 1), MORE));
     });
     const lampsOn = Fn(([p, n, slack]) => {
       const sum = vec3(0).toVar();
@@ -175,7 +177,8 @@ export class Night {
       this.lit.push({ ...l, k });
       if (!this.blocked) continue;
       const { data } = this.reach.image;
-      const [start, size] = [k * ACROSS * STEEPS, ACROSS * STEEPS];
+      const size = ACROSS * STEEPS * 4;
+      const start = k * size;
       if (l.head) this.blocked.cast(data, start, l);
       else if (!l.hung) {
         // Those others carry are worked out afresh for every second picture.

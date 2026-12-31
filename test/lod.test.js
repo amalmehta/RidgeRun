@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { GRID, LEAF, Quadtree, morphAt, slide } from '../src/lod.js';
+import { FEWER, GRID, LEAF, Quadtree, morphAt, slide } from '../src/lod.js';
 
 const bounds = { minX: -35000, maxX: 49000, minZ: -44000, maxZ: 32000 };
-const tree = new Quadtree(bounds, (x, z) => 2500 + 300 * Math.sin(x / 700) * Math.cos(z / 900));
-const squares = (x, z) => {
+const land = (x, z) => 2500 + 300 * Math.sin(x / 700) * Math.cos(z / 900);
+const trees = [LEAF, FEWER].map((leaf) => new Quadtree(bounds, land, leaf)); // a computer's ground and a phone's
+const squares = (x, z, tree = trees[0]) => {
   const out = new Float32Array(4 * 4096);
   const n = tree.select(x, z, out);
   return Array.from({ length: n }, (_, i) => out.slice(i * 4, i * 4 + 4));
@@ -23,11 +24,12 @@ test('the squares cover the world once, with no gaps or overlaps', () => {
     assert.equal(hits.length, 1);
   }
   assert.ok(list.some((s) => s[2] === LEAF));
+  assert.ok(squares(123, -456, trees[1]).some((s) => s[2] === FEWER));
 });
 
 test('where a small square meets a big one, their edges line up exactly', () => {
-  for (const [cx, cz] of [[0, 0], [37.3, -911.7], [-1000, 800]]) {
-    const list = squares(cx, cz);
+  for (const [cells, tree] of [[GRID, trees[0]], [FEWER, trees[1]]]) for (const [cx, cz] of [[0, 0], [37.3, -911.7], [-1000, 800]]) {
+    const list = squares(cx, cz, tree);
     let checked = 0;
     for (const [x, z, s] of list)
       for (const [bx, bz, bs] of list) {
@@ -41,10 +43,10 @@ test('where a small square meets a big one, their edges line up exactly', () => 
         const bigFrom = alongX ? bx : bz;
         const line = alongX ? (z === bz + bs ? z : bz) : x === bx + bs ? x : bx;
         const away = (at) => (alongX ? Math.hypot(at - cx, line - cz) : Math.hypot(line - cx, at - cz));
-        const big = Array.from({ length: GRID + 1 }, (_, k) => bigFrom + (slide(k, (i) => away(bigFrom + (i * bs) / GRID), bs) * bs) / GRID);
-        for (let k = 0; k <= GRID; k++) {
-            const at = from + (k * s) / GRID;
-            const lands = from + (slide(k, (i) => away(from + (i * s) / GRID), s) * s) / GRID;
+        const big = Array.from({ length: cells + 1 }, (_, k) => bigFrom + (slide(k, (i) => away(bigFrom + (i * bs) / cells), bs) * bs) / cells);
+        for (let k = 0; k <= cells; k++) {
+            const at = from + (k * s) / cells;
+            const lands = from + (slide(k, (i) => away(from + (i * s) / cells), s) * s) / cells;
             const miss = Math.min(...big.map((b) => Math.abs(b - lands)));
             assert.ok(morphAt(away(at), s) === 1, 'edge vertex has not finished its first slide');
             assert.ok(miss < 1e-6, `gap of ${miss} m along the edge`);

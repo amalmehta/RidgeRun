@@ -31,6 +31,7 @@ One switch at the bottom picks what you do. Moving it starts that at once.
 | Start again | R, or the circular arrow |
 | See yourself from behind, or go back to your own eyes | V, or the eye |
 | Turn your headlamp on or off, at night | L |
+| Name the peaks, lake, towns and lifts in view, or stop | N |
 | Open the map | M |
 | Open settings | ⌘, |
 
@@ -154,6 +155,7 @@ In Settings you can also choose:
 - **Wind and ski sounds:** off until you turn them on. Includes landings, falls, scraping skis and the gates.
 - **Time of day:** morning, midday, near sunset, or night by moonlight.
 - **Headlamp at night:** on until you turn it off.
+- **Name the peaks, lake, towns and lifts in view:** off until you turn it on. Only what you can see is named.
 - **Racing against:** only your ghost, or five others at easy, medium or hard.
 - **Weather:** clear; snowing, with grey light and short views; or clouds, fog and wind. When it snows, snow builds up on roofs, decks, stairs and branches over about two minutes. Fog lies across the middle of the run, so you ski into it and out again.
 
@@ -161,7 +163,7 @@ The controls fade after four seconds. Move the mouse, or tap, to bring them back
 
 ## Choosing a run
 
-Press M, then click a run on the map or pick one from the list, and press **Start from the top**. Only the parts of runs inside the detailed snow are offered, so some start or end short of the real ones.
+Press M, then click a run on the map or pick one from the list, and press **Start from the top**. The bar at the bottom gives the run's difficulty, length, drop and steepness. Only the parts of runs inside the detailed snow are offered, so some start or end short of the real ones.
 
 ## Tracing your own path
 

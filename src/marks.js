@@ -19,7 +19,8 @@ const LIFE = 0.95; // seconds a puff of snow hangs about
 const [HALF_TRACK, HALF_STANCE] = [0.42, 0.15]; // metres: half the strip a track is drawn on, and from the middle to each ski
 const HALF_BOARD = 0.02; // the same for a board, which leaves one line instead of two
 const WIDEST = 0.62; // metres more on each side where skis were turned across the way they went, or sank in
-const TRENCH = 0.3; // metres deep, in the deepest powder
+const TRENCH = 0.38; // metres deep, in the deepest powder, where a turn presses hardest
+const UNPRESSED = 0.7; // share of that when going straight
 const BANK = 0.055; // metres of snow a hard scrape piles up along its outer side
 const STEPS = 5; // looks toward the sun to find what lies in a trench's own shade
 const SINK = 0.075; // metres one's own skis go down into the deepest powder, so that only their tips show
@@ -301,7 +302,8 @@ export class Marks {
   }
 
   /** Lay track behind a skier, and throw snow. who: their number; the rider is the last. */
-  follow(who, { x, z, heading, speed, edge, skid = 0, brake = 0, air = 0, board = false, deep = 0, ice = 0 }, dt, thick = 1) {
+  follow(who, { x, z, heading, speed, edge, skid = 0, brake = 0, air = 0, board = false, deep: lies = 0, ice = 0, set = Math.abs(edge) }, dt, thick = 1) {
+    const deep = lies * (UNPRESSED + (1 - UNPRESSED) * set);
     const trail = this.trails[who];
     const own = who === this.crowd;
     // In the air, or turning on the spot, where the tips would sweep out an arc.
@@ -328,7 +330,7 @@ export class Marks {
       [trail.last, trail.cuts] = [now, cuts];
     }
     // Snow flies off the outside of the turn, more the harder the edges bite, and a lot when they skid.
-    const hard = Math.min(1.6, Math.abs(edge) * 0.55 + skid / 3) * Math.min(1, speed / 9) + Math.min(1, speed / 14) * (0.1 + 0.5 * deep);
+    const hard = Math.min(1.6, Math.abs(edge) * 0.45 + set * 0.2 + skid / 3) * Math.min(1, speed / 9) + Math.min(1, speed / 14) * (0.1 + 0.5 * deep);
     this.owed[who] = Math.min(12, this.owed[who] + hard * dt * 260 * thick * (1 + deep) * (1 - 0.8 * ice));
     const [dx, dz] = [Math.sin(heading), -Math.cos(heading)];
     const out = -Math.sign(edge || 1);

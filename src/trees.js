@@ -3,10 +3,10 @@
 // Every tree's numbers stay on the graphics card in one texture. A frame only says which of them to draw.
 import * as THREE from 'three/webgpu';
 import {
-  Discard, Fn, abs, atan, attribute, cameraPosition, clamp, dot, float, floor, fract, instanceIndex, int, ivec2, max, min, mix, normalize,
+  Discard, Fn, abs, atan, attribute, cameraPosition, clamp, dot, float, floor, fract, instanceIndex, int, ivec2, max, min, mix, normalize, sin,
   positionGeometry, select, smoothstep, texture, textureLoad, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
-import { KINDS, sprayTexture, treeShape } from './foliage.js';
+import { KINDS, SEGMENTS, sprayTexture, treeShape } from './foliage.js';
 import { BLOCK, DEAD, DEAD_SHADE, SHADE_CELL, SHADE_TOP } from './forest.js';
 import { shadeLodges } from './lodge.js';
 
@@ -35,6 +35,7 @@ const THIN = [
 // The choice of trees is kept until the camera has moved or turned this far, and made for a view wider by more than that.
 const MOVED = 4; // metres
 const TURNED = 0.05; // radians
+const [GAPS, LEAKS] = [1.3, 0.5]; // metres from one gap in the branches to the next, in a tree's shadow, and how much of the shadow goes there
 const WIDER = 10; // degrees
 const PART = 6000; // trees handled per frame while a new choice is made
 const ROW = 1024; // trees per row of the texture; each takes two texels: x, y, z, height; then radius, a number of its own, kind
@@ -191,6 +192,7 @@ export class Trees {
     m.vertexNode = pack(uv);
     const vSpot = varying(spot, 'vSpot');
     const vXz = varying(xz, 'vXz');
+    const vGap = varying(xz.div(GAPS).add(vec2(371, 917).mul(build.y)), 'vGap'); // each tree has gaps of its own
     const vTree = varying(vec3(place.w, max(wide, 0.01), place.y), 'vCaster');
     m.fragmentNode = Fn(() => {
       // shadeTop() in forest.js.
@@ -201,7 +203,11 @@ export class Trees {
       const top = select(vSpot.y.mul(level).greaterThanEqual(lean.mul(side)),
         vTree.x.sub(steep.mul(level).mul(side)).sub(vSpot.y.mul(climb)), vTree.x.sub(steep.mul(vSpot.length())));
       const above = max(top.add(vTree.z).sub(groundHeight(vXz)), 0);
-      return vec4(min(above, 1), min(above.div(SHADE_TOP), 1), 0, 1);
+      // Here and there the sun finds a gap between the branches. Where shadows overlap, there are fewer.
+      const [cell, part] = [floor(vGap).toVar(), smoothstep(0, 1, fract(vGap)).toVar()];
+      const luck = (x, y) => fract(sin(cell.x.add(x).mul(127.1).add(cell.y.add(y).mul(311.7))).mul(43758.5453));
+      const gap = mix(mix(luck(0, 0), luck(1, 0), part.x), mix(luck(0, 1), luck(1, 1), part.x), part.y);
+      return vec4(min(above, 1).mul(smoothstep(0.5, 0.85, gap).mul(LEAKS).oneMinus()), min(above.div(SHADE_TOP), 1), 0, 1);
     })();
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
@@ -219,7 +225,7 @@ export class Trees {
     if (this.early) Object.assign(this, { spray: this.early.spray, shapes: this.early.shapes, pictures: this.early.pictures });
     else {
       this.spray = sprayTexture();
-      this.shapes = KINDS.map((kind) => treeShape(kind));
+      this.shapes = KINDS.map((kind) => treeShape(kind, this.fine ? SEGMENTS : SEGMENTS - 1));
       this.buildPictures();
     }
     const put = (geometry, material, room) => {

@@ -165,3 +165,53 @@ test('a snowboard is slower from edge to edge than skis, and loses less speed in
   assert.ok(board.edge < skis.edge * 0.75 && board.edge > 0.1, `${board.edge} ${skis.edge}`);
   assert.ok(board.powder > skis.powder + 1, `${board.powder} ${skis.powder}`);
 });
+
+test('an edge sets while a turn is held, turns harder for it, and the weight comes off on the way to the next', () => {
+  const s = on(0.2, south, 14);
+  s.step(1 / 60, { steer: 1 });
+  const early = s.set;
+  ride(s, 1.2, { steer: 1 });
+  assert.ok(early < 0.1 && s.set > 0.8, `${early} ${s.set}`);
+  const turned = (seconds) => {
+    const t = on(0, south, 14);
+    ride(t, seconds, { steer: 1 });
+    const from = t.heading;
+    t.step(1 / 60, { steer: 1 });
+    return Math.abs(t.heading - from);
+  };
+  assert.ok(turned(1.4) > turned(0.5) * 1.1);
+  let light = 0;
+  for (let t = 0; t < 0.6; t += 1 / 60) {
+    s.step(1 / 60, { steer: -1 });
+    light = Math.max(light, s.lightness);
+  }
+  assert.ok(light > 0.9);
+  assert.equal(ride(s, 0.5, { steer: -1 }).lightness, 0);
+});
+
+test('the weight comes off between turns on skis and board alike, however steering is set', () => {
+  for (const gear of Object.values(GEAR)) for (const feel of Object.values(FEEL)) for (const long of [0.8, 1.5]) {
+    const s = Object.assign(on(0.2, south, 14), { gear, feel });
+    let light = 0;
+    for (let k = 0; k < 4; k++) for (let t = 0; t < long; t += 1 / 60) {
+      s.step(1 / 60, { steer: k % 2 ? 1 : -1 });
+      light = Math.max(light, s.lightness);
+    }
+    assert.ok(light > 0.9, `${JSON.stringify(gear)} ${JSON.stringify(feel)} ${long}: ${light}`);
+  }
+});
+
+test('edges hold a hard turn on packed snow, let go on ice, and catch again once it eases', () => {
+  const turn = (ice) => {
+    const s = new FreeSki(down(0.3), nothing, wide, () => ({ deep: 0, ice }));
+    s.start(0, 0, south, 15);
+    return ride(s, 2.5, { steer: 1 });
+  };
+  const packed = turn(0);
+  assert.ok(packed.bite > 0.99 && packed.skid < 0.5, `${packed.bite} ${packed.skid}`);
+  const icy = turn(0.7);
+  assert.ok(icy.bite < 0.8 && icy.skid > 2, `${icy.bite} ${icy.skid}`);
+  icy.snowAt = () => ({ deep: 0, ice: 0 });
+  ride(icy, 1.5, {});
+  assert.ok(icy.bite > 0.95 && icy.skid < 0.5, `${icy.bite} ${icy.skid}`);
+});

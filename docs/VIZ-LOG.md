@@ -234,3 +234,20 @@
 4. The results first gave each racer's own clock, so someone slower could stand above someone quicker. They give the gap behind the first.
 
 **What still gives it away.** Clouds are flat, so they have no sides. Fog has a level top with no wisps. A crown stops all light or none, with no light coming through its branches.
+
+## 2026-12-31: names, clouds with sides, light through branches
+
+![The guide naming what is in view](images/guide.jpg)
+
+![Clouds over a bank of fog](images/clouds.jpg)
+
+**What it adds.** Press N and the view tells you what it is: peaks, towns, lifts and the lake. The map gives each run's steepness.
+
+**What changed after looking.**
+
+1. The lake first said how far off it was, which depended on the spot picked. It now gives its height above the sea.
+2. One peak's mapped place stood 83 m from its mapped height on the measured ground. It is left out.
+3. Far trees darkened the snow in front of them by lamplight. They now only darken what lies behind them.
+4. Ground drawn with half the detail saved no time on a computer, so only phones have it.
+
+**What still gives it away.** Clouds are still soft shapes, not billows. The gaps that let light through trees are made up, not those of the branches you see.

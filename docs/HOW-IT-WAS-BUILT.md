@@ -114,6 +114,7 @@ flowchart TD
 - **Level of detail** (`src/lod.js`). Ground is drawn in squares, each twice the size of the last as they get further away. Corners slide between sizes as you approach, so nothing pops or cracks.
 - **Curve plus height** (`src/path.js`). The path is a flat curve through your clicks. The height comes from the grid, smoothed, plus 1.7 m.
 - **Line of sight** (`src/path.js`). March outward from the eye and remember the steepest ground so far. If the water is steeper than that, you can see it.
+- **What is in view** (`src/guide.js`). Follow the straight line from your eye to a mountain's top. If nothing on the way stands above it, the mountain can be seen, so it gets its name.
 - **Scattered sunlight** (`src/sky.js`). Air scatters blue light more than red. The same rule colours the sky, the distant haze and the light in shadows.
 
 ## One click, traced

@@ -10,6 +10,13 @@ const PLOUGH = [0.3, 0.05]; // slowing in the deepest powder: metres per second 
 const SLIPS = 0.75; // share of their hold that edges lose on bare ice
 const GRIP = 11; // metres per second squared an edge can hold sideways before it skids
 const CARVE = 7.5; // metres per second squared of turning the steering asks for
+const SETS = 0.45; // seconds a turn is held before its edge is well set
+const TIGHTER = 0.4; // how much harder an edge that is set turns than one just laid over
+const GOES = 1; // metres per second sideways at which edges let go
+const BACK = 0.3; // and at which they catch again
+const LOOSE = 0.7; // share of its hold that an edge keeps once it has let go
+const FLOATS = 0.32; // seconds one is light for in going from one turn to the next
+const LIGHT = 0.2; // share of one's weight that is off the skis then, at most
 const PIVOT = 1.5; // radians per second, the quickest turn at low speed
 const BRAKE = 4.8; // metres per second squared
 const POLE = 1.7; // metres per second squared from pushing with the poles
@@ -92,7 +99,7 @@ export class FreeSki {
   /** Stand at (x, z) facing `heading` (clockwise from north), already moving at `speed`. */
   start(x, z, heading, speed = 0) {
     const y = this.heightAt(x, z);
-    Object.assign(this, { x, z, y, heading, vx: Math.sin(heading) * speed, vz: -Math.cos(heading) * speed, vy: 0, edge: 0, skid: 0, air: 0, hit: 0, thump: 0, fallen: 0, side: 1, atEdge: false, left: 0, flight: null, slide: null, landed: null, grab: 0, holds: 0, round: 0 });
+    Object.assign(this, { x, z, y, heading, vx: Math.sin(heading) * speed, vz: -Math.cos(heading) * speed, vy: 0, edge: 0, skid: 0, air: 0, set: 0, pressed: 0, bite: 1, load: 1, float: 0, turning: 0, hit: 0, thump: 0, fallen: 0, side: 1, atEdge: false, left: 0, flight: null, slide: null, landed: null, grab: 0, holds: 0, round: 0 });
     this.vy = this.climb(this.vx, this.vz);
     this.eye = y + EYE;
     this.eyeSpeed = this.sinking = this.vy;
@@ -230,6 +237,7 @@ export class FreeSki {
     }
     this.edge += (steer - this.edge) * (1 - Math.exp(-dt / (lag * (1 + 0.9 * deep)))); // powder answers slowly
     const quick = this.speed;
+    this.weigh(dt, quick);
     const rail = !this.fallen && !this.slide && this.rails.length ? this.meet() : null;
     if (rail) {
       this.slide = { rail, time: 0, sideways: 0, base: wrap(this.heading - Math.atan2(rail.dx, -rail.dz)), on: this.flight?.turned ?? 0, holds: this.flight?.holds, held: this.flight?.held ?? 0, air: this.flight?.time ?? 0 };
@@ -244,7 +252,7 @@ export class FreeSki {
     const flying = this.air > 0;
     const { flight } = this;
     if (flight) this.fly(dt, steer, brake, push);
-    else this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve) / Math.max(quick, 0.1)) * (1 + brake * 0.6) * (1 - 0.18 * deep) * (flying ? 0.5 : 1) * dt);
+    else this.heading = wrap(this.heading + this.edge * Math.min(PIVOT * pivot, (CARVE * carve * (1 - TIGHTER / 2 + TIGHTER * this.set)) / Math.max(quick, 0.1)) * (1 + 0.3 * this.lightness) * (1 + brake * 0.6) * (1 - 0.18 * deep) * (flying ? 0.5 : 1) * dt);
     this.grab += ((flight && this.holds ? 1 : 0) - this.grab) * (1 - Math.exp(-dt / 0.1));
     if (this.round > 0) {
       this.round = Math.max(0, this.round - dt);
@@ -259,13 +267,16 @@ export class FreeSki {
       let along = this.vx * dx + this.vz * dz;
       let across = this.vz * dx - this.vx * dz; // to the right
       // The edges stop the skis sliding sideways, as far as they hold.
-      const held = GRIP * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * (1 - SLIPS * ice) * (1 - (1 - gear.grip) * ice) * dt; // coming round, the skis lie flat
+      const held = GRIP * this.load * this.bite * (1 - 0.45 * brake) * (this.round ? 0.12 : 1) * (1 - SLIPS * ice) * (1 - (1 - gear.grip) * ice) * dt; // coming round, the skis lie flat
       across = Math.sign(across) * Math.max(0, Math.abs(across) - held);
       if (push && along < POLING) along += POLE * gear.push * dt;
       const fast = Math.hypot(along, across);
       let slowing = GLIDE * GRAVITY + (push && fast > POLING ? TUCKED : DRAG) * fast * fast + brake * BRAKE * (1 - 0.4 * ice) + deep * gear.plough * (PLOUGH[0] + PLOUGH[1] * fast);
       slowing -= GLIDE * GRAVITY * 0.35 * ice;
       if (along < 0 && !this.round) slowing += 6; // nobody means to slide backwards
+      // Too much asked of them, and they let go until the slide is nearly over.
+      const loose = Math.abs(across) > (this.bite < 0.99 ? BACK : GOES) && Math.abs(this.edge) > 0.15 && !brake && !this.round;
+      this.bite += ((loose ? LOOSE : 1) - this.bite) * (1 - Math.exp(-dt / (loose ? 0.06 : 0.2)));
       const keep = fast > 0 ? Math.max(0, 1 - (slowing * dt) / fast) : 0;
       along *= keep;
       across *= keep;
@@ -279,6 +290,7 @@ export class FreeSki {
     this.bump(people, push ? dt : 0);
 
     // Up and down: thrown clear of the snow wherever it falls away faster than one does.
+    const rising = this.vy;
     this.vy -= GRAVITY * dt;
     this.y += this.vy * dt;
     const ground = this.heightAt(this.x, this.z);
@@ -307,14 +319,36 @@ export class FreeSki {
       }
     }
 
+    // What the snow pushes back with, against standing still: less over a crest, more in a dip.
+    const felt = this.air > 0 ? 0 : Math.min(1.6, Math.max(0.9, 1 + (this.vy - rising) / dt / GRAVITY));
+    this.load += (felt * (1 - LIGHT * this.lightness) - this.load) * (1 - Math.exp(-dt / 0.35));
     this.stand(dt, quick, ground);
+  }
+
+  /** How light one is on the snow in going over from one edge to the other: 0 to 1 and back. */
+  get lightness() {
+    return this.float > 0 ? Math.sin((Math.PI * this.float) / FLOATS) : 0;
+  }
+
+  /** Follow the turn: an edge sets deeper the longer it is held, and the weight comes off it on the way to the next. */
+  weigh(dt, quick) {
+    const way = Math.abs(this.edge) > 0.15 ? Math.sign(this.edge) : 0;
+    this.float = Math.max(0, this.float - dt);
+    if (way && way !== this.turning) {
+      if (this.turning && this.pressed > 0.3 && quick > 5 && !this.air) this.float = FLOATS;
+      this.turning = way;
+      this.set = this.pressed = 0;
+    }
+    const want = way && !this.air && !this.fallen ? Math.abs(this.edge) * this.bite : 0;
+    this.set += (want - this.set) * (1 - Math.exp(-dt / (want > this.set ? SETS : 0.15)));
+    this.pressed = Math.max(this.set, this.pressed * Math.exp(-dt / 0.6)); // how well it was set a moment ago
   }
 
   /** The head rides on bent legs: a spring that follows the slope but not every bump. */
   stand(dt, quick, ground) {
     this.sinking += (this.vy - this.sinking) * (1 - Math.exp(-dt / 0.25));
     const { lying } = this;
-    const want = this.y + EYE - 1.05 * lying - 0.16 * Math.abs(this.edge) * Math.min(1, quick / 8);
+    const want = this.y + EYE - 1.05 * lying - (0.09 * Math.abs(this.edge) + 0.13 * this.set - 0.07 * this.lightness) * Math.min(1, quick / 8);
     this.eyeSpeed += ((want - this.eye) * 80 + (this.sinking - this.eyeSpeed) * 17) * dt;
     this.eye += this.eyeSpeed * dt;
     const [low, high] = [ground + 0.95 - 0.5 * lying, this.y + 2.2];
@@ -411,6 +445,6 @@ export class FreeSki {
   /** What the camera needs, as RidePath.at() gives it. */
   pose(out = {}) {
     const { x, z, eye, heading, pitch, edge, speed, lying, side } = this;
-    return Object.assign(out, { x, z, y: eye, ground: this.heightAt(x, z), heading, pitch, roll: edge * (this.gear === GEAR.board ? 0.2 : 0.15) * Math.min(1, speed / 10) + lying * side * 0.75, lakeYaw: 0, pace: 1 });
+    return Object.assign(out, { x, z, y: eye, ground: this.heightAt(x, z), heading, pitch, roll: edge * (this.gear === GEAR.board ? 0.2 : 0.15) * (0.85 + 0.3 * this.set) * Math.min(1, speed / 10) + lying * side * 0.75, lakeYaw: 0, pace: 1 });
   }
 }

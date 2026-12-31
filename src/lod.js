@@ -5,6 +5,7 @@
 
 export const GRID = 64; // cells along one side of every square, whatever its size
 export const LEAF = 64; // metres along the smallest square, so its cells are 1 m, like the lidar
+export const FEWER = 32; // both of those on a phone: the same 1 m cells, but giving way to larger ones at half the distance
 const REACH = 3; // a square of side s is used out to REACH * s from the camera
 export const MORPH_START = 0.75; // fraction of that reach where the slide begins
 
@@ -35,12 +36,13 @@ function distanceToSquare(px, pz, x, z, size) {
 }
 
 export class Quadtree {
-  /** bounds: {minX, maxX, minZ, maxZ}; heightAt(x, z) is used only to know what is off screen. */
-  constructor(bounds, heightAt) {
+  /** bounds: {minX, maxX, minZ, maxZ}; heightAt(x, z) is used only to know what is off screen. leaf: metres along the smallest square. */
+  constructor(bounds, heightAt, leaf = LEAF) {
     this.bounds = bounds;
+    this.leaf = leaf;
     this.heightAt = heightAt;
     this.ranges = new Map();
-    let size = LEAF;
+    let size = leaf;
     while (size < bounds.maxX - bounds.minX || size < bounds.maxZ - bounds.minZ) size *= 2;
     this.root = { x: bounds.minX, z: bounds.minZ, size };
   }
@@ -78,7 +80,7 @@ export class Quadtree {
       const [lo, hi] = this.range(x, z, size);
       if (!visible(x, z, size, lo, hi)) return;
       const half = size / 2;
-      if (size > LEAF && distanceToSquare(px, pz, x, z, size) < reachOf(half)) {
+      if (size > this.leaf && distanceToSquare(px, pz, x, z, size) < reachOf(half)) {
         visit(x, z, half);
         visit(x + half, z, half);
         visit(x, z + half, half);

@@ -220,7 +220,7 @@ export class Rivals {
       p.off += (bank * 1.6 - p.off) * Math.min(1, dt * 3);
       p.nose = aloft ? (p.nose ?? 0) * Math.exp(-dt * 1.5) : Math.atan2(front - back, 1.6);
       return {
-        who: p.i, own: p.own, board, x: s.x, z: s.z, v: s.speed, faces: s.heading, edge: s.edge, skid: s.skid, air: s.air,
+        who: p.i, own: p.own, board, x: s.x, z: s.z, v: s.speed, faces: s.heading, edge: s.edge, set: s.set, skid: s.skid, air: s.air,
         body: {
           place: [s.x, (s.air > 0 ? Math.max(s.y, (front + back) / 2) : (front + back) / 2) - 0.1 * s.lying, s.z, s.heading + (board ? p.brake * 1.15 * moving : 0)],
           stance: [p.nose, bank * upright + (lying * Math.PI) / 2, p.own, 1],

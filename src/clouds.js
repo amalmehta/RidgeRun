@@ -4,6 +4,11 @@ import * as THREE from 'three/webgpu';
 import { Fn, If, abs, cameraPosition, clamp, exp, float, log2, max, min, mix, select, smoothstep, texture, uniform, vec4 } from 'three/tsl';
 
 const HIGH = 4300; // metres above the sea; about 1400 over the top of the run
+const DEEP = 560; // metres from a cloud's flat foot to its highest top
+const SLICES = 5; // looks taken through that depth, so that clouds have sides
+const FEWER = 2; // on a phone, where sky fills most of an upright screen and each look costs more
+const DOMES = 0.17; // how much lumpier the map must be for there still to be cloud at the very top
+const WISPS = [1.5, 620, 210]; // how far fog's top rises and falls, as a share of its depth, over how many metres, and over how many in finer wisps
 const TILE = 7000; // metres of sky one map covers before it repeats
 const SIZE = 256; // dots along it
 const DRIFTS = 14; // metres per second
@@ -59,6 +64,7 @@ export class Clouds {
     this.there = uniform(0); // 1 in this weather, 0 in any other
     this.least = uniform(1); // how lumpy the map must be for there to be cloud
     this.shift = uniform(new THREE.Vector2()); // how far they have come
+    this.creep = uniform(new THREE.Vector2()); // and how far the fog has, which is slower
     this.fog = uniform(new THREE.Vector3(2850, 20, 0)); // the height of its middle, how deep, how thick
     // Blank until it is first wanted, as it takes a moment to work out.
     this.map = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
@@ -68,16 +74,24 @@ export class Clouds {
     this.map.generateMipmaps = true;
   }
 
-  /** The nodes the scene's materials share. toSun, daylight: as in scene.js. */
-  build({ toSun, daylight }) {
+  /** The nodes the scene's materials share. toSun, daylight: as in scene.js. small: on a phone or tablet. */
+  build({ toSun, daylight, small }) {
+    const slices = small ? FEWER : SLICES;
     const level = (y) => y.sub(this.fog.x).div(this.fog.y);
     const tanh = (x) => {
       const e = exp(clamp(x, -8, 8).mul(2));
       return e.sub(1).div(e.add(1));
     };
-    const thickAt = (xz, blur) => {
+    const lumpy = (xz, blur) => {
       const at = xz.sub(this.shift).div(TILE);
-      return smoothstep(this.least, this.least.add(0.2), texture(this.map, at).level(blur).r.add(texture(this.map, at.mul(4.3)).level(blur.add(2)).r.sub(0.5).mul(0.16)));
+      return texture(this.map, at).level(blur).r.add(texture(this.map, at.mul(4.3)).level(blur.add(2)).r.sub(0.5).mul(0.16));
+    };
+    const thickAt = (xz, blur) => smoothstep(this.least, this.least.add(0.2), lumpy(xz, blur));
+    /** How much higher or lower the fog lies at a spot than usual, as a share of its depth. It drifts slower than the clouds. */
+    const wisps = (xz) => {
+      const at = xz.sub(this.creep);
+      const [big, small] = [WISPS[1], WISPS[2]].map((wide) => texture(this.map, at.div(wide * 4)).level(0).r.sub(0.5));
+      return big.add(small.mul(0.5)).mul(WISPS[0]);
     };
     /** The share of light that fog lets through between the eye and a point. */
     this.through = Fn(([point]) => {
@@ -87,7 +101,11 @@ export class Clouds {
         const far = max(ray.length(), 0.01);
         const near = min(far, NEAR);
         const from = level(cameraPosition.y);
-        const to = level(cameraPosition.y.add(ray.y.mul(near.div(far))));
+        const share = near.div(far);
+        // Its top is taken as it is at the far end, so that what is seen past it has a ragged edge. Close by there is none, or the view would flicker.
+        // Not on a phone: everything on the mountain is drawn through this, and there it makes getting ready take much longer.
+        const ragged = small ? 0 : wisps(cameraPosition.xz.add(ray.xz.mul(share))).mul(smoothstep(20, 260, near));
+        const to = level(cameraPosition.y.add(ray.y.mul(share))).sub(ragged);
         const [a, b] = [tanh(from), tanh(to)];
         const mean = select(abs(to.sub(from)).lessThan(0.02), a.mul(a).oneMinus(), b.sub(a).div(select(abs(to.sub(from)).lessThan(0.02), float(1), to.sub(from))));
         lets.assign(exp(mean.mul(near).mul(this.fog.z).negate()));
@@ -106,18 +124,29 @@ export class Clouds {
       });
       return lets;
     });
-    /** The clouds in a direction, and how much they cover. */
+    /** The clouds in a direction, and how much they cover: looked through in slices, each a little higher and further off. */
     this.overhead = Fn(([d]) => {
-      const up = max(d.y, 0.02);
+      const up = max(d.y, 0.02).toVar();
       const far = float(HIGH).sub(cameraPosition.y).div(up).toVar();
-      const at = cameraPosition.xz.add(d.xz.mul(far)).toVar();
+      const from = cameraPosition.xz.add(d.xz.mul(far)).toVar();
       const blur = max(log2(far.mul(4e-5).div(up)), 0).toVar();
-      const thick = thickAt(at, blur).toVar();
+      const deep = min(float(DEEP), up.mul(2600)).toVar(); // low down the slices would drift apart and show
       // Dark where there is more cloud on the way to the sun, white at the edge that faces it.
-      const behind = thickAt(at.add(toSun.xz.mul(420)), blur.add(1));
-      const near = max(d.dot(toSun), 0);
-      const shine = mix(float(0.92), float(0.42), thick.mul(0.5).add(behind.mul(0.5))).add(near.pow(24).mul(thick.oneMinus()).mul(0.7));
-      return vec4(daylight.mul(shine.div(Math.PI)), thick.mul(0.94).mul(smoothstep(0.03, 0.16, d.y)).mul(this.there));
+      const behind = thickAt(from.add(toSun.xz.mul(420)), blur.add(1)).toVar();
+      const near = max(d.dot(toSun), 0).pow(24).mul(0.7).toVar();
+      const cover = float(0).toVar();
+      const light = float(0).toVar();
+      for (let k = 0; k < slices; k++) {
+        const high = k / (slices - 1);
+        const need = this.least.add(DOMES * high ** 1.5);
+        const lump = lumpy(from.add(d.xz.div(up).mul(deep.mul(high * (small ? 0.4 : 1)))), blur).toVar(); // two looks far apart would show as two layers
+        const here = smoothstep(need, need.add(0.13), lump).mul(small ? 0.8 : k ? 0.5 : 0.62).mul(cover.oneMinus()).toVar();
+        // The foot is in the cloud's own shade; the tops stand in the sun.
+        const shine = mix(float(0.46), float(1.06), high).sub(behind.mul(0.2 * (1 - high * 0.6))).add(near.mul(smoothstep(need, need.add(0.13), lump).oneMinus()));
+        light.addAssign(here.mul(shine));
+        cover.addAssign(here);
+      }
+      return vec4(daylight.mul(light.div(max(cover, 0.01)).div(Math.PI)), min(cover.mul(1.06), 0.95).mul(smoothstep(0.03, 0.16, d.y)).mul(this.there));
     });
     /** The share of the sky that fog leaves to be seen in a direction. */
     this.above = (d) => this.through(cameraPosition.add(d.mul(NEAR)));
@@ -147,7 +176,10 @@ export class Clouds {
     if (!this.on) return;
     const t = (this.now += dt);
     const { middle, deep } = this.bank;
-    for (const [axis, k] of [['x', 0], ['y', 1]]) this.shift.value[axis] = (this.wind[k] * DRIFTS * t) % (TILE * 10); // where both layers of the map repeat
+    for (const [axis, k] of [['x', 0], ['y', 1]]) {
+      this.shift.value[axis] = (this.wind[k] * DRIFTS * t) % (TILE * 10); // where both layers of the map repeat
+      this.creep.value[axis] = (this.wind[k] * DRIFTS * 0.2 * t) % (WISPS[1] * WISPS[2] * 0.4); // the same for the fog's
+    }
     this.least.value = 0.66 - 0.3 * cloudyAt(t);
     this.fog.value.set(middle + deep * 0.4 * Math.sin(t / 31), deep, FOG * (0.85 + 0.15 * Math.sin(t / 23 + 1)));
     if (!eye) return;

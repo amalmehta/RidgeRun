@@ -296,6 +296,16 @@ export function lakeFinder(terrain, forest) {
   };
 }
 
+/** How steep a path is, in degrees: {average, steepest}, the steepest over any 50 metres of it. ground: heights, evenly spaced along `length` metres. */
+export function steepness(ground, length) {
+  const step = length / (ground.length - 1);
+  const over = Math.max(1, Math.min(ground.length - 1, Math.round(50 / step)));
+  let most = 0;
+  for (let i = over; i < ground.length; i++) most = Math.max(most, (ground[i - over] - ground[i]) / (over * step));
+  const degrees = (slope) => (Math.atan(slope) * 180) / Math.PI;
+  return { average: degrees((ground[0] - ground.at(-1)) / length), steepest: degrees(most) };
+}
+
 /** Moves along the path with an eased start and finish. */
 export class Ride {
   constructor(length) {

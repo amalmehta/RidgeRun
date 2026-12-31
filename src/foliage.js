@@ -5,7 +5,7 @@ import * as THREE from 'three/webgpu';
 const [ACROSS, ALONG] = [256, 512]; // pixels of the spray's picture
 const FLAT = 0.22; // a tree's radius against its height, as most are; for angles only
 const [W, H] = [128, 256]; // and the units it is drawn in
-const SEGMENTS = 3; // pieces along one branch
+export const SEGMENTS = 3; // pieces along one branch
 // base: share of the height that is bare trunk. width: crown radius from its foot (0) to the top (1). branches: how
 // many. ragged: how much they differ in length. broad: a branch's width against its length. lift: how far a branch
 // climbs along its length, at the crown's foot and at its top. droop: how far its tip then hangs. bare: share of a branch without needles.
@@ -17,6 +17,23 @@ export const KINDS = [
 ];
 
 const numbers = (seed) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+/** Blur the red of a picture that size a little, in place. A canvas's own blur doesn't work in Safari. */
+function soften(data) {
+  const reach = 4;
+  const share = Array.from({ length: reach * 2 + 1 }, (_, i) => Math.exp(-((i - reach) ** 2) / 8)); // 2 pixels wide
+  const all = share.reduce((a, b) => a + b);
+  const was = new Float32Array(ACROSS * ALONG);
+  for (const [step, long, lines, next] of [[1, ACROSS, ALONG, ACROSS], [ACROSS, ALONG, ACROSS, 1]]) {
+    for (let k = 0; k < was.length; k++) was[k] = data[k * 4];
+    for (let n = 0; n < lines; n++)
+      for (let i = 0; i < long; i++) {
+        let sum = 0;
+        for (let o = Math.max(-reach, -i); o <= Math.min(reach, long - 1 - i); o++) sum += was[n * next + (i + o) * step] * share[o + reach];
+        data[(n * next + i * step) * 4] = sum / all;
+      }
+  }
+}
 
 /** One spray of needles from above, stem at the bottom. Red: how light the needles are. Green: how readily snow lies there. All times alpha, so that smaller copies come out right. */
 export function sprayTexture() {
@@ -71,11 +88,8 @@ export function sprayTexture() {
     for (const side of [-1, 1]) twig([middle, y + (side * 3)], side * (0.95 - up * 0.3 + (random() - 0.5) * 0.24), long * (0.82 + random() * 0.25), 120 + random() * 70 + up * 40);
   }
   twig([middle, H - 2], 0, H - 14, 150);
-  // Soften the snow once it is all there. Safari can't, and does without.
-  snow.setTransform(1, 0, 0, 1, 0, 0);
-  snow.filter = 'blur(2px)';
-  snow.drawImage(snow.canvas, 0, 0);
   const [a, l, s] = [cover, light, snow].map((c) => c.getImageData(0, 0, ACROSS, ALONG).data);
+  soften(s);
   const data = new Uint8Array(ACROSS * ALONG * 4);
   for (let y = 0; y < ALONG; y++)
     for (let x = 0; x < ACROSS; x++) {
@@ -97,7 +111,7 @@ export function sprayTexture() {
  * branch's own upper side looks; `part`: where on the spray's
  * picture it is (across, along), a number of the branch's own, and 1 for bark; and `deep`: how open to the sky it is.
  */
-export function treeShape(kind, seed = 11) {
+export function treeShape(kind, pieces = SEGMENTS, seed = 11) {
   const random = numbers(seed);
   const [position, normal, flat, part, deep, index] = [[], [], [], [], [], []];
   const add = (p, n, of, open, top = n) => {
@@ -113,8 +127,8 @@ export function treeShape(kind, seed = 11) {
     const [ox, oz] = [Math.sin(a), Math.cos(a)];
     const own = random();
     const rows = [];
-    for (let j = 0; j <= SEGMENTS; j++) {
-      const t = j / SEGMENTS;
+    for (let j = 0; j <= pieces; j++) {
+      const t = j / pieces;
       const out = long * t * (1 - 0.12 * t * Math.abs(lift));
       const high = y + FLAT * long * (lift * t - droop * t * t);
       const half = (long * wide) / 2;
@@ -130,7 +144,7 @@ export function treeShape(kind, seed = 11) {
       }
       rows.push(row);
     }
-    for (let j = 0; j < SEGMENTS; j++)
+    for (let j = 0; j < pieces; j++)
       for (let k = 0; k < 2; k++) {
         const [p, q, r, s] = [rows[j][k], rows[j][k + 1], rows[j + 1][k], rows[j + 1][k + 1]];
         index.push(p, q, r, q, s, r);

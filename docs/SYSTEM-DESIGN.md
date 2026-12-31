@@ -35,6 +35,7 @@ flowchart TD
   skiers --> marks
   lodge --> life[life.js: decks, guests, lift lines] --> scene
   lifts --> life
+  places[places.json: names of peaks and towns] --> guide[guide.js: names what is in view]
   weather[weather.js: cloud and snowfall] --> scene
   clouds[clouds.js: drifting clouds, fog, wind] --> scene
   blocked[blocked.js: what stops a lamp's light] --> night[night.js: moon, stars, lamps] --> scene
@@ -68,6 +69,7 @@ flowchart TD
 | `tools/lidar_points.py` | Reads the lidar points and boils them down to a map of canopy height |
 | `tools/build_trees.py` | Finds each tree's place, height and crown width |
 | `tools/build_cover.py` | Puts the tree-cover map on the far tier's grid |
+| `tools/build_places.py` | Keeps the names, places and heights of peaks and towns |
 | `tools/build_town.py` | Packs the town's buildings and roads; measures the hotel towers from lidar |
 | `tools/build_lifts.py` | Packs the lifts' towers; measures their heights from lidar |
 | `tools/bake_sky.js` | Works out the sky's colour for each time of day |
@@ -113,6 +115,7 @@ flowchart TD
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera or blow along the ground |
 | `src/clouds.js` | Clouds that drift, a bank of fog, and wind on the ridge |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
+| `src/guide.js` | Works out which peaks, towns and lifts are in view, and names them |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
 | `src/path.js` | Clicked points to a smooth camera move: ski turns, pace and the turn toward the lake |
 | `src/sky.js` | Light-scattering physics for the sky, haze and soft light |
@@ -157,6 +160,15 @@ The turns and the speeds are invented: nobody's skiing was measured. Trees are c
 4. Trees, towers, station legs, lodges, decks and people push back and take most of the speed. Skiing stops 45 m inside the edge of the detailed snow. Branches part around the camera, so that a skier in a tree can still see out.
 5. Hitting something at over 6.5 m/s, or landing at over 8.5 m/s downward, means a fall: 1.7 s in the snow and 1.1 s getting up, facing downhill and away from what was hit. With reduced motion the view sinks but doesn't tip.
 6. Relaxed steering turns at 0.72 of the usual force and never falls; lively turns at 1.3 times. Relaxed also feels powder and ice at 0.6 of their strength.
+
+### Edges that grip and let go
+
+1. An edge takes about half a second of steady turning to set. A set edge turns half as hard again as one just laid over, tips you further into the turn and lowers your head as your legs take the load.
+2. Between turns your weight comes off the snow for a moment, so the skis grip and press less, then more as the next turn loads them.
+3. Ask for more than the edge can hold and it lets go: the skis slide until you ease off, and grip is back in about a fifth of a second. The page says so the first time.
+4. A set edge presses a deeper track. In powder the trench is deepest where you press hardest.
+
+All of this is set by feel. It was tuned with the automatic skier so that the pace on most runs stays close to what it was; nobody has judged it by hand yet.
 
 ### Packed, deep and icy
 
@@ -302,7 +314,7 @@ The camera's colour correction stays at its midday setting, so morning and eveni
 1. The moon stands where the sun does at midday, so the midday shadow maps serve again and nothing more is downloaded. Its light is a fiftieth of the sun's, far more than a real moon's. The camera makes up for most of that.
 2. About 13,000 lights stand on the town's mapped buildings and roads. Which are lit, and their colours, are invented. Each is never smaller than about a pixel.
 3. Up to eight lamps light the snow, people, trees, buildings, spray and falling flakes at once: the nearest of two on each lodge, the groomer's front and back lights, one on each of the three nearest racers, and the one on your helmet, which turns with your head.
-4. Trees and walls stop a lamp's light. They stand upright, so for each lamp a small map is worked out on the processor: 512 directions round it by 24 from low to high, each holding how far the light gets. A tree is a trunk with the dense inner 55% of its crown; a lodge is a box. Every lit spot looks up its direction and is dark if it is further. Lodge lamps never move, so theirs are worked out once; your own is worked out for every picture, and those of others for every second one. The mountain is not drawn again for any lamp. Your own headlamp is by your eyes, so you see its shadows mostly when you watch from outside.
+4. Trees and walls stop a lamp's light. They stand upright, so for each lamp a small map is worked out on the processor: 512 directions round it by 24 from low to high, each holding how far off the first solid thing is, how far off the first branches are, and how much light is left behind them. A trunk or a lodge stops all of it. Branches let some by: more near the edge of a crown than through its middle, and unevenly, through made-up gaps about 20 cm wide. Trees more than 9 m behind the first branches are kept apart, so they only darken what is behind them; they let a quarter by. Every lit spot looks up its direction. Lodge lamps never move, so theirs are worked out once; your own is worked out for every picture, and those of others for every second one. The mountain is not drawn again for any lamp. Your own headlamp is by your eyes, so you see its shadows mostly when you watch from outside.
 5. The town's lights are gathered into ten patches. Each adds a soft warm glow to the lake and the snow around it. How bright it is and how far it reaches are set by eye. There is no mirrored streak on the water, because from the run the town is in front of the lake, not behind it.
 6. Stars are scattered at random. They are not the real sky.
 
@@ -339,8 +351,8 @@ It works with each time of day, and nothing extra is downloaded.
 
 A third choice of weather. All of it is invented, nothing is downloaded, and it changes neither the snow nor how you ski, so times still compare.
 
-1. **Clouds** come from one map of soft lumps, made in the browser when first wanted. It lies flat 4,300 m above the sea and drifts at 14 m/s with the usual wind. The sky looks up through it, and the ground looks up through it toward the sun, so a cloud and its shadow belong together.
-2. **Fog** lies across the middle of the run you are on, about a tenth of its drop deep, and drifts up and down. Its thickness follows 1/cosh² with height, because that adds up exactly along any line of sight: no steps are needed. At its thickest you see about 130 m. It is only counted within 1,100 m of you, so the lake still shows over it from the top. Less sun reaches the snow below it.
+1. **Clouds** come from one map of soft lumps, made in the browser when first wanted. It lies 4,300 m above the sea and drifts at 14 m/s with the usual wind. The sky looks up through it in five slices over a depth of 560 m, each a little further along the line of sight and with less cloud than the one below, so clouds have sides, a flat grey foot and bright tops. A phone takes two slices. The ground looks up through the lowest of them toward the sun, so a cloud and its shadow belong together.
+2. **Fog** lies across the middle of the run you are on, about a tenth of its drop deep, and drifts up and down. Its thickness follows 1/cosh² with height, because that adds up exactly along any line of sight: no steps are needed. At its thickest you see about 130 m. It is only counted within 1,100 m of you, so the lake still shows over it from the top. Less sun reaches the snow below it. Its top rises and falls with the same map of lumps, which leaves wisps; within 20 m of you it is left level, so that the view doesn't flicker. On a phone it is level everywhere: with wisps, a simulated iPhone took 63 s to bring in everything, and without them 18 s.
 3. **Wind** depends on how far you stand above the land 120 m around you, and comes in gusts. It is heard, thickens the snow blowing off the crests, and sends grains along the ground past you.
 
 How much sun and air each surface gets is worked out at its corners, not at every pixel.
@@ -360,10 +372,21 @@ If the graphics chip is taken away during any of this, the page says so and offe
 
 ## Phones
 
-- On a small touch screen, trees change to pictures at 60% of the usual distance, from pictures half as large, and fewer pixels are drawn.
+- On a small touch screen, close trees have fewer sides to their branches, and trees change to pictures at 60% of the usual distance, from pictures half as large, and fewer pixels are drawn. The ground loses its finest detail at half the distance, clouds are looked through in two slices, and fog lies level.
 - Held upright, the view widens from top to bottom so that at least 38° shows from side to side, up to 74° in height.
 - On any device set to reduce motion, pausing the ride also stops the lifts, the skiers and the snow.
 - The screen is kept awake while the ride moves. If the phone takes the graphics chip away in the background, the page says so and offers to load again.
+
+## The guide
+
+Off until you turn it on. It names the peaks, towns, lifts and lake in view.
+
+1. `build_places.py` keeps 196 peaks and 27 towns from OpenStreetMap, with the peaks' mapped heights. A peak more than 60 m above or below the measured ground at its place is left out: one of the two must be wrong.
+2. For each place, a line is followed from your eye to its top. If the ground or a tree stands above the line, or the earth's curve hides it, it isn't named. Four of the places inside the picture are checked for each frame.
+3. The names worth most come first: the lake, near lifts, towns, then high or near peaks. Up to seven are shown, four on a phone. Each takes the lowest free row over its place, and none lies over another.
+4. In falling snow or fog, only things within 500 m are named.
+
+On the map, each run's difficulty, length, drop, average steepness and steepest 50 m are shown. The difficulty is OpenStreetMap's. The figures come from the measured ground inside the detailed snow, so they can be lower than those of the whole run.
 
 ## Sound
 
@@ -519,12 +542,16 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - In WebGL 2 the ghost, falls, replay and lift look the same as in WebGPU.
 - The controls don't overlap at 320 × 640, 375 × 812, 667 × 375, 768 × 1024, 812 × 375, 950 × 700 or 1280 × 800, while riding, steering, at the bottom, in a replay, on a lift and at its top.
 
-**Known limits.** Frame rate on screen has not been measured, and nothing has been tried on a real phone or in Safari on a Mac. The mapped line may be a few metres off the real run.
+**Known limits.** Frame rate on screen has not been measured, and nothing has been tried on a real phone. In Low Power Mode, Safari on a Mac draws 30 pictures a second. The mapped line may be a few metres off the real run.
 - Start, first visit, on a line held to 25 Mbit/s with nothing ready on the graphics card, in turns with the version before, twice: the ride began after 7.0 and 7.0 s, against 10.3 and 9.7. Trees stood 7.6 s later in one run. In that run no picture took longer than 0.37 s. Earlier, on a much busier Mac with both open at once, return visits took the same time as before.
 - Frames at 1280 × 657 with WebGPU, in turns with the version before, at three places, three times, middle values: 11.6 ms on a clear day against 11.5; 13.3 with clouds, fog and wind; 14.4 on a clear night against 13.4; 16.9 on a night with clouds and fog. The last is just over what 60 pictures a second allow.
 - Frames with WebGL 2 at 1088 × 558: 25 ms by day and 30 at night, against 27 and 31 before; 26 and 30 with the new weather. Measured before the last change to how tree edges are drawn.
 - Racers' levels, on the cup's three runs, from the simulation: easy 49 to 53, 77 to 97 and 110 to 117 s; medium 41 to 43, 70 to 78 and 90 to 92; hard 38 to 41, 64 to 72 and 82 to 87. The gold, silver and bronze times are 43/48/57, 67/76/90 and 81/91/108. On the first and last run, easy was tried with a pace very slightly slower than the one kept.
 - A scripted skier raced a whole cup in the page at phone size, jumping to each finish; the points, the final table and the kept place were right. It also skied two of the three races from the top.
+- Frames at 1280 × 657 with WebGPU against the version before, opened in the other order: 13.6 ms by day against 14.0, 15.6 with weather against 15.9, 14.9 at night against 15.2, and 17.8 on a night with weather against 17.3. The page opened last always comes out quicker, so they count as equal.
+- With edges that grip and let go, the automatic skier finishes every course on skis and on a board. Most paces moved by less than 7%, but Double Down, a mogul run, went from 35 to 45 s. Medal times follow. Best times from before are kept.
+- Safari on a Mac loads and rides without errors. On a simulated iPhone 17: by day and on a night with weather, upright and sideways, with place names, and a race started and steered by touch. One earlier build lost its picture there on a night with weather, on a very busy Mac. The lighter clouds and fog came after that, and it has not happened since, in two goes; what set it off isn't known for certain.
+- Going to the start of a race held a simulated iPhone's page for about 2.4 s each time. It is now 0.2 s, or two holds of 0.4 and 0.2 s the first time, as what one can run into is listed only once.
 
 ## Privacy and security
 

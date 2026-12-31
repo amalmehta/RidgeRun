@@ -8,7 +8,7 @@ import {
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { buildLodges, findLodges } from './lodge.js';
 import { Lifts, findStations, liftShades } from './lifts.js';
-import { GRID, MORPH_START, Quadtree } from './lod.js';
+import { FEWER, GRID, LEAF, MORPH_START, Quadtree } from './lod.js';
 import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes, pisteSize } from './piste.js';
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
@@ -40,7 +40,7 @@ const LAKE_GLOW = [0.34, 0.47, 0.42]; // share of the town's light that comes ba
 const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
 const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps its shape
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
-const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
+export const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
 const SPROUTS = 1.1; // seconds the trees take to rise when they first appear
 const SETTLES = 150; // seconds of falling snow until everything is covered; far quicker than real snow
@@ -386,7 +386,7 @@ export class RidgeScene {
     const clearness = uniform(1); // 0 while it snows
     const settled = uniform(0); // how much new snow lies on things
     const { clouds } = this;
-    clouds.build({ toSun, daylight });
+    clouds.build({ toSun, daylight, small: this.small });
     const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
@@ -492,7 +492,8 @@ export class RidgeScene {
 
     // ---- Ground ----
     const square = attribute('square', 'vec4'); // x, z, size, reach
-    const cell = square.z.div(GRID);
+    const cells = this.small ? FEWER : GRID; // along each square
+    const cell = square.z.div(cells);
     const morph = (at, reach) =>
       clamp(at.sub(cameraPosition.xz).length().sub(reach.mul(MORPH_START)).div(reach.mul(1 - MORPH_START)), 0, 1);
     const groundPoint = Fn(() => {
@@ -511,13 +512,13 @@ export class RidgeScene {
     });
 
     const shapes = new THREE.InstancedBufferGeometry();
-    const flat = new Float32Array((GRID + 1) ** 2 * 3);
-    for (let j = 0, k = 0; j <= GRID; j++) for (let i = 0; i <= GRID; i++, k += 3) flat.set([i, 0, j], k);
+    const flat = new Float32Array((cells + 1) ** 2 * 3);
+    for (let j = 0, k = 0; j <= cells; j++) for (let i = 0; i <= cells; i++, k += 3) flat.set([i, 0, j], k);
     const index = [];
-    for (let j = 0; j < GRID; j++)
-      for (let i = 0; i < GRID; i++) {
-        const a = j * (GRID + 1) + i;
-        const c = a + GRID + 1;
+    for (let j = 0; j < cells; j++)
+      for (let i = 0; i < cells; i++) {
+        const a = j * (cells + 1) + i;
+        const c = a + cells + 1;
         // Alternate the diagonal so sliding vertices never fold a triangle over.
         if ((i + j) % 2) index.push(a, c, a + 1, a + 1, c, c + 1);
         else index.push(a, c, c + 1, a, c + 1, a + 1);
@@ -730,7 +731,7 @@ export class RidgeScene {
 
     const far = tiers[2];
     const bounds = { minX: far.x, maxX: far.maxX, minZ: far.z, maxZ: far.maxZ };
-    this.tree = new Quadtree(bounds, (x, z) => this.terrain.heightAt(x, z));
+    this.tree = new Quadtree(bounds, (x, z) => this.terrain.heightAt(x, z), this.small ? FEWER : LEAF);
 
     // ---- Lake: a flat plane. The ground beneath is sunk, so the real shoreline cuts it. ----
     const { level, minX, maxX, minZ, maxZ } = meta.lake;

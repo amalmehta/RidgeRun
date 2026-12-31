@@ -10,9 +10,10 @@ import { fetched, letGo as dropEarly } from './fetched.js';
 import { loadGround } from './load.js';
 import { courseOfTheDay, medalFor, pace, targets, withoutOldDays } from './medals.js';
 import { TrailMap } from './map.js';
-import { CRUISE, Ride, RidePath, lakeFinder, resample, wrap } from './path.js';
+import { Guide, gather } from './guide.js';
+import { CRUISE, Ride, RidePath, lakeFinder, resample, steepness, wrap } from './path.js';
 import { listRuns } from './runs.js';
-import { RidgeScene } from './scene.js';
+import { EARTH_CURVE, RidgeScene } from './scene.js';
 import { Sharpness } from './sharpness.js';
 import { loadSky } from './sky.js';
 import { Sound } from './sound.js';
@@ -31,7 +32,7 @@ const LOOK = { yaw: 110 * RAD, pitch: 25 * RAD };
 const TOUCH = matchMedia('(pointer: coarse)').matches; // a finger, not a mouse
 const SMALL = TOUCH && Math.min(screen.width, screen.height) < 900; // phones and tablets have less to draw with
 const calmMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gear: 'skis', gates: false, crowd: 'none', headlamp: true, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
+const DEFAULTS = { speed: Math.round((CRUISE * 3.6) / 5) * 5, ski: !calmMotion, guide: false, lean: true, grain: true, sound: false, tilt: false, steering: calmMotion ? 'relaxed' : 'balanced', gear: 'skis', gates: false, crowd: 'none', headlamp: true, outside: false, time: 'midday', weather: 'clear', quality: 'auto' };
 const STORE = 'ridge-run';
 const SHORTEST = 100; // metres
 const BRIGHTER = { morning: 1.6 }; // set by eye: most of the run is still in shade at 8:30
@@ -57,7 +58,7 @@ function readStore(tier, runs) {
     const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
     const settings = { ...DEFAULTS };
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
-    for (const k of ['ski', 'lean', 'grain', 'sound', 'tilt', 'headlamp', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
+    for (const k of ['ski', 'guide', 'lean', 'grain', 'sound', 'tilt', 'headlamp', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
     if (['morning', 'midday', 'sunset', 'night'].includes(saved.time)) settings.time = saved.time;
     if (Object.hasOwn(LEVELS, saved.crowd)) settings.crowd = saved.crowd;
@@ -375,8 +376,9 @@ async function main() {
   let courseLong = 0; // metres of path it runs down
   let touching; // finds anything solid near a spot, made on first use
   const solid = () => {
+    if (touching) return touching; // asked for at thousands of spots at a time, and listing what is there is slow
     const { posts, boxes } = scene.obstacles;
-    return (touching ??= solids(forest, posts, boxes));
+    return (touching = solids(forest, posts, boxes));
   };
   const open = (x, z) => forest.topAt(x, z) < 0.3 && !solid()(x, z).length && !scene.inPark(x, z);
   /** The gates down a line of points, and how long that line is. */
@@ -762,6 +764,11 @@ async function main() {
   const told = new Set();
   function tellSnow() {
     if (race || flashing > 0 || free.speed < 4 || free.air || free.fallen) return;
+    if (free.bite < 0.8 && free.skid > 1.5 && !told.has('loose')) {
+      told.add('loose');
+      [flash, flashing] = ['Your edges let go. Ease off, then turn again.', 3];
+      return;
+    }
     const met = SNOWS.find(([what, much]) => !told.has(what) && free.under[what] > much);
     if (!met) return;
     told.add(met[0]);
@@ -809,7 +816,7 @@ async function main() {
   function body() {
     if (!steering) return { x: pose.x, z: pose.z, feet: height(pose.x, pose.z), heading: pose.heading, going: pose.heading, board: boarding(), speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) * (skied ? 0.7 : 0.3) };
     const { x, z, y, heading, speed, edge, skid, air, lying, side, vx, vz } = free;
-    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, holds: free.holds, board: boarding(), s: ride.s, ...free.under };
+    return { x, z, feet: y, heading, going: speed > 2 ? Math.atan2(vx, -vz) : heading, speed: playing ? speed : 0, edge, skid: playing ? skid : 0, air, lying: lying * side, brake: free.fallen || air ? 0 : controls().brake, grab: free.grab, holds: free.holds, board: boarding(), s: ride.s, set: free.set, light: free.lightness, ...free.under };
   }
 
   // ---- The replay ----
@@ -1169,7 +1176,7 @@ async function main() {
     if (aloft) return null;
     if (replay) return { ...replay.now, outside: true };
     if (outside > 0.3) return { ...body(), outside: true };
-    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab, holds: free.holds, brake: free.fallen || free.air ? 0 : controls().brake, board: boarding(), ...free.under };
+    if (steering) return { x: free.x, z: free.z, heading: free.heading, speed: playing ? free.speed : 0, edge: free.edge, skid: playing ? free.skid : 0, air: free.air, feet: free.y, lying: free.lying * free.side, grab: free.grab, holds: free.holds, brake: free.fallen || free.air ? 0 : controls().brake, board: boarding(), set: free.set, ...free.under };
     if (!skied || handBack > 0) return null;
     return { x: pose.x, z: pose.z, heading: pose.heading, faces: pose.yaw - look.yaw, board: boarding(), speed: playing ? ride.v : 0, edge: clamp(path.at(ride.s, feel).roll / HARD_TURN, -1, 1) };
   };
@@ -1431,7 +1438,9 @@ async function main() {
       return points;
     }
     const drop = draft.ground[0] - draft.ground.at(-1);
-    const facts = `${km(draft.length)} long, ${drop >= 0 ? 'drops' : 'climbs'} ${metres(Math.abs(drop))}.`;
+    const steep = steepness(draft.ground, draft.length);
+    const rated = !tracing && !traced && { green: 'Easier', blue: 'More difficult', black: 'Most difficult' }[run.colour];
+    const facts = `${rated ? `${rated}, ` : ''}${km(draft.length)} long, ${drop >= 0 ? 'drops' : 'climbs'} ${metres(Math.abs(drop))}.${long && drop > 0 ? ` ${Math.round(steep.average)}° steep on average, ${Math.round(steep.steepest)}° at its steepest.` : ''}`;
     $('map-says').textContent = !long ? 'Keep going: a ride needs at least 100 m.'
       : drop < 0 ? `${facts} It ends higher than it starts.`
       : tracing ? `${facts} Drag any point to move it.` : facts;
@@ -1590,9 +1599,29 @@ async function main() {
     $('open-settings').setAttribute('aria-expanded', String(!$('settings').hidden));
   };
   $('open-settings').addEventListener('click', toggleSettings);
+  let guide; // names what is in view; its list is fetched the first time it is wanted
+  const callGuide = async () => {
+    if (guide !== undefined) return;
+    guide = null;
+    $('guide-says').textContent = '';
+    try {
+      guide = new Guide($('names'), gather(await fetchList('places'), lifts, terrain.meta.lake, height), height, SMALL);
+    } catch (error) {
+      console.error(error);
+      guide = undefined;
+      settings.guide = $('guide').checked = false;
+      $('guide-says').textContent = "The names didn't load. Check your connection, then try again.";
+      if ($('settings').hidden) toggleSettings(); // where that is said
+      save();
+    }
+  };
+  const topAt = (x, z) => forest.topAt(x, z);
   const applySettings = () => {
     $('speed').value = settings.speed;
     $('speed-value').textContent = `${settings.speed} km/h`;
+    $('guide').checked = settings.guide;
+    if (settings.guide) callGuide();
+    else guide?.hide();
     $('lean').checked = settings.lean;
     $('grain').checked = settings.grain;
     $('ski').checked = settings.ski;
@@ -1640,7 +1669,7 @@ async function main() {
   });
   for (const kind of ['touchend', 'click']) addEventListener(kind, () => canTilt && settings.tilt && !sensor.listening && !sensor.asking && listen());
   $('settings').addEventListener('input', () => {
-    settings = { ...settings, steering: $('steering').value, gear: $('gear').value, speed: Number($('speed').value), lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, crowd: $('crowd').value, headlamp: $('headlamp').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
+    settings = { ...settings, steering: $('steering').value, gear: $('gear').value, speed: Number($('speed').value), guide: $('guide').checked, lean: $('lean').checked, grain: $('grain').checked, ski: $('ski').checked, sound: $('sound').checked, tilt: $('tilt').checked, crowd: $('crowd').value, headlamp: $('headlamp').checked, time: $('time').value, weather: $('weather').value, quality: $('quality').value };
     applySettings();
     save();
     if (settings.crowd !== 'none') level = settings.crowd;
@@ -1723,6 +1752,11 @@ async function main() {
     else if (e.key.toLowerCase() === 'r') e.repeat || startAgain();
     else if ('1234'.includes(e.key) && !replay && !aloft) setMode(modeButtons[e.key - 1].dataset.mode);
     else if (e.key.toLowerCase() === 'v') setOutside();
+    else if (e.key.toLowerCase() === 'n') {
+      settings.guide = !settings.guide;
+      applySettings();
+      save();
+    }
     else if (e.key.toLowerCase() === 'l' && hour === 'night') {
       settings.headlamp = !settings.headlamp;
       applySettings();
@@ -1791,11 +1825,13 @@ async function main() {
     scene.headlamp = headlamp();
     scene.render(seen, still ? 0 : dt, own(), haunting(), rivals && !replay ? rivals.bodies(height, playing ? dt : 0) : []);
     const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
-    const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.7 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
+    const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.5 + free.set * 0.3 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
     sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing ? 1 : scene.clouds.blow * 3, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0, (replay ? replay.now : steering ? free.under : 0).deep, (replay ? replay.now : steering ? free.under : 0).ice);
     // White all round, in snow or in fog, needs dark words.
     const white = scene.snowing || scene.clouds.foggy(seen.y) > (whitish ? 0.3 : 0.45);
-    if (white !== whitish) $('ui').classList.toggle('snowing', (whitish = white));
+    if (white !== whitish) for (const id of ['ui', 'names']) $(id).classList.toggle('snowing', white);
+    whitish = white;
+    if (guide && settings.guide) guide.follow(dt, seen, { matrix: scene.matrix, width: innerWidth, height: innerHeight, curve: EARTH_CURVE, murk: (y) => scene.clouds.foggy(y), snowing: scene.snowing }, topAt);
     showPlace();
   };
   let whitish = false;

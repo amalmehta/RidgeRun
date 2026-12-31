@@ -54,9 +54,11 @@ src/
   sound.js            wind, skis, thumps and gates, made as they play
   sharpness.js        pixels drawn, to stay smooth
   map.js              trail map, choosing runs and tracing
+  guide.js            names the peaks, lake, towns and lifts in view
   style.css
 tools/
   build_terrain.py    USGS and OpenStreetMap to public/data
+  build_places.py     names of peaks and towns to public/data
   build_trees.py      finds each tree in the lidar points
   build_lifts.py      lift towers and their heights to public/data
   build_town.py       buildings and roads to public/data

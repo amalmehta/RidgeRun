@@ -52,6 +52,16 @@ button.main { background: var(--blue); color: var(--on-blue); border-color: tran
 button.main:active:enabled { background: color-mix(in srgb, var(--blue), var(--ink) 26%); }
 button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; vertical-align: -4px; margin-right: 5px; }
 
+/* The guide's names stand on stems over what they name. */
+#names { position: fixed; inset: 0; overflow: hidden; pointer-events: none; color: #fff; text-shadow: 0 0 3px rgb(10 35 70 / .9), 0 1px 7px rgb(10 35 70 / .8); }
+#names > div { position: absolute; left: 0; top: 0; display: grid; justify-items: center; white-space: nowrap; line-height: 1.15; opacity: 0; transition: opacity .35s; }
+#names > .there { opacity: 1; }
+#names b { font-size: 16px; font-weight: 650; }
+#names span { font-size: 13px; font-variant-numeric: tabular-nums; }
+#names > div::after { content: ''; width: 1.5px; height: var(--stem, 14px); margin-top: 1px; background: currentColor; box-shadow: 0 0 4px rgb(10 35 70 / .7); }
+#names.snowing { color: #1b2733; text-shadow: 0 0 4px #fff, 0 0 8px rgb(255 255 255 / .8); }
+#names.snowing > div::after { box-shadow: none; }
+
 #ui { transition: opacity .6s; pointer-events: none; position: fixed; inset: 0; }
 #ui.resting { opacity: 0; }
 #ui > * { pointer-events: auto; position: absolute; }
@@ -111,6 +121,8 @@ nav { right: var(--right); top: var(--top); display: flex; gap: 8px; }
 #settings h2 { font-size: 18px; }
 #settings label { display: block; }
 #settings label output { float: right; color: var(--quiet); }
+#guide-says { font-size: 15px; }
+#guide-says:empty { display: none; }
 #settings label #tilt-says { float: none; display: block; }
 #tilt-says:empty { display: none !important; }
 #settings input[type='range'], #settings select { width: 100%; margin-top: 5px; accent-color: var(--blue); }
@@ -188,7 +200,7 @@ progress { width: 190px; height: 5px; accent-color: #1f5fae; }
 @media (max-height: 480px) {
   #settings { max-height: calc(100% - var(--top) - var(--bottom) - 52px); z-index: 1; }
   #map-bar { padding: 6px 8px 6px 14px; }
-  #race { left: auto; right: var(--right); top: calc(var(--top) + 48px); transform: none; max-width: 240px; padding: 4px 10px 3px; text-align: right; }
+  #race { top: var(--top); max-width: calc(100% - var(--left) - var(--right) - 380px); padding: 4px 10px 3px; } /* between the heading and the buttons */
   #clock { font-size: 22px; }
   #speed-now { font-size: 24px; }
   #coach { max-width: 24ch; }

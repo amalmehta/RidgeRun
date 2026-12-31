@@ -50,7 +50,9 @@ test('braking scrapes the snow, powder leaves its depth, and a race starts on cl
   const how = (m) => [...m.how.rows.values()].at(-1);
   assert.equal(how(ski(marks(), {}))[3], 0);
   assert.ok(how(ski(marks(), { brake: 1 }))[3] > 0.6);
-  assert.equal([...ski(marks(), { deep: 0.8 }).from.rows.values()].at(-1)[3], 0.8);
+  const sunk = (how) => [...ski(marks(), how).from.rows.values()].at(-1)[3];
+  assert.ok(Math.abs(sunk({ deep: 0.8, set: 1 }) - 0.8) < 1e-9);
+  assert.ok(sunk({ deep: 0.8 }) < 0.6 && sunk({ deep: 0.8 }) > 0.5, 'less where no turn presses it down');
   const m = ski(marks(), {});
   const array = new Float32Array(8).fill(5);
   const sent = [];

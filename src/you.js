@@ -57,7 +57,7 @@ export class You {
     this.group.visible = Boolean(body) && seen;
     if (!body) return;
     const { heightAt } = this;
-    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, holds = 1, going = heading, board = false } = body;
+    const { x, z, heading, speed, edge, feet, air = 0, lying = 0, brake = 0, grab = 0, holds = 1, going = heading, board = false, set = 0, light = 0 } = body;
     this.sorts.forEach((sort, k) => (sort.visible = board === Boolean(k)));
     this.brake += (brake - this.brake) * Math.min(1, dt * 6);
     const slip = board ? this.brake * BROADSIDE : 0;
@@ -68,7 +68,7 @@ export class You {
     const lofted = air > 0.15;
     // Every movement runs into the next: nothing about the pose jumps.
     const toward = (from, to, rate) => from + (to - from) * (rate === Infinity ? 1 : Math.min(1, dt * rate));
-    this.bank = toward(this.bank, Math.atan(edge * 0.75) * moving * (lofted ? 0.25 : 1), 11);
+    this.bank = toward(this.bank, Math.atan(edge * (0.66 + 0.22 * set)) * moving * (lofted ? 0.25 : 1), 11);
     const { bank } = this;
     // The shoulders stay behind as the skis come round.
     this.off += (bank * 1.6 - this.off) * Math.min(1, dt * 3);
@@ -89,7 +89,7 @@ export class You {
     const across = flat ? Math.atan2(heightAt(x - dz * 1.25, z + dx * 1.25) - heightAt(x + dz * 1.25, z - dx * 1.25), 2) : 0;
     this.pose[0].value.set(x, (air > 0 ? Math.max(feet, (front + back) / 2) : (front + back) / 2) - 0.1 * flat, z, faces);
     this.pose[1].value.set(nose + up, (bank + tilt + over + slip * 0.16 * moving) * upright + (lying * Math.PI) / 2 - across * flat, LOOKS, 1);
-    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35) * upright, board ? 0 : this.brake * 0.12 * (1 - Math.abs(edge)) * upright, (board ? slip * 0.45 : this.off * 0.55) * upright, board ? 0 : this.sway);
+    this.pose[2].value.set((0.14 + 0.24 * moving + Math.abs(bank) * 0.8 + this.brake * 0.3 + this.tuck * 0.35 + grab * 0.35 + (set * 0.1 - light * 0.16) * moving) * upright, board ? 0 : this.brake * 0.12 * (1 - Math.abs(edge)) * upright, (board ? slip * 0.45 : this.off * 0.55) * upright, board ? 0 : this.sway);
     this.grab.value = grab * upright;
     const [place, stance, style] = this.pose.map((p) => p.value.toArray());
     shadows?.put(place, stance, style, { grab: grab * upright, board, own: true });
