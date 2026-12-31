@@ -63,6 +63,12 @@ export function joinUp(trails, lifts, inset, heightAt) {
 
 const allows = (limit, { colour }) => LIMITS.indexOf(colour) <= LIMITS.indexOf(limit);
 
+/** Spots to choose from by name, { name, at: [x, z] }: both ends of each lift and of each run. runs: from listRuns(). */
+export const spotsOf = (lifts, runs) => [
+  ...lifts.flatMap(({ name, ends: [bottom, top] }) => [{ name: `Top of ${name}`, at: top }, { name: `Bottom of ${name}`, at: bottom }]),
+  ...runs.flatMap(({ name, line }) => [{ name: `Top of ${name}`, at: line[0] }, { name: `Bottom of ${name}`, at: line.at(-1) }]),
+];
+
 /** The place on the mountain nearest a spot that runs no harder than `limit`, or lifts, lead to. */
 export function placeNear(places, [x, z], limit) {
   let [found, closest] = [null, Infinity];
@@ -136,7 +142,6 @@ export function planTrip(places, start, finish, limit) {
     if (length < SHORTEST || drop < length * LEVEL) return;
     const runs = [];
     for (const { run: name, colour } of spots) {
-      if (name === null) continue;
       if (runs.at(-1)?.name !== name || runs.at(-1).colour !== colour) runs.push({ name, colour, long: 0 });
       runs.at(-1).long += EVERY;
     }
@@ -148,7 +153,7 @@ export function planTrip(places, start, finish, limit) {
       ski();
       parts.push({ lift: lift.name, length: lift.length });
     }
-    skied.push(place);
+    if (place.run !== null) skied.push(place); // the way over to a lift, or from it, may leave the detailed snow or climb, so it isn't skied
   }
   ski();
   return parts.length ? { from: way[0].place, to: way.at(-1).place, parts } : null;
@@ -156,7 +161,7 @@ export function planTrip(places, start, finish, limit) {
 
 const joined = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
 /** The runs of one part in words. Those without a name are only spoken of where there is no other. */
-export const runsIn = ({ runs }) => joined([...new Set(runs.map((r) => r.name).filter(Boolean))]) ?? `a ${runs[0].colour} run without a name`;
+const runsIn = ({ runs }) => joined([...new Set(runs.map((r) => r.name).filter(Boolean))]) ?? `a ${runs[0].colour} run without a name`;
 /** The whole trip in words. */
 export function tell(parts) {
   const words = parts.map((p) => (p.lift ? `${p.lift} up` : runsIn(p))).join(', then ');

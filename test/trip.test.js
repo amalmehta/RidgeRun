@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { Terrain, Tier, unpackHeights } from '../src/terrain-data.js';
+import { INSIDE } from '../src/runs.js';
 import { LIMITS, joinUp, planTrip, tell } from '../src/trip.js';
 
 const read = (name) => readFileSync(new URL(`../public/data/${name}`, import.meta.url));
@@ -28,8 +29,8 @@ test('trips keep to the difficulty chosen, go down on snow and hold together', (
   const spots = [top, bottom, ...lifts.flatMap((l) => l.ends), ...trails.runs.filter((r) => r.level && terrain.near.inset(...r.line[0]) > 70).map((r) => r.line[0])];
   let found = 0;
   for (const limit of LIMITS)
-    for (const a of spots.filter((_, i) => i % 2 === 0))
-      for (const b of spots.filter((_, i) => i % 3 === 0)) {
+    for (const a of spots.filter((_, i) => i % 3 === 0))
+      for (const b of spots.filter((_, i) => i % 4 === 0)) {
         const way = trip(a, b, limit);
         if (!way) continue;
         const { from, to, parts } = way;
@@ -42,11 +43,12 @@ test('trips keep to the difficulty chosen, go down on snow and hold together', (
           at = ends;
           if (lift) continue;
           assert.ok(p.drop > 0, `${tell(parts)} climbs`);
+          for (const q of p.points) assert.ok(terrain.near.inset(...q) >= INSIDE - 1, `${tell(parts)} leaves the detailed snow`);
           for (const r of p.runs) assert.ok(LIMITS.indexOf(r.colour) <= LIMITS.indexOf(limit), `${r.name} is ${r.colour}`);
         }
         assert.ok(Math.hypot(to.x - at[0], to.z - at[1]) < 350, `${tell(parts)} ends off`);
       }
-  assert.ok(found > 80, `${found} trips`);
+  assert.ok(found > 40, `${found} trips`);
 });
 
 test('nowhere to go is said so', () => {

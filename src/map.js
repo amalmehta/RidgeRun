@@ -169,7 +169,12 @@ export class TrailMap {
       this.hover = null;
       if (press.grabbed >= 0) {
         this.points[press.grabbed] = this.toGround(x, y);
-        this.changed();
+        // Finding a trip takes a moment, so once a picture is often enough.
+        if (!this.planning) this.changed();
+        else this.due ??= requestAnimationFrame(() => {
+          this.due = null;
+          if (this.planning) this.changed();
+        });
       } else {
         this.left = press.left - (x - press.x) / this.scale;
         this.top = press.top - (y - press.y) / this.scale;

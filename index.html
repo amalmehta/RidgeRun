@@ -167,7 +167,7 @@
     </aside>
 
     <section id="map" hidden aria-label="Trail map">
-      <canvas id="map-canvas" aria-label="Map of the runs. Click a run to choose it, or trace a path and click to place its points."></canvas>
+      <canvas id="map-canvas" aria-label="Map of the runs. Click a run to choose it, trace a path and click to place its points, or plan a trip and click its start and finish."></canvas>
       <div id="map-bar">
         <p id="map-says" role="status"></p>
         <div>
@@ -176,6 +176,8 @@
           <button id="use-mapped" type="button">Cancel</button>
           <button id="trace" type="button">Trace a new path</button>
           <button id="plan" type="button">Plan a trip</button>
+          <select id="from" aria-label="Where the trip starts" hidden></select>
+          <select id="to" aria-label="Where the trip finishes" hidden></select>
           <select id="limit" aria-label="How hard the trip may be" hidden>
             <option value="green">Only green runs</option>
             <option value="blue" selected>Up to blue runs</option>
