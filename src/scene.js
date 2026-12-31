@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, abs, acos, attribute, cameraPosition, clamp, dFdx, dFdy, dot, exp, float, floor, fract, int, ivec2, max, min, mix,
   normalize, output, positionGeometry, positionWorldDirection, pow, sRGBTransferOETF, select, sin, smoothstep, sqrt, texture, textureLoad, uniform,
-  toneMapping, uniformArray, varying, vec2, vec3, vec4,
+  uniformArray, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { BELT, BELT_FADE, COVER_STEP } from './cover.js';
 import { buildLodges, findLodges } from './lodge.js';
@@ -22,6 +22,7 @@ import { Groomer, KEEP_OFF } from './groomer.js';
 import { RIVALS } from './rivals.js';
 import { Shadows } from './shadows.js';
 import { Snow } from './snow.js';
+import { onFilm } from './tone.js';
 import { Wild } from './wild.js';
 import { DIMMER, Night, buildLights, moonlit, townLights } from './night.js';
 import { FEATHER } from './terrain-data.js';
@@ -34,10 +35,10 @@ import { Blocked } from './blocked.js';
 
 const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue light clean snow reflects
 const ICE = [0.71, 0.78, 0.84]; // approximate: old, scraped snow ice
-const FOREST = [0.075, 0.095, 0.078]; // approximate: dark needles with some snow, averaged
+const FOREST = [0.088, 0.095, 0.074]; // approximate: dark needles with some snow, averaged; hue set against photographs
 const ROAD = [0.13, 0.13, 0.135]; // approximate: ploughed, wet, partly snowed over
 const LAKE_GLOW = [0.34, 0.47, 0.42]; // share of the town's light that comes back off the lake. Set by eye.
-const DEEP_WATER = [0.004, 0.03, 0.075]; // approximate: deep, very clear water seen from above
+const DEEP_WATER = [0.005, 0.022, 0.05]; // approximate: deep, very clear water seen from above, set against photographs from the ridge
 const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps its shape
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
 export const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
@@ -67,7 +68,7 @@ function heightTexture({ width, height }) {
 }
 
 /** What the usual last pass does to light, for one material. */
-const screenColour = (light, exposure) => vec4(sRGBTransferOETF(toneMapping(THREE.NeutralToneMapping, exposure, light.rgb).clamp(0, 1)), light.a);
+const screenColour = (light, exposure) => vec4(sRGBTransferOETF(onFilm(light.rgb, exposure).clamp(0, 1)), light.a);
 
 /** Smooths a texture and gives it smaller copies. One without its data yet stays blank until fill(). */
 function filtered(t) {
@@ -172,7 +173,10 @@ export class RidgeScene {
     // Settled before init(), which only asks for smooth edges on the screen itself if it is to be drawn on directly.
     this.direct = !adapter;
     if (this.direct) this.renderer.outputColorSpace = THREE.ColorManagement.workingColorSpace; // see onScreen()
-    else this.renderer.toneMapping = THREE.NeutralToneMapping;
+    else {
+      this.renderer.library.addToneMapping(onFilm, THREE.CustomToneMapping);
+      this.renderer.toneMapping = THREE.CustomToneMapping;
+    }
     this.reach = this.small ? 0.6 : this.direct ? 0.8 : 1; // how far off trees are drawn in full
     await this.renderer.init();
     const stop = this.renderer.onDeviceLost.bind(this.renderer);
@@ -369,6 +373,7 @@ export class RidgeScene {
       }
       await breathe();
     }
+    while (!this.gone && !this.clouds.draw()) await breathe();
   }
 
   /** The last touches, once everything that is always there is in. */
@@ -404,7 +409,7 @@ export class RidgeScene {
     const clearness = uniform(1); // 0 while it snows
     const settled = uniform(0); // how much new snow lies on things
     const { clouds } = this;
-    clouds.build({ toSun, daylight, small: this.small });
+    clouds.build({ toSun, daylight, sunlight, small: this.small });
     const softColours = uniformArray(Array.from({ length: 9 }, () => new THREE.Vector3()), 'vec3');
 
     const skyColour = Fn(([direction, elevation]) => {
@@ -446,12 +451,16 @@ export class RidgeScene {
       // The glare of a real lens or eye round the sun, set by eye.
       const halo = exp(from.mul(-55)).mul(0.13).add(exp(from.mul(-12)).mul(0.03)).mul(glare);
       const sky = vec4(skyColour(d, d.y.clamp(-1, 1).asin()).add(sunlight.mul(disc.mul(60).mul(clearness).add(halo))), 1).toVar();
-      If(this.night.on.greaterThan(0), () => {
+      const over = vec4(0).toVar();
+      If(clouds.there.greaterThan(0).and(d.y.greaterThan(0.03)), () => {
+        over.assign(clouds.overhead(d));
+      });
+      // No star shows through cloud.
+      If(this.night.on.greaterThan(0).and(over.a.lessThan(0.9)).and(d.y.greaterThan(0)), () => {
         const veiled = smoothstep(0.35, 0.05, from).oneMinus(); // the moon outshines the stars round it
         sky.rgb.addAssign(this.night.stars(d).mul(this.night.lamp).mul(clearness).mul(veiled));
       });
       If(clouds.there.greaterThan(0), () => {
-        const over = clouds.overhead(d).toVar();
         sky.rgb.assign(mix(clouds.white, mix(sky.rgb, over.rgb, over.a), clouds.above(d)));
       });
       return this.direct ? screenColour(sky, this.exposure) : sky;

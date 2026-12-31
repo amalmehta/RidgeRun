@@ -4,13 +4,17 @@ import * as THREE from 'three/webgpu';
 import { Fn, If, abs, cameraPosition, clamp, exp, float, log2, max, min, mix, select, smoothstep, texture, uniform, vec4 } from 'three/tsl';
 
 const HIGH = 4300; // metres above the sea; about 1400 over the top of the run
-const DEEP = 560; // metres from a cloud's flat foot to its highest top
-const SLICES = 5; // looks taken through that depth, so that clouds have sides
-const FEWER = 2; // on a phone, where sky fills most of an upright screen and each look costs more
-const DOMES = 0.17; // how much lumpier the map must be for there still to be cloud at the very top
-const WISPS = [1.5, 620, 210]; // how far fog's top rises and falls, as a share of its depth, over how many metres, and over how many in finer wisps
+const DEEP = 700; // metres from a cloud's flat foot to its highest top
+const LOOKS = 8; // taken through that depth, to find where a sight line enters a cloud
+const FEWER = 3; // on a phone, where sky fills most of an upright screen and each look costs more
+const DOMES = 0.3; // how much higher the map must be for there still to be cloud at the very top
+const SUNWARD = 110; // metres toward the sun at which a heap is felt for, to tell its bright side from its shaded one
+const WISPS = [1.9, 620]; // how far fog's top rises and falls, as a share of its depth, and over how many metres; finer wisps lie on those
 const TILE = 7000; // metres of sky one map covers before it repeats
-const SIZE = 256; // dots along it
+const SIZE = 384; // dots along it
+const HEAPS = [[8, 0.5], [17, 0.3]]; // how many rounded heaps lie along it, and how high they stand; large ones carry smaller ones
+const KNOBS = [[39, 0.65], [83, 0.35]]; // the same for the smallest, which are too small to follow through a cloud's depth and are only laid on its face
+const KNOBBLY = 0.2; // how far those stand out
 const DRIFTS = 14; // metres per second
 const DARK = 0.8; // how much of the sun the thickest cloud stops
 const FOG = 3.9 / 130; // the share of light lost per metre where it is thickest: one sees about 130 m there
@@ -25,6 +29,8 @@ const ease = (a, b, x) => {
 
 /** How cloudy the sky is at a time in seconds, 0 to 1. */
 export const cloudyAt = (t) => 0.5 + 0.2 * Math.sin(t / 47) + 0.12 * Math.sin(t / 19 + 2);
+/** How high the map must be then for there to be cloud, 0 to 1. */
+export const leastAt = (t) => 0.84 - 0.68 * cloudyAt(t);
 /** How hard it blows, 0 to 1, for a spot standing `above` metres over the land 120 m around it. */
 export const windAt = (t, above) => (0.12 + 0.88 * ease(1, 13, above)) * (0.55 + 0.3 * Math.sin(t / 5.3) + 0.15 * Math.sin(t / 1.9 + 1));
 /** Where a bank of fog lies for a run between two heights: its middle and how deep it is, in metres. */
@@ -36,25 +42,78 @@ export function fogBetween(a, b, far, { middle, deep }) {
   return far * (Math.abs(q - p) < 0.02 ? 1 - Math.tanh((p + q) / 2) ** 2 : (Math.tanh(q) - Math.tanh(p)) / (q - p));
 }
 
-/** Soft lumps, the same at opposite edges, 0 to 255. */
-function lumps() {
-  let seed = 23;
-  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const sum = new Float32Array(SIZE * SIZE);
+/** Numbers from 0 to 1 that are the same each time. */
+function chances(seed) {
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+
+/** Soft lumps, the same at opposite edges, 0 to 1. finest: how many of the smallest lie along the map. */
+function* lumps(size, finest, random) {
+  const sum = new Float32Array(size * size);
   let most = 0;
-  for (let cells = 4, strong = 1; cells <= 64; cells *= 2, strong *= 0.5) {
+  for (let cells = 4, strong = 1; cells <= finest; cells *= 2, strong *= 0.5) {
     const lattice = Float32Array.from({ length: cells * cells }, random);
-    const at = (i, j) => lattice[(j % cells) * cells + (i % cells)];
     most += strong;
-    for (let j = 0; j < SIZE; j++)
-      for (let i = 0; i < SIZE; i++) {
-        const [u, v] = [(i * cells) / SIZE, (j * cells) / SIZE];
-        const [a, b] = [Math.floor(u), Math.floor(v)];
-        const [x, y] = [ease(0, 1, u - a), ease(0, 1, v - b)];
-        sum[j * SIZE + i] += strong * ((at(a, b) * (1 - x) + at(a + 1, b) * x) * (1 - y) + (at(a, b + 1) * (1 - x) + at(a + 1, b + 1) * x) * y);
+    // The same steps along each row, so they are worked out once.
+    const steps = Array.from({ length: size }, (_, i) => [Math.floor((i * cells) / size), ease(0, 1, ((i * cells) / size) % 1)]);
+    const line = new Float32Array(cells + 1);
+    for (let j = 0; j < size; j++) {
+      const [b, y] = steps[j];
+      for (let a = 0; a <= cells; a++) line[a] = lattice[b * cells + (a % cells)] * (1 - y) + lattice[((b + 1) % cells) * cells + (a % cells)] * y;
+      for (let i = 0; i < size; i++) {
+        const [a, x] = steps[i];
+        sum[j * size + i] += strong * (line[a] * (1 - x) + line[a + 1] * x);
       }
+    }
+    yield;
   }
-  return Uint8Array.from(sum, (v) => (v / most) * 255);
+  return sum.map((v) => v / most);
+}
+
+/** Rounded heaps side by side with creases between them, the same at opposite edges, 0 to 1. */
+function* heaps(size, cells, random) {
+  const out = new Float32Array(size * size);
+  const wide = size / cells;
+  // Heap by heap rather than dot by dot, as each only reaches as far as the next cell.
+  for (let b = 0; b < cells; b++) {
+    for (let a = 0; a < cells; a++) {
+      const [x, y] = [(a + random()) * wide, (b + random()) * wide];
+      for (let j = Math.ceil(y - wide); j < y + wide; j++) {
+        const down = ((j - y) / wide) ** 2;
+        const row = ((j + size) % size) * size;
+        for (let i = Math.ceil(x - wide); i < x + wide; i++) {
+          const high = 1 - down - ((i - x) / wide) ** 2;
+          const k = row + ((i + size) % size);
+          if (high > out[k]) out[k] = high;
+        }
+      }
+    }
+    if (b % Math.ceil(cells / 8) === 0) yield;
+  }
+  return out;
+}
+
+/** The clouds' map, four numbers a dot, 0 to 255: how high cloud is piled there, soft lumps for the top of the fog, the smallest heaps, and nothing. It takes a while,
+ * so it stops for breath: each next() does a little more, and the last returns the map. */
+export function* cloudMap(size = SIZE) {
+  const random = chances(23);
+  const soft = yield* lumps(size, 64, random);
+  const broad = yield* lumps(size, 8, random);
+  const piled = broad.map((v) => v * 1.15 - 0.36);
+  for (const [cells, high] of HEAPS) {
+    const heap = yield* heaps(size, cells, random);
+    // Small heaps only stand on what is already piled up, so that the sky between clouds is clear.
+    for (let k = 0; k < piled.length; k++) piled[k] += high * (heap[k] - 0.6) * ease(0, 0.35, piled[k]) + (cells === HEAPS[0][0] ? high * (heap[k] - 0.5) * 0.8 : 0);
+  }
+  const knobs = [];
+  for (const [cells] of KNOBS) knobs.push(yield* heaps(size, cells, random));
+  const data = new Uint8Array(size * size * 4);
+  for (let k = 0; k < piled.length; k++) {
+    data[k * 4] = Math.min(255, Math.max(0, piled[k] * 255));
+    data[k * 4 + 1] = soft[k] * 255;
+    data[k * 4 + 2] = (knobs[0][k] * KNOBS[0][1] + knobs[1][k] * KNOBS[1][1]) * 255;
+  }
+  return data;
 }
 
 export class Clouds {
@@ -62,37 +121,30 @@ export class Clouds {
   constructor(wind) {
     Object.assign(this, { wind, on: false, now: 0, blow: 0, bank: bankFor(2700, 3000) });
     this.there = uniform(0); // 1 in this weather, 0 in any other
-    this.least = uniform(1); // how lumpy the map must be for there to be cloud
+    this.least = uniform(1); // how high the map must be for there to be cloud
     this.shift = uniform(new THREE.Vector2()); // how far they have come
     this.creep = uniform(new THREE.Vector2()); // and how far the fog has, which is slower
     this.fog = uniform(new THREE.Vector3(2850, 20, 0)); // the height of its middle, how deep, how thick
     // Blank until it is first wanted, as it takes a moment to work out.
-    this.map = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
+    this.map = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
     this.map.wrapS = this.map.wrapT = THREE.RepeatWrapping;
     this.map.magFilter = THREE.LinearFilter;
     this.map.minFilter = THREE.LinearMipmapLinearFilter;
     this.map.generateMipmaps = true;
   }
 
-  /** The nodes the scene's materials share. toSun, daylight: as in scene.js. small: on a phone or tablet. */
-  build({ toSun, daylight, small }) {
-    const slices = small ? FEWER : SLICES;
+  /** The nodes the scene's materials share. toSun, daylight, sunlight: as in scene.js. small: on a phone or tablet. */
+  build({ toSun, daylight, sunlight, small }) {
+    const looks = small ? FEWER : LOOKS;
     const level = (y) => y.sub(this.fog.x).div(this.fog.y);
     const tanh = (x) => {
       const e = exp(clamp(x, -8, 8).mul(2));
       return e.sub(1).div(e.add(1));
     };
-    const lumpy = (xz, blur) => {
-      const at = xz.sub(this.shift).div(TILE);
-      return texture(this.map, at).level(blur).r.add(texture(this.map, at.mul(4.3)).level(blur.add(2)).r.sub(0.5).mul(0.16));
-    };
-    const thickAt = (xz, blur) => smoothstep(this.least, this.least.add(0.2), lumpy(xz, blur));
+    const piled = (xz, blur) => texture(this.map, xz.sub(this.shift).div(TILE)).level(blur).r;
+    const thickAt = (xz, blur) => smoothstep(this.least, this.least.add(0.16), piled(xz, blur));
     /** How much higher or lower the fog lies at a spot than usual, as a share of its depth. It drifts slower than the clouds. */
-    const wisps = (xz) => {
-      const at = xz.sub(this.creep);
-      const [big, small] = [WISPS[1], WISPS[2]].map((wide) => texture(this.map, at.div(wide * 4)).level(0).r.sub(0.5));
-      return big.add(small.mul(0.5)).mul(WISPS[0]);
-    };
+    const wisps = (xz) => texture(this.map, xz.sub(this.creep).div(WISPS[1] * 4)).level(0).g.sub(0.5).mul(WISPS[0]);
     /** The share of light that fog lets through between the eye and a point. */
     this.through = Fn(([point]) => {
       const lets = float(1).toVar();
@@ -124,29 +176,58 @@ export class Clouds {
       });
       return lets;
     });
-    /** The clouds in a direction, and how much they cover: looked through in slices, each a little higher and further off. */
+    /** The clouds in a direction, and how much they cover. Looks are taken along the sight line, each a little higher and further off. */
     this.overhead = Fn(([d]) => {
       const up = max(d.y, 0.02).toVar();
       const far = float(HIGH).sub(cameraPosition.y).div(up).toVar();
       const from = cameraPosition.xz.add(d.xz.mul(far)).toVar();
-      const blur = max(log2(far.mul(4e-5).div(up)), 0).toVar();
-      const deep = min(float(DEEP), up.mul(2600)).toVar(); // low down the slices would drift apart and show
-      // Dark where there is more cloud on the way to the sun, white at the edge that faces it.
-      const behind = thickAt(from.add(toSun.xz.mul(420)), blur.add(1)).toVar();
-      const near = max(d.dot(toSun), 0).pow(24).mul(0.7).toVar();
-      const cover = float(0).toVar();
-      const light = float(0).toVar();
-      for (let k = 0; k < slices; k++) {
-        const high = k / (slices - 1);
-        const need = this.least.add(DOMES * high ** 1.5);
-        const lump = lumpy(from.add(d.xz.div(up).mul(deep.mul(high * (small ? 0.4 : 1)))), blur).toVar(); // two looks far apart would show as two layers
-        const here = smoothstep(need, need.add(0.13), lump).mul(small ? 0.8 : k ? 0.5 : 0.62).mul(cover.oneMinus()).toVar();
-        // The foot is in the cloud's own shade; the tops stand in the sun.
-        const shine = mix(float(0.46), float(1.06), high).sub(behind.mul(0.2 * (1 - high * 0.6))).add(near.mul(smoothstep(need, need.add(0.13), lump).oneMinus()));
-        light.addAssign(here.mul(shine));
-        cover.addAssign(here);
+      const blur = max(log2(far.mul(9e-5).div(up)), 0).toVar();
+      const along = d.xz.div(up).mul(min(float(DEEP), up.mul(small ? 1100 : 2100))).toVar(); // low down the looks would be too far apart
+      const over = (high) => piled(from.add(along.mul(high)), blur).sub(this.least).sub(high.max(0).pow(1.6).mul(DOMES));
+      // How far the cloud's top is over the sight line at each look. Where that passes nothing, the line goes in.
+      const [most, last, before] = [-1, -1, -1].map((v) => float(v).toVar());
+      const [enters, steep, inside, closest] = [1, 1, 0, 0].map((v) => float(v).toVar());
+      const highest = (value, high) => {
+        closest.assign(select(value.greaterThan(most), high, closest));
+        most.assign(max(most, value));
+      };
+      for (let k = 0; k < looks; k++) {
+        const high = float(k / looks);
+        const now = over(high).toVar();
+        // Three looks in a row say how high it gets between them, or its outline would go in steps.
+        if (k > 1) {
+          const peak = before.sub(now).div(before.sub(last.mul(2)).add(now).min(-1e-3).mul(2)).toVar();
+          const between = abs(peak).lessThan(0.5);
+          highest(select(between, last.sub(before.sub(now).mul(peak).mul(0.25)), now), select(between, peak.add(k - 1).div(looks), high));
+        } else highest(now, high);
+        const first = now.greaterThan(0).and(inside.lessThan(0.5));
+        if (k) {
+          steep.assign(select(first, now.sub(last).mul(looks), steep));
+          enters.assign(select(first, high.sub(now.div(steep.max(1e-3))), enters));
+        } else enters.assign(select(first, 0, enters));
+        inside.assign(select(first, 1, inside));
+        before.assign(last);
+        last.assign(now);
       }
-      return vec4(daylight.mul(light.div(max(cover, 0.01)).div(Math.PI)), min(cover.mul(1.06), 0.95).mul(smoothstep(0.03, 0.16, d.y)).mul(this.there));
+      // A straight line between two looks is a little out, which would show as ripples, so look once more where it goes in.
+      If(inside.greaterThan(0.5).and(enters.greaterThan(0)), () => {
+        enters.subAssign(clamp(over(enters).div(steep.max(0.05)), -0.5 / looks, 0.5 / looks));
+      });
+      const high = clamp(select(inside.greaterThan(0.5), enters, closest), 0, 1).toVar();
+      // The heap just sunward of there: higher, and this side is in its shade; lower, and this side faces the sun.
+      const facing = piled(from.add(along.mul(high)).add(toSun.xz.mul(SUNWARD)), blur.add(0.5)).sub(this.least).sub(high.pow(1.6).mul(DOMES)).toVar();
+      const bright = smoothstep(0.16, -0.05, facing).toVar();
+      // Leaning with height, or on an upright side they would be drawn out into stripes.
+      const knob = texture(this.map, from.add(along.mul(high)).add(high.mul(DEEP)).sub(this.shift).div(TILE)).level(blur).b.sub(0.66).toVar();
+      most.addAssign(knob.mul(KNOBBLY));
+      const cover = smoothstep(-0.03, 0.09, most).toVar();
+      const thin = smoothstep(0.2, 0, most).toVar();
+      const near = max(d.dot(toSun), 0).toVar();
+      const rim = near.pow(5).mul(0.35).add(near.pow(40).mul(1.1)).mul(thin); // light that comes through a thin edge
+      const own = mix(float(0.47).add(thin.mul(0.2)), float(0.72), high).add(knob.mul(mix(float(0.12), float(0.4), high)));
+      // What faces the sun takes its colour, which tells at sunrise and sunset.
+      const lit = bright.mul(mix(float(0.2), float(0.42), high)).add(rim);
+      return vec4(daylight.mul(own).add(sunlight.mul(lit)).div(Math.PI), cover.mul(smoothstep(0.03, 0.14, d.y)).mul(this.there));
     });
     /** The share of the sky that fog leaves to be seen in a direction. */
     this.above = (d) => this.through(cameraPosition.add(d.mul(NEAR)));
@@ -158,12 +239,20 @@ export class Clouds {
     this.there.value = on ? 1 : 0;
     this.blow = 0;
     if (!on) this.fog.value.z = 0;
-    else if (this.map.image.width === 1) {
-      this.map.dispose();
-      Object.assign(this.map.image, { data: lumps(), width: SIZE, height: SIZE });
-      this.map.needsUpdate = true;
-    }
+    else while (!this.draw());
     this.step(0, null);
+  }
+
+  /** Draw a little more of the map, so that it is there by the time it is wanted. Whether it is finished. */
+  draw() {
+    if (this.map.image.width > 1) return true;
+    const { done, value } = (this.drawing ??= cloudMap()).next();
+    if (!done) return false;
+    this.drawing = null;
+    this.map.dispose();
+    Object.assign(this.map.image, { data: value, width: SIZE, height: SIZE });
+    this.map.needsUpdate = true;
+    return true;
   }
 
   /** Lay the fog across a run that goes between two heights. */
@@ -177,10 +266,10 @@ export class Clouds {
     const t = (this.now += dt);
     const { middle, deep } = this.bank;
     for (const [axis, k] of [['x', 0], ['y', 1]]) {
-      this.shift.value[axis] = (this.wind[k] * DRIFTS * t) % (TILE * 10); // where both layers of the map repeat
-      this.creep.value[axis] = (this.wind[k] * DRIFTS * 0.2 * t) % (WISPS[1] * WISPS[2] * 0.4); // the same for the fog's
+      this.shift.value[axis] = (this.wind[k] * DRIFTS * t) % TILE; // where the map repeats
+      this.creep.value[axis] = (this.wind[k] * DRIFTS * 0.2 * t) % (WISPS[1] * 4); // the same for the fog's
     }
-    this.least.value = 0.66 - 0.3 * cloudyAt(t);
+    this.least.value = leastAt(t);
     this.fog.value.set(middle + deep * 0.4 * Math.sin(t / 31), deep, FOG * (0.85 + 0.15 * Math.sin(t / 23 + 1)));
     if (!eye) return;
     const around = [[1, 0], [-1, 0], [0, 1], [0, -1]].reduce((sum, [x, z]) => sum + heightAt(eye.x + x * 120, eye.z + z * 120) / 4, 0);

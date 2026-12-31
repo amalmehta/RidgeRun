@@ -10,8 +10,8 @@ import { KINDS, SEGMENTS, sprayTexture, treeShape } from './foliage.js';
 import { BLOCK, DEAD, DEAD_SHADE, SHADE_CELL, SHADE_TOP } from './forest.js';
 import { shadeLodges } from './lodge.js';
 
-const NEEDLES = [0.03, 0.046, 0.027]; // approximate share of light a dark conifer reflects
-const PINE = [0.036, 0.049, 0.026]; // a little yellower
+const NEEDLES = [0.034, 0.046, 0.024]; // approximate share of light a dark conifer reflects; olive rather than green, as in photographs of the ridge
+const PINE = [0.041, 0.05, 0.023]; // a little yellower
 // How see-through a branch is only decides how many of a pixel's samples it covers. Kept in the picture too, it would darken the edges later.
 const SOLID = {
   blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,

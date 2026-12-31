@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bankFor, cloudyAt, fogBetween, windAt } from '../src/clouds.js';
+import { bankFor, cloudMap, cloudyAt, fogBetween, leastAt, windAt } from '../src/clouds.js';
 
 const bank = bankFor(2600, 3000);
 
@@ -26,5 +26,25 @@ test('it blows harder on a ridge than in a hollow, and never past its limits', (
     const [ridge, hollow] = [windAt(t, 20), windAt(t, -10)];
     assert.ok(ridge > hollow && hollow >= 0 && ridge <= 1);
     assert.ok(cloudyAt(t) > 0 && cloudyAt(t) < 1);
+  }
+});
+
+test('the cloud map joins up at its edges, and leaves gaps at every hour', () => {
+  const size = 96;
+  const drawing = cloudMap(size);
+  let step = drawing.next();
+  while (!step.done) step = drawing.next();
+  const map = step.value;
+  const at = (i, j, k) => map[(((j + size) % size) * size + ((i + size) % size)) * 4 + k];
+  // From the last dot across the edge to the first is no bigger a step than anywhere inside.
+  for (const k of [0, 1]) {
+    const jump = (i) => Array.from({ length: size }, (_, j) => Math.abs(at(i, j, k) - at(i - 1, j, k))).reduce((a, b) => a + b) / size;
+    const inside = Math.max(...Array.from({ length: size - 1 }, (_, i) => jump(i + 1)));
+    assert.ok(jump(0) <= inside * 1.05, `layer ${k}: ${jump(0)} against ${inside}`);
+  }
+  for (let t = 0; t < 600; t += 25) {
+    const least = leastAt(t) * 255;
+    const covered = map.filter((v, i) => i % 4 === 0 && v > least).length / (size * size);
+    assert.ok(covered > 0.03 && covered < 0.85, `${covered} of the sky at ${t} s`);
   }
 });
