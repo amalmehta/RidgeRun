@@ -13,6 +13,7 @@ import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes, pisteSize } from '.
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
 import { Gates } from './gates.js';
+import { HIGHEST, Horizons } from './horizon.js';
 import { lakeColour } from './lake.js';
 import { Life } from './life.js';
 import { inPark, layJumps, layRails } from './jumps.js';
@@ -43,6 +44,8 @@ const SKIES = 3; // kept on the graphics card at once
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
 export const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
+const SUN = 0.0047; // radians from the sun's middle to its edge, as in tools/build_terrain.py
+const AT_ONCE = 1.2e6; // spots of the hills' shadows readied in one picture
 const SPROUTS = 1.1; // seconds the trees take to rise when they first appear
 const SETTLES = 150; // seconds of falling snow until everything is covered; far quicker than real snow
 const DETAILED = 800; // metres; beyond this the snow surface is left plain
@@ -246,8 +249,9 @@ export class RidgeScene {
     this.fine.shown.value = 1;
     this.midday.planes[0] = near.sunny;
     this.tree.ranges.clear();
-    if (this.passing) this.letPass(this.passing.day, this.passing.minute);
-    else this.setTime(this.light);
+    if (!this.passing) return this.relight();
+    for (let k = 0; k < near.light.length; k += 4) near.light[k] = near.light[k + 2] = 0; // no hill in the way, for the moment it takes to know
+    this.letPass(this.passing.day, () => this.passing.minute);
   }
 
   /**
@@ -406,8 +410,10 @@ export class RidgeScene {
     const shade = (this.shade = new Shade(tiers[0]));
     const skyways = uniform(new THREE.Vector4(0, 1, 0, 1)); // the bearings of the sun and the moon, each as x and z
     const skyShares = uniform(new THREE.Vector3(1, 0, 0)); // how much of each sky
-    const turning = uniform(0); // how far the hills' shadows have gone from one known time to the next
-    const sunThen = (light) => vec2(mix(light.r, light.b, turning), light.g);
+    const turning = uniform(0); // how far the sun has gone from one bearing with a known horizon to the next
+    const sweeping = uniform(0); // 1 while a day passes: then the light maps hold how high the horizon is, not how much of the sun is seen
+    const height = uniform(0); // the sun's, in radians
+    const sunThen = (light) => vec2(select(sweeping.greaterThan(0), smoothstep(-SUN, SUN, height.sub(mix(light.r, light.b, turning).mul(HIGHEST))), light.r), light.g);
     const sunlight = uniform(new THREE.Vector3());
     const daylight = uniform(new THREE.Vector3()); // all the light on level ground
     const glare = uniform(0); // round a low sun; a midday one is out of view
@@ -483,8 +489,8 @@ export class RidgeScene {
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
-    const lights = tiers.map((t) => filtered(new THREE.DataTexture(null, t.lightWidth, t.lightHeight, THREE.RGBAFormat, THREE.UnsignedByteType))); // the sun's share, the sky's, the sun's at another time
-    this.day = { skyways, skyShares, turning, skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness, settled };
+    const lights = tiers.map((t) => filtered(new THREE.DataTexture(null, t.lightWidth, t.lightHeight, THREE.RGBAFormat, THREE.UnsignedByteType))); // the sun's share, the sky's; for a day that passes the first is the horizon's height instead, and the third that toward another bearing
+    this.day = { skyways, skyShares, turning, sweeping, height, skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness, settled };
     const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
@@ -803,66 +809,143 @@ export class RidgeScene {
    */
   setTime(light) {
     this.light = light;
-    this.passing = null;
+    this.coming = this.passing = null;
+    this.horizons?.stop();
+    this.horizons = null;
+    this.relight();
+  }
+
+  relight() {
+    const { light } = this;
     if (light.night && this.furnished) this.lightUp();
-    this.day.turning.value = 0;
-    this.terrain.tiers.forEach((_, k) => this.fillSun(0, light, k));
+    this.day.sweeping.value = 0;
+    this.terrain.tiers.forEach((_, k) => this.fillSun(light, k));
     this.shade.setSun(light.sun);
     this.shadeSnow();
     this.shine();
   }
 
-  /** Put a known time's hill shadows in one of the two places for them, for tier k. */
-  fillSun(place, light, k) {
+  /** Put a known time's hill shadows in, for tier k. */
+  fillSun(light, k) {
     const { near } = this.terrain;
     if (!k && !near.heights) return;
     const plane = k ? light.planes[k] : light.sun ? (light.shaded ??= shadeMoguls(near, light.planes[0], light.sun)) : light.planes[0];
     const map = this.day.lights[k];
     const { data } = map.image;
-    for (let i = 0, to = place * 2; i < plane.length; i++, to += 4) data[to] = plane[i];
+    for (let i = 0, to = 0; i < plane.length; i++, to += 4) data[to] = plane[i];
     map.needsUpdate = true;
   }
 
-  /** Let the day pass, from a minute of it on. day: from day.js. Call passTo() as it goes. */
-  letPass(day, minute) {
+  /**
+   * Let the day pass, from a minute of it on. day: from day.js. at: gives that minute. Settles once the hills' shadows are known, a moment later:
+   * true, or false if another time was set meanwhile. Then call passTo() as it goes.
+   */
+  async letPass(day, at) {
+    const coming = (this.coming = {});
+    const { tiers, near } = this.terrain;
+    let [horizons, fine, first, planes] = [];
+    do {
+      horizons?.stop();
+      fine = near.heights; // it can arrive while the rest is being worked out
+      horizons = new Horizons(tiers, this.small);
+      const { keys, turning } = day.light(at());
+      first = keys[Math.round(turning)]; // the nearer one will do to begin with
+      try {
+        planes = await horizons.toward(first.azimuth);
+      } catch (error) {
+        horizons.stop();
+        if (this.coming === coming) this.coming = null;
+        throw error;
+      }
+      if (this.coming !== coming) {
+        horizons.stop();
+        return false;
+      }
+    } while (fine !== near.heights);
+    this.coming = null;
+    this.horizons?.stop();
+    this.horizons = horizons;
     const { night, brighter } = day.moon;
     this.light = { night, brighter, moon: day.moon };
-    this.passing = { day, held: [], filling: [] };
+    this.passing = { day, held: [first, null], filling: null };
+    planes.forEach((plane, k) => this.fillHorizon(0, plane, k));
+    this.day.turning.value = 0;
+    this.day.lights.forEach((map) => (map.needsUpdate = Boolean(map.image.data)));
+    this.day.sweeping.value = 1;
     if (this.furnished) this.lightUp();
-    this.passTo(minute);
+    this.jumpTo(at());
+    return true;
+  }
+
+  /** Put horizons in one of the two places for them, for tier k, or a part of them. Returns whether that was the last part. */
+  fillHorizon(place, plane, k, from = 0, count = Infinity) {
+    if (!plane) return true;
+    const { data } = this.day.lights[k].image;
+    const end = Math.min(plane.length, from + count);
+    for (let i = from, to = from * 4 + place * 2; i < end; i++, to += 4) data[to] = plane[i];
+    return end === plane.length;
+  }
+
+  /**
+   * Hills' shadows while the day passes. The horizon is held toward two bearings and mixed. When the sun has passed the second, the first, which no longer
+   * shows, makes way for the next: readied a part a picture, then handed to the graphics card one tier a picture, so that nothing stutters.
+   */
+  sweep(now) {
+    const { passing, horizons } = this;
+    const { held } = passing;
+    const [a, b] = now.keys;
+    this.day.height.value = now.height;
+    if (!passing.filling) {
+      const wanted = [a, b].find((key) => !held.includes(key));
+      if (wanted) {
+        const other = held.indexOf(wanted === a ? b : a);
+        const place = other >= 0 ? 1 - other : this.day.turning.value > 0.5 ? 0 : 1;
+        const filling = (passing.filling = { place, key: wanted, planes: null, tier: 0, from: 0, sent: 0 });
+        horizons.toward(wanted.azimuth).then((planes) => (filling.planes = planes), (error) => console.error(error));
+      } else if (now.next) horizons.toward(now.next.azimuth);
+    }
+    const { filling } = passing;
+    if (!filling) {
+      this.day.turning.value = a === b ? held.indexOf(a) : held[0] === a ? now.turning : 1 - now.turning;
+      return;
+    }
+    const { place, planes } = filling;
+    this.day.turning.value = 1 - place;
+    if (!planes) return;
+    if (filling.tier < planes.length) {
+      if (this.fillHorizon(place, planes[filling.tier], filling.tier, filling.from, AT_ONCE)) Object.assign(filling, { tier: filling.tier + 1, from: 0 });
+      else filling.from += AT_ONCE;
+    } else {
+      const map = this.day.lights[filling.sent++];
+      map.needsUpdate = Boolean(map.image.data);
+      if (filling.sent < planes.length) return;
+      held[place] = filling.key;
+      passing.filling = null;
+    }
   }
 
   /** The light of a minute of the day that is passing. dt: seconds since the last. */
   passTo(minute, dt = 0) {
     const { passing } = this;
-    const { day, held } = passing;
+    const { day } = passing;
     const now = day.light(minute);
     Object.assign(passing, { minute, now });
-    const first = !held.length;
-    // Shadows of hills. What isn't in view is replaced, one tier a picture, when the next known time comes near.
-    const [a, b] = now.keys;
-    if (first) {
-      passing.held = [a, b];
-      for (const place of [0, 1]) this.terrain.tiers.forEach((_, k) => this.fillSun(place, passing.held[place], k));
-    } else if (!passing.filling.length && !(held.includes(a) && held.includes(b))) {
-      const place = held[0] === a ? 1 : 0;
-      if (held[1 - place] !== a) return this.letPass(day, minute); // the clock was set to quite another time
-      held[place] = b;
-      passing.filling = this.terrain.tiers.map((_, k) => [place, b, k]);
-    }
-    if (passing.filling.length) this.fillSun(...passing.filling.shift());
-    const toB = passing.held[1] === b ? now.turning : 1 - now.turning;
-    this.day.turning.value = passing.filling.length ? (passing.held[1] === a ? 1 : 0) : toB;
+    this.sweep(now);
     // Shadows of trees are drawn afresh, over and over, as the sun moves on.
-    const casts = now.byMoon ? day.moon.sun : now.sun;
-    if (first) {
-      this.shade.setSun(casts);
-      this.shadeSnow();
-    } else if (this.standing && this.ridden) {
+    if (this.standing && this.ridden) {
+      const casts = now.byMoon ? day.moon.sun : now.sun;
       const still = now.byMoon ? this.shade.showing === casts : now.sun.altitude < 0.03; // the moon stays where it is
       this.shade.follow(still ? null : casts, dt, this.small ? 160 : 80, (...slice) => this.trees.drawShade(this.renderer, ...slice));
     }
     this.shine();
+  }
+
+  /** The same for quite another minute than the last: the trees' shadows are put right at once. */
+  jumpTo(minute) {
+    const { byMoon, sun } = this.passing.day.light(minute);
+    this.shade.setSun(byMoon ? this.passing.day.moon.sun : sun);
+    this.shadeSnow();
+    this.passTo(minute);
   }
 
   /** The town's lights, made the first time night falls. */

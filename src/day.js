@@ -1,5 +1,5 @@
 // A day that passes: where the sun stands from morning until after dark, and what the light is like at any minute between. The sun moves
-// as it did on 10 February 2027 and the skies are baked for its height. Shadows of hills are known for a few times only and blend between those.
+// as it did on 10 February 2027 and the skies are baked for its height. The hills' shadows follow from horizon.js, toward a few dozen bearings.
 import { SKY_HEIGHT, SKY_WIDTH } from './sky.js';
 
 export const STARTS = 8.5 * 60; // minutes after midnight, Pacific Standard Time
@@ -8,7 +8,8 @@ const LASTS = 12 * 60; // seconds of riding from one to the other
 export const PACE = (ENDS - STARTS) / LASTS; // minutes that pass each second
 /** How high the sun stands, in degrees, in each of the skies in day.sky.bin. */
 export const HEIGHTS = [-6, -4.5, -3, -1.5, 0, 2, 4, 7, 11, 16, 23, 30, 37];
-const HIDDEN = 2.5; // degrees: below this the mountains across the lake hide the sun
+const HIDDEN = 2.5; // degrees: below this the mountains across the lake hide the sun from the run
+const APART = 20; // minutes between the bearings at which the horizon is worked out; the sun goes round by 3 to 6 degrees meanwhile
 const GONE = -1.8; // from here on the moon casts the shadows. No sunlight reaches the ridge any more.
 const DARK = -6;
 const [LAMPS_ON, LAMPS_FULL] = [3, -1.5];
@@ -45,8 +46,8 @@ export function unpackSkies(bytes, balance) {
 }
 
 export class Day {
-  /** meta: terrain.json. skies: from unpackSkies(). planes: how much of the sun each spot sees, per tier, at each time known. moon: the light of a full night, from scene.js. */
-  constructor({ meta, skies, planes: { morning, midday, sunset }, moon, bright }) {
+  /** meta: terrain.json. skies: from unpackSkies(). moon: the light of a full night, from scene.js. bright: extra exposure in the morning. */
+  constructor({ meta, skies, moon, bright }) {
     this.skies = skies;
     this.moon = moon;
     this.midnight = Date.parse(meta.sun.time.slice(0, 10)) + 8 * 36e5;
@@ -60,18 +61,14 @@ export class Day {
       return a;
     };
     const at = ({ time }) => (Date.parse(time) - this.midnight) / 6e4;
-    // By the morning's, as midday's finest may still be on its way.
-    const none = morning.map((p) => new Uint8Array(p.length));
     const { times, sun } = meta;
-    this.keys = [
-      { minute: at(times.morning), planes: morning, sun: times.morning, brighter: bright },
-      { minute: at(sun), planes: midday, sun, brighter: 1 },
-      { minute: at(times.sunset), planes: sunset, sun: times.sunset, brighter: 1 },
-      { minute: low(HIDDEN), planes: none, brighter: 1 },
-      { minute: low(GONE), planes: none, brighter: 1 },
-      { minute: low(DARK), planes: midday, sun, brighter: moon.brighter },
-    ];
-    this.moonrise = this.keys[4].minute;
+    this.exposures = [[at(times.morning), bright], [at(sun), 1], [low(HIDDEN), 1], [low(GONE), 1], [low(DARK), moon.brighter]];
+    this.moonrise = low(GONE);
+    const sunny = this.moonrise - STARTS;
+    const gaps = Math.ceil(sunny / APART);
+    /** When the horizon is needed toward where the sun is then. Last, the moon, which stays where it is. */
+    this.keys = Array.from({ length: gaps + 1 }, (_, k) => STARTS + (sunny * k) / gaps).map((minute) => ({ minute, azimuth: this.sunAt(minute).azimuth }));
+    this.moonKey = { minute: this.moonrise, azimuth: moon.sun.azimuth };
   }
 
   sunAt(minute) {
@@ -81,21 +78,26 @@ export class Day {
 
   /**
    * What the light is like at a minute of the day. sun: where the sun is. byMoon: whether the moon casts the shadows. moon: how much of its light
-   * there is. skies: two to mix, `part` of the second. keys: two to mix the hills' shadows from, `turning` of the second. lit: how far the lamps are
+   * there is. skies: two to mix, `part` of the second. keys: two to mix the horizon
+   * from, `turning` of the second. next: the one to have ready. height: how high the sun or moon that casts shadows is. lit: how far the lamps are
    * on. dark: how well stars show.
    */
   light(minute) {
-    const { keys, skies } = this;
+    const { keys, skies, exposures, moonKey } = this;
     const sun = this.sunAt(minute);
     const degrees = sun.altitude / rad;
     let k = 0;
     while (k < keys.length - 2 && minute >= keys[k + 1].minute) k++;
-    const turning = share(keys[k].minute, keys[k + 1].minute, minute);
+    const byMoon = minute >= this.moonrise;
+    let e = 0;
+    while (e < exposures.length - 2 && minute >= exposures[e + 1][0]) e++;
+    const [[from, one], [to, other]] = [exposures[e], exposures[e + 1]];
     let s = 0;
     while (s < skies.length - 2 && degrees >= HEIGHTS[s + 1]) s++;
     return {
-      sun, byMoon: minute >= this.moonrise, moon: share(GONE, DARK, degrees), skies: [skies[s], skies[s + 1]], part: share(HEIGHTS[s], HEIGHTS[s + 1], degrees),
-      left: share(DARK - 1.5, DARK, degrees), keys: [keys[k], keys[k + 1]], turning, brighter: mixed(keys[k].brighter, keys[k + 1].brighter, turning),
+      sun, byMoon, height: byMoon ? this.moon.sun.altitude : sun.altitude, moon: share(GONE, DARK, degrees), skies: [skies[s], skies[s + 1]], part: share(HEIGHTS[s], HEIGHTS[s + 1], degrees),
+      left: share(DARK - 1.5, DARK, degrees), keys: byMoon ? [moonKey, moonKey] : [keys[k], keys[k + 1]], turning: byMoon ? 0 : share(keys[k].minute, keys[k + 1].minute, minute),
+      next: byMoon ? null : keys[k + 2] ?? moonKey, brighter: mixed(one, other, share(from, to, minute)),
       lit: share(LAMPS_ON, LAMPS_FULL, degrees), dark: share(-2.5, DARK, degrees),
     };
   }

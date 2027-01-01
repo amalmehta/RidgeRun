@@ -190,11 +190,8 @@ async function main() {
     if (name === 'midday') return scene.midday;
     if (name === 'night') return scene.moonlight;
     if (name === 'day') {
-      const [morning, sunset, skies] = await Promise.all([...['morning', 'sunset'].map((of) => (arriving[of] ??= fetchTime(of))), gunzip(`${base}day.sky.bin`)]).catch((error) => {
-        for (const of of ['morning', 'sunset']) delete arriving[of];
-        throw error;
-      });
-      return new Day({ meta: terrain.meta, skies: unpackSkies(skies, sky.balance), planes: { morning: morning.planes, midday: scene.midday.planes, sunset: sunset.planes }, moon: scene.moonlight, bright: BRIGHTER.morning });
+      const skies = await gunzip(`${base}day.sky.bin`);
+      return new Day({ meta: terrain.meta, skies: unpackSkies(skies, sky.balance), moon: scene.moonlight, bright: BRIGHTER.morning });
     }
     const [suns, light] = await Promise.all([gunzip(`${base}${name}.sun.bin`), loadSky(`${base}${name}.sky.bin`, sky.balance)]);
     return { sun: terrain.meta.times[name], sky: light, planes: unpackSuns(suns, terrain.tiers), brighter: BRIGHTER[name] };
@@ -220,10 +217,11 @@ async function main() {
     try {
       const light = await (arriving[wanted] ??= fetchTime(wanted));
       if (wanted !== settings.time || wanted === hour) return; // another was picked meanwhile, or this is already done
+      if (wanted === 'day') {
+        minute = STARTS;
+        if (!(await scene.letPass(light, () => minute))) return; // another was picked meanwhile
+      } else scene.setTime(light);
       hour = wanted;
-      minute = STARTS;
-      if (hour === 'day') scene.letPass(light, minute);
-      else scene.setTime(light);
       scene.dusk = hour === 'sunset' || hour === 'night'; // when the groomers are out
       showClock();
       $('time-says').textContent = '';
@@ -1954,7 +1952,7 @@ async function main() {
   });
   $('dawn').addEventListener('click', () => {
     minute = STARTS;
-    scene.letPass(scene.passing.day, minute);
+    scene.jumpTo(minute);
     scene.dusk = false;
     showClock();
   });
@@ -2134,7 +2132,7 @@ async function main() {
   dropEarly();
   wake();
   if (checking)
-    window.ridgeRun = { trailMap, log, setMinute: (m) => { minute = m; passTime(0); }, passTime, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { trailMap, log, setMinute: (m) => { minute = m; scene.jumpTo(m); passTime(0); }, passTime, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
   try {

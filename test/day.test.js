@@ -6,10 +6,8 @@ import { Day, ENDS, HEIGHTS, STARTS, clockTime, unpackSkies } from '../src/day.j
 
 const data = new URL('../public/data/', import.meta.url);
 const meta = JSON.parse(readFileSync(new URL('terrain.json', data)));
-// Midday's finest ground can still be on its way when the day begins.
-const planes = { morning: [new Uint8Array(4)], midday: [undefined], sunset: [new Uint8Array(4)] };
 const skies = HEIGHTS.map((h) => ({ altitude: (h * Math.PI) / 180 }));
-const day = new Day({ meta, skies, planes, moon: { brighter: 0.55, sun: meta.sun }, bright: 1.6 });
+const day = new Day({ meta, skies, moon: { brighter: 0.55, sun: meta.sun }, bright: 1.6 });
 
 test('the sun stands where the terrain data has it at each known time', () => {
   for (const [minute, { altitude, azimuth }] of [[8.5 * 60, meta.times.morning], [12.25 * 60, meta.sun], [16 * 60 + 50, meta.times.sunset]]) {
@@ -20,17 +18,16 @@ test('the sun stands where the terrain data has it at each known time', () => {
 
 test('the light never jumps, and the moon only takes over once no sunlight is left', () => {
   let last = null;
-  const sum = (l) => l.keys.map((k, i) => [day.keys.indexOf(k), i ? l.turning : 1 - l.turning]);
+  const facing = (l) => l.keys[0].azimuth * (1 - l.turning) + l.keys[1].azimuth * l.turning;
   for (let m = STARTS; m <= ENDS; m += 0.1) {
     const now = day.light(m);
     for (const v of [now.turning, now.part, now.moon, now.lit, now.dark, now.left]) assert.ok(v >= 0 && v <= 1);
     if (last) {
       for (const k of ['brighter', 'moon', 'lit', 'dark', 'left']) assert.ok(Math.abs(now[k] - last[k]) < 0.02, `${k} at ${clockTime(m)}`);
-      // The mix of hill shadows: each known time's share.
-      const share = (l, k) => sum(l).reduce((n, [of, v]) => n + (of === k ? v : 0), 0);
-      for (let k = 0; k < day.keys.length; k++) assert.ok(Math.abs(share(now, k) - share(last, k)) < 0.02, `shadows at ${clockTime(m)}`);
+      if (now.byMoon === last.byMoon) assert.ok(Math.abs(facing(now) - facing(last)) < 0.001, `bearing at ${clockTime(m)}`);
     }
-    if (now.byMoon) assert.ok(now.sun.altitude < -0.03);
+    if (now.byMoon) assert.ok(now.sun.altitude < -0.03 && now.keys[0].azimuth === meta.sun.azimuth);
+    else assert.ok(Math.abs(facing(now) - now.sun.azimuth) < 0.003 && now.next, 'the horizon is taken toward the sun');
     last = now;
   }
   assert.ok(last.moon === 1 && last.lit === 1 && last.left === 0, 'night by the end');
