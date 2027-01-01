@@ -5,6 +5,7 @@ const LEAPS = 40; // metres between two pictures that only going back to a start
 const COUNTS = 150; // metres after which a run counts as skied
 const BOARDED = 30; // and a lift as taken
 const KEEPS = 400; // runs and lifts listed at most
+const SITTING = 36e5; // milliseconds without a move after which a new date is a new day
 const WAVERS = 1; // metres the ground may rise and fall without counting
 
 const empty = (date) => ({ date, runs: [], lifts: [], lines: [], distance: 0, down: 0, top: 0, spacing: SPACING });
@@ -22,53 +23,83 @@ export function readDay(stored) {
       && Array.isArray(d.lifts) && d.lifts.length <= KEEPS && d.lifts.every(text)
       && Array.isArray(d.lines) && d.lines.every((l) => Array.isArray(l.points) && l.points.length % 2 === 0 && l.points.every((v) => Number.isFinite(v) && Math.abs(v) < 1e5))
       && d.lines.reduce((n, l) => n + l.points.length / 2, 0) <= MOST * 1.1;
-    return fine ? { ...empty(d.date), ...d, lines: d.lines.map((l) => ({ lift: Boolean(l.lift), points: l.points })) } : null;
+    const { date, runs, lifts, distance, down, top, spacing } = d;
+    return fine ? { date, runs, lifts, distance, down, top, spacing, lines: d.lines.map((l) => ({ lift: Boolean(l.lift), points: l.points })) } : null;
   } catch {
     return null;
   }
 }
 
+const some = (day) => Boolean(day && (day.runs.length || day.lifts.length));
+
 export class DayLog {
   /** stored: what toString() gave before, if anything. */
   constructor(stored) {
+    this.read(stored);
+  }
+
+  read(stored) {
     this.day = readDay(stored);
+    this.before = null; // the last day before this one
+    try {
+      this.before = readDay(JSON.stringify(JSON.parse(stored)?.before ?? null));
+    } catch {
+      // then there is none
+    }
+    this.moved = -Infinity;
     this.rest();
   }
 
   toString() {
-    return JSON.stringify(this.day);
+    return JSON.stringify({ ...this.day, before: this.before });
   }
 
-  get any() {
-    return Boolean(this.day && (this.day.runs.length || this.day.lifts.length));
+  /** The days with something in them, the latest first. */
+  get days() {
+    return [this.day, this.before].filter(some);
   }
 
-  clear() {
-    this.day = null;
-    this.rest();
+  /** Forget one day, or all. */
+  clear(day = null) {
+    if (!day || day === this.day) {
+      this.day = null;
+      this.rest();
+    }
+    if (!day || day === this.before) this.before = null;
   }
 
   /** Whatever comes next starts somewhere else. */
   rest() {
     this.last = this.line = this.going = null;
+    this.broken = false;
+  }
+
+  /** The same run may go on, but from where is not known yet: no line to there. */
+  lift() {
+    this.broken = true;
   }
 
   /**
    * Call once a picture while on the move. at: x, z, the ground's height y, speed in metres per second, and either
-   * lift, its name, or run, {name, colour}. date: from dateOf().
+   * lift, its name, or run, {name, colour}. date: from dateOf(). now: milliseconds.
    */
-  follow({ x, z, y, speed, lift = null, run = null }, date) {
-    if (this.day?.date !== date) {
+  follow({ x, z, y, speed, lift = null, run = null }, date, now = 0) {
+    // Skiing on past midnight is still the same day.
+    const sitting = now - this.moved < SITTING;
+    this.moved = now;
+    if (!this.day || (this.day.date !== date && !sitting)) {
+      if (some(this.day)) this.before = this.day;
       this.day = empty(date); // the first move of a new day
       this.rest();
     }
     const { day, last } = this;
-    const name = lift ?? run.name;
+    const name = (lift ?? run.name).slice(0, 150);
     const step = last ? Math.hypot(x - last.x, z - last.z) : 0;
     const goesOn = last && last.name === name && last.lift === Boolean(lift);
-    if (!goesOn || step > LEAPS) {
+    if (!goesOn || step > LEAPS || this.broken) {
       // Moved further down the same run by hand: still the same go at it.
-      const same = goesOn && y < last.y && !lift;
+      const same = goesOn && (lift ? this.broken : y < last.y + WAVERS);
+      this.broken = false;
       this.last = { x, z, y, name, lift: Boolean(lift), high: y };
       this.line = null;
       if (!same) this.going = { name, colour: run?.colour ?? '', long: 0, down: 0, top: 0, entry: null };

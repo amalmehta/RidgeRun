@@ -60,7 +60,8 @@ export class Day {
       return a;
     };
     const at = ({ time }) => (Date.parse(time) - this.midnight) / 6e4;
-    const none = midday.map((p) => new Uint8Array(p.length));
+    // By the morning's, as midday's finest may still be on its way.
+    const none = morning.map((p) => new Uint8Array(p.length));
     const { times, sun } = meta;
     this.keys = [
       { minute: at(times.morning), planes: morning, sun: times.morning, brighter: bright },

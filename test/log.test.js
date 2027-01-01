@@ -13,7 +13,7 @@ const lift = (log, long, date = '2027-02-10') => {
 
 test('a day adds up: runs, lifts, distance, metres down and top speed', () => {
   const log = new DayLog(null);
-  assert.equal(log.any, false);
+  assert.equal(log.days.length, 0);
   ski(log, 1000);
   lift(log, 1000);
   ski(log, 500, { speed: 22 });
@@ -60,8 +60,9 @@ test('a new day starts afresh at the first move, and what was stored comes back'
   ski(again, 200, { date: '2027-02-11' });
   assert.equal(again.day.date, '2027-02-11');
   assert.ok(again.day.distance < 201);
+  assert.deepEqual(new DayLog(String(again)).before, log.day, 'the day before is kept');
   again.clear();
-  assert.equal(again.any, false);
+  assert.equal(again.days.length, 0);
 });
 
 test('what cannot be a day is not believed', () => {
@@ -77,4 +78,23 @@ test('a very long day still fits', () => {
   const points = log.day.lines.reduce((n, l) => n + l.points.length / 2, 0);
   assert.ok(points <= 12001, `${points}`);
   assert.ok(log.day.spacing > 10 && readDay(String(log)));
+});
+
+test('a pause, a look back or a hand on the slider does not make another run or lift', () => {
+  const log = new DayLog(null);
+  ski(log, 300);
+  log.lift();
+  ski(log, 300, { x: 300, y: 2940 });
+  assert.equal(log.day.runs.length, 1);
+  log.rest();
+  lift(log, 200);
+  log.lift();
+  for (let d = 200; d < 400; d += 0.5) log.follow({ x: 1000 - d, z: 50, y: 2800 + d / 5, speed: 0, lift: 'Ridge Express' }, '2027-02-10');
+  assert.equal(log.day.lifts.length, 1);
+});
+
+test('skiing on past midnight is still the same day', () => {
+  const log = new DayLog(null);
+  for (let d = 0; d < 600; d += 1) log.follow({ x: d, z: 0, y: 3000 - d / 5, speed: 10, run: RUN }, d < 300 ? '2027-02-10' : '2027-02-11', 1e12 + d * 100);
+  assert.ok(log.day.date === '2027-02-10' && log.day.runs.length === 1 && log.day.distance > 590);
 });

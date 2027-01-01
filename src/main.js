@@ -202,7 +202,7 @@ async function main() {
   function showClock() {
     $('passing').hidden = hour !== 'day';
     const shows = clockTime(minute);
-    if ($('clock').textContent !== shows) $('clock').textContent = shows;
+    if ($('day-clock').textContent !== shows) $('day-clock').textContent = shows;
   }
   /** The day goes on for as long as one rides. */
   function passTime(dt) {
@@ -1513,6 +1513,7 @@ async function main() {
     traced = picked ? null : mine;
     trip = null;
     $('bests').hidden = true;
+    hideLog();
     save();
     usePath(traced ?? run.line);
     showRun();
@@ -1614,7 +1615,10 @@ async function main() {
   };
   $('open-map').addEventListener('click', openMap);
   $('close-map').addEventListener('click', closeMap);
-  $('trace').addEventListener('click', () => trailMap.startTracing());
+  $('trace').addEventListener('click', () => {
+    hideLog();
+    trailMap.startTracing();
+  });
   const spots = spotsOf(lifts, runs).filter(({ at }) => terrain.near.inset(...at) > 0);
   for (const [i, [id, label]] of [['from', 'Start: on the map'], ['to', 'Finish: on the map']].entries()) {
     $(id).append(new Option(label, ''), ...spots.map(({ name }, k) => new Option(name, k)));
@@ -1629,6 +1633,7 @@ async function main() {
     });
   }
   $('plan').addEventListener('click', () => {
+    hideLog();
     trailMap.startPlanning();
     $('from').focus({ preventScroll: true });
   });
@@ -1758,39 +1763,54 @@ async function main() {
   let written = 0; // when the log was last stored
   function keepLog() {
     written = performance.now();
-    if (log.day) store(LOG, String(log));
+    if (log.day || log.before) store(LOG, String(log));
   }
   /** Write down where one has got to. Call once a picture, after place(). */
   function noteDown() {
-    if (!playing || scrubbing || replay || handBack > 0 || aloft?.top) return log.rest();
+    if (aloft?.top) return log.rest();
+    if (scrubbing || replay || handBack > 0) return log.lift();
+    if (!playing) return;
     const date = dateOf(new Date());
     if (aloft) {
       const { posts } = aloft.lift;
       const [a, b] = [posts[0], posts.at(-1)];
       const share = clamp(scene.lifts.ridden(scene.clock).gone / aloft.lift.length, 0, 1);
       const [x, z] = [a.x + (b.x - a.x) * share, a.z + (b.z - a.z) * share];
-      log.follow({ x, z, y: height(x, z), speed: 0, lift: aloft.lift.name }, date);
+      log.follow({ x, z, y: height(x, z), speed: 0, lift: aloft.lift.name }, date, Date.now());
     } else {
-      const names = trip && !trip.left && trip.parts[trip.k].runs?.map((r) => r.name);
-      const on = names?.length ? { name: names.join(', then '), colour: '' } : traced ? { name: 'Your own path', colour: '' } : { name: run.name, colour: run.colour };
+      const part = trip && !trip.left && trip.parts[trip.k].runs;
+      const on = part ? { name: [...new Set(part.map((r) => r.name).filter(Boolean))].join(', then ') || 'A run without a name', colour: '' } : traced ? { name: 'Your own path', colour: '' } : { name: run.name, colour: run.colour };
       const at = steering ? free : pose;
-      log.follow({ x: at.x, z: at.z, y: height(at.x, at.z), speed: steering ? free.speed : ride.v, run: on }, date);
+      log.follow({ x: at.x, z: at.z, y: height(at.x, at.z), speed: steering ? free.speed : ride.v, run: on }, date, Date.now());
     }
     if (performance.now() - written > 15000) keepLog();
   }
   addEventListener('pagehide', keepLog);
   document.addEventListener('visibilitychange', () => document.hidden && keepLog());
-  const dayName = () => new Date(`${log.day.date}T12:00`).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const dayFacts = () => [['Runs', log.day.runs.length], ['Lifts', log.day.lifts.length], ['Distance', `${(log.day.distance / 1000).toFixed(1)} km`], ['Metres down', metres(log.day.down)], ['Top speed', `${Math.round(log.day.top * 3.6)} km/h`]].map(([name, value]) => [name, String(value)]);
+  // Deleted in another tab, it is gone here too; and one in the background takes over what the other wrote.
+  addEventListener('storage', ({ key, newValue }) => {
+    if (key !== LOG && key !== null) return;
+    if (!newValue) log.clear();
+    else if (document.hidden) log.read(newValue);
+    if (!$('log').hidden) showLog();
+  });
+  const dayName = ({ date }) => new Date(`${date}T12:00`).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const dayFacts = (day) => [['Runs', day.runs.length], ['Lifts', day.lifts.length], ['Distance', `${(day.distance / 1000).toFixed(1)} km`], ['Metres down', metres(day.down)], ['Top speed', `${Math.round(day.top * 3.6)} km/h`]].map(([name, value]) => [name, String(value)]);
   const often = (n) => (n > 1 ? `, ${n} times` : '');
-  function showLog() {
-    const { any, day } = log;
+  let paged = null; // the day the panel shows
+  function showLog(day = log.days[0]) {
+    const any = Boolean(day);
+    const other = log.days.find((d) => d !== day);
+    paged = day;
+    $('open-log').setAttribute('aria-expanded', 'true');
+    $('log-other').hidden = !other;
+    $('log-other').textContent = other === log.before ? 'The day before' : 'The latest day';
     $('bests').hidden = true;
     $('log').hidden = false;
     for (const id of ['log-sums', 'log-list', 'log-does']) $(id).hidden = !any;
-    $('log-says').textContent = any ? `${dayName()}. Kept in this browser only.` : 'Nothing yet. Ride or ski for a little, and it shows here.';
+    $('log-says').textContent = any ? `${dayName(day)}. Kept in this browser only.` : 'Nothing yet. Ride or ski for a little, and it shows here.';
     if (!any) return trailMap.showDay(null);
-    $('log-sums').replaceChildren(...dayFacts().map(([name, value]) => {
+    $('log-sums').replaceChildren(...dayFacts(day).map(([name, value]) => {
       const pair = document.createElement('div');
       pair.append(cell('dt', name), cell('dd', value));
       return pair;
@@ -1809,6 +1829,8 @@ async function main() {
     trailMap.showDay(day.lines.length ? day.lines : null); // last, as the map keeps clear of the panel
   }
   function hideLog() {
+    if ($('log').hidden) return;
+    $('open-log').setAttribute('aria-expanded', 'false');
     $('log').hidden = true;
     trailMap.showDay(null);
   }
@@ -1817,19 +1839,21 @@ async function main() {
     hideLog();
     $('open-log').focus();
   });
+  $('log-other').addEventListener('click', () => showLog(log.days.find((d) => d !== paged)));
   $('log-clear').addEventListener('click', () => {
-    log.clear();
-    forgetStored(LOG);
+    log.clear(paged);
+    if (log.days.length) keepLog();
+    else forgetStored(LOG);
     showLog();
     $('log-says').textContent = 'Deleted.';
     $('close-log').focus();
   });
   $('log-save').addEventListener('click', () => {
-    const { day } = log;
+    const day = paged;
     const lifts = new Map();
     for (const name of day.lifts) lifts.set(name, (lifts.get(name) ?? 0) + 1);
     const rows = [...summed(day.runs).map((r) => `${r.name}${often(r.times)}`), ...[...lifts].map(([name, n]) => `${name} lift${often(n)}`)];
-    dayPicture(terrain.near, trails, day.lines, { title: ['A day on Ridge Run', dayName()], facts: dayFacts(), rows, names: new Set([...day.runs.flatMap((r) => r.name.split(', then ')), ...day.lifts]) }).toBlob((blob) => {
+    dayPicture(terrain.near, trails, day.lines, { title: ['A day on Ridge Run', dayName(day)], facts: dayFacts(day), rows, names: new Set([...day.runs.flatMap((r) => r.name.split(', then ')), ...day.lifts]) }).toBlob((blob) => {
       if (!blob) return void ($('log-says').textContent = "Couldn't make the picture. Try again.");
       const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `ridge-run-${day.date}.png` });
       link.click();
@@ -2072,7 +2096,7 @@ async function main() {
       ride.step(dt, (settings.speed / 3.6) * pose.pace);
       if (ride.done !== was) wake();
     }
-    if (playing && !scrubbing && !replay) passTime(dt);
+    if (playing && !scrubbing && !replay && !aloft?.top && (steering || aloft || !ride.done)) passTime(dt);
     showButton();
     stayAwake();
     place(dt);

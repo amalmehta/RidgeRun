@@ -6,7 +6,8 @@ import { Day, ENDS, HEIGHTS, STARTS, clockTime, unpackSkies } from '../src/day.j
 
 const data = new URL('../public/data/', import.meta.url);
 const meta = JSON.parse(readFileSync(new URL('terrain.json', data)));
-const planes = { morning: [new Uint8Array(4)], midday: [new Uint8Array(4)], sunset: [new Uint8Array(4)] };
+// Midday's finest ground can still be on its way when the day begins.
+const planes = { morning: [new Uint8Array(4)], midday: [undefined], sunset: [new Uint8Array(4)] };
 const skies = HEIGHTS.map((h) => ({ altitude: (h * Math.PI) / 180 }));
 const day = new Day({ meta, skies, planes, moon: { brighter: 0.55, sun: meta.sun }, bright: 1.6 });
 

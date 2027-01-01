@@ -42,6 +42,7 @@ export class Night {
     const list = () => Array.from({ length: LAMPS }, () => new THREE.Vector4());
     this.at = uniformArray(list(), 'vec4'); // x, y, z, how strong
     this.way = uniformArray(list(), 'vec4'); // which way it points, and 1 for a beam or 0 for light all round
+    this.around = uniform(new THREE.Vector4()); // the square of land that any of them reaches: least x and z, most x and z
     /** Light from one lamp, as `at` and `way` have it, on a surface at `p` facing `n`. */
     this.lampOn = Fn(([at, way, p, n]) => {
       const to = at.xyz.sub(p).toVar();
@@ -68,11 +69,12 @@ export class Night {
     });
     const lampsOn = Fn(([p, n, slack]) => {
       const sum = vec3(0).toVar();
-      If(this.on.greaterThan(0), () => {
+      // Most of what is in view lies beyond every lamp, so that is ruled out first.
+      const { around } = this;
+      If(this.on.greaterThan(0).and(p.x.greaterThan(around.x)).and(p.z.greaterThan(around.y)).and(p.x.lessThan(around.z)).and(p.z.lessThan(around.w)), () => {
         Loop(LAMPS, ({ i }) => {
           const at = this.at.element(i).toVar();
           const to = at.xyz.sub(p).toVar();
-          // Most of what is in view lies beyond every lamp, so that is ruled out first.
           If(at.w.greaterThan(0).and(dot(to, to).lessThan(FARTHEST * FARTHEST)), () => {
             const way = this.way.element(i).toVar();
             const its = this.lampOn(at, way, p, n).toVar();
@@ -197,6 +199,9 @@ export class Night {
         data.set(l.hung.map, start);
       }
     }
+    const [xs, zs] = ['x', 'z'].map((of) => this.lit.map((l) => l[of]));
+    if (this.lit.length) this.around.value.set(Math.min(...xs) - FARTHEST, Math.min(...zs) - FARTHEST, Math.max(...xs) + FARTHEST, Math.max(...zs) + FARTHEST);
+    else this.around.value.set(0, 0, 0, 0);
     if (this.lit.length) this.reach.needsUpdate = true;
   }
 }

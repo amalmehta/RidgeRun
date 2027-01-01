@@ -87,8 +87,14 @@ export class Shade {
     this.aimAt(sun);
     this.sunward.value.copy(this.aim.sunward.value);
     this.climb.value = this.aim.climb.value;
+    this.showing = sun;
     this.part = null;
     this.second.value = this.front;
+  }
+
+  /** Done with trading places: the front map alone, for whichever sun was aimed at last. It has to be drawn afresh. */
+  settle() {
+    if (this.part) this.setSun(this.part.sun);
   }
 
   aimAt({ altitude, azimuth }) {
@@ -102,7 +108,7 @@ export class Shade {
     if (!this.part) {
       if (!sun) return;
       this.aimAt(sun);
-      this.part = { done: 0, shown: 0, from: sunward.value.clone(), climb: climb.value };
+      this.part = { sun, done: 0, shown: 0, from: sunward.value.clone(), climb: climb.value };
     }
     const { part, front } = this;
     const back = 1 - front;
@@ -115,7 +121,7 @@ export class Shade {
     this.second.value = back ? part.shown : 1 - part.shown;
     sunward.value.lerpVectors(part.from, aim.sunward.value, part.shown).normalize();
     climb.value = part.climb + (aim.climb.value - part.climb) * part.shown;
-    if (part.shown === 1) [this.front, this.part] = [back, null];
+    if (part.shown === 1) [this.front, this.part, this.showing] = [back, null, part.sun];
   }
 
   shadeUv(xz) {
@@ -214,7 +220,7 @@ export class Trees {
         numbers[k + 1] = t.hidden[i] ? 0 : t.wide[i];
       }
     this.list.needsUpdate = true;
-    this.shade.part = null; // what was drawn of another map had the trees as they were
+    this.shade.settle(); // what was drawn of another map had the trees as they were
     this.drawShade(renderer, this.shade.targets[this.shade.front]);
   }
 

@@ -859,9 +859,8 @@ export class RidgeScene {
       this.shade.setSun(casts);
       this.shadeSnow();
     } else if (this.standing && this.ridden) {
-      const still = now.byMoon ? passing.moonlit : now.sun.altitude < 0.03; // the moon stays where it is
+      const still = now.byMoon ? this.shade.showing === casts : now.sun.altitude < 0.03; // the moon stays where it is
       this.shade.follow(still ? null : casts, dt, this.small ? 160 : 80, (...slice) => this.trees.drawShade(this.renderer, ...slice));
-      if (this.shade.part?.done === 1) passing.moonlit = now.byMoon;
     }
     this.shine();
   }

@@ -347,6 +347,7 @@ export class TrailMap {
   /** Click a start and a finish. */
   /** Moves the map so all of the trip or path shows. */
   fit() {
+    if (this.day) return this.frame(this.day.flatMap((l) => pairs(l.points)));
     const { trip, points, trails } = this;
     this.frame(trip ? trip.parts.flatMap((p) => p.points ?? []).concat([[trip.from.x, trip.from.z], [trip.to.x, trip.to.z]]) : points.length > 1 ? points : trails.ridgeRun);
   }

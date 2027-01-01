@@ -34,7 +34,7 @@ export function lakeColour(surface, { wind, now, level, grain, groundHeight, day
 
     const depth = max(float(level).sub(groundHeight(xz)), 0).toVar();
     const sand = pow(depth.div(SHELF).oneMinus().max(0), 1.7).toVar();
-    const body = mix(vec3(...DEEP), vec3(...SHALLOW), sand).mul(daylight).mul(sunned.mul(0.6).add(0.4)).toVar();
+    const body = mix(vec3(...DEEP), vec3(...SHALLOW), sand).mul(daylight).mul(sunned.mul(0.85).add(0.15)).toVar();
     // The town lights the air above it, and the water passes some of that on.
     If(night.on.greaterThan(0), () => {
       body.addAssign(night.townOn(xz).mul(vec3(...GLOW)));
