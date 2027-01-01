@@ -279,3 +279,20 @@ Snow already matched, so it was left alone. Cameras differ, so this is a nudge t
 5. A trip's start or finish could hide under the map's buttons. The map now makes room for all of it.
 
 **What still gives it away.** The lake is still bluer than in the photograph. Near the edge of a cloud overhead, faint doubled lines can show. A phone looks at clouds in fewer places, so theirs are softer.
+
+## 2026-12-31: a lake with wind on it, a day that passes, a day to keep
+
+![The lake, with gusts and pale shallows](images/water.jpg)
+
+![Dusk, with the lamps coming on](images/dusk.jpg)
+
+![A day, as saved](images/day.jpg)
+
+**What changed after looking.**
+
+1. The first shallows were too thin to see. They now reach as far as the lake's invented floor slopes.
+2. Cloud shadows barely showed on the water, as most of what one sees there is mirrored sky. The water's own colour now darkens more under them.
+3. Tree shadows drawn in slices first came out jagged in WebGPU. The map was being read by the rules of the empty picture it had replaced.
+4. The lake's measured colour had hardly moved, so blue was taken out of the deep water. It is now about halfway to the photographs.
+
+**What still gives it away.** Hill shadows fade between known times instead of sweeping. The sun's glitter never falls on the lake as seen from the run. The lake is still a little bluer than in photographs.

@@ -153,7 +153,7 @@ In Settings you can also choose:
 - **You ride:** skis or a snowboard. Each has its own best times, medals and ghost.
 - **Steering, when you ski it yourself:** relaxed (gentle, and you never fall), balanced or lively.
 - **Wind and ski sounds:** off until you turn them on. Includes landings, falls, scraping skis and the gates.
-- **Time of day:** morning, midday, near sunset, or night by moonlight.
+- **Time of day:** morning, midday, near sunset, night by moonlight, or **a day that passes**: from 8:30 until after dark in 12 minutes of riding. It waits while you pause or look at the map. **Back to morning** starts it over.
 - **Headlamp at night:** on until you turn it off.
 - **Name the peaks, lake, towns and lifts in view:** off until you turn it on. Only what you can see is named.
 - **Racing against:** only your ghost, or five others at easy, medium or hard.
@@ -173,6 +173,16 @@ Press M, then click a run on the map or pick one from the list, and press **Star
 4. Press **Ride the trip**. It takes you down each run and up each lift in turn, whether you ride or ski.
 
 It knows the mapped lifts and runs only, not opening hours or snow reports. Where a lift's end lies off the detailed snow, the trip skips the walk between.
+
+## Your day
+
+Press M, then **Your day**. It shows your runs, lifts, distance, metres down and top speed, and draws where you went: solid on snow, dotted on lifts. Guided rides count too.
+
+- A run counts after 150 m, a lift after 30 m.
+- **Save a picture** puts it with your downloads.
+- **Delete this day** removes it for good.
+
+Your last two days are kept, in your browser only.
 
 ## Tracing your own path
 

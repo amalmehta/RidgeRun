@@ -80,6 +80,9 @@ flowchart TD
 | `src/unpack.js`, `src/unpack-worker.js` | Unpack elevation and plant the forest off the main thread, or on it where workers are blocked |
 | `src/town-data.js` | Unpacks the town |
 | `src/terrain-data.js` | Answers "how high is the ground here?" |
+| `src/lake.js` | The lake's colour |
+| `src/day.js` | The sun's path through a day, and what the light is like at any minute |
+| `src/log.js` | Adds up a day's runs, lifts and distance, and keeps its line |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
 | `src/cover.js` | Plants trees beyond the lidar to match the cover map |
 | `src/trees.js` | Draws four kinds of tree at falling levels of detail, and their shadow map |
@@ -317,6 +320,27 @@ There are three suns, all on 10 February: 8:30 (15° high), 12:15 (37°) and 16:
 
 The camera's colour correction stays at its midday setting, so morning and evening light look warm. Exposure makes up part of the lost light, set by eye.
 
+### A day that passes
+
+1. The sun follows its real path on 10 February, worked out with NOAA's formulas. 8:30 to 18:15 passes in 12 minutes of riding.
+2. Thirteen skies, for a sun from 37° high to 6° below the horizon, are worked out ahead of time: 0.33 MB, fetched when picked, along with the morning and evening shadow maps. The two nearest are mixed on the graphics card.
+3. Hill shadows are only known for the three fixed times, so they fade from one to the next. They don't sweep.
+4. Tree shadows do move. Drawing them all at once took 88 ms, so a second map is drawn a slice at a time over 80 frames (160 on a phone). It then fades in over a second, and the two swap jobs.
+5. Lamps come on as the sun nears the horizon. Once no sunlight is left, the moon takes over. It stands where the midday sun stood, so its shadows are known.
+
+## The lake
+
+Nobody can see a single wave from kilometres away, so the lake is shaded by how rough each patch is.
+
+1. Gusts drift across it in streaks along the wind. Rougher water mirrors sky from higher up, which is bluer and darker than the sky at the horizon.
+2. The sun and moon glitter on waves tilted just right, by Cox and Munk's measurements of real seas (1954). From the run this never shows: in February both stay south of the lake, and the glitter falls on land. The sums stay in for anyone who moves the sun.
+3. Shallows are paler, by the depth of the lake's invented floor.
+4. Clouds shade it, as they shade the slopes.
+
+## Your day
+
+The log follows whoever is moving, rider or chair, and adds up the distance between pictures. A jump of over 40 m is taken for a fresh start, so it isn't counted. Ground that wavers by less than a metre adds nothing to metres down. The line has a point every 10 m. Past 12,000 points, every other one is dropped. What is stored is checked before it is used.
+
 ## Night
 
 1. The moon stands where the sun does at midday, so the midday shadow maps serve again and nothing more is downloaded. Its light is a fiftieth of the sun's, far more than a real moon's. The camera makes up for most of that.
@@ -444,6 +468,8 @@ WebGL 2 gets its own shorter way. Each surface works out its final screen colour
 3. The next list is started halfway there and built over several frames. If the view swings fast, the rest is finished at once, so no tree goes missing.
 4. When frames come too slowly, fewer pixels are drawn. If that isn't enough, distant trees thin out sooner and less snow falls, in two steps. A step that doesn't help is taken back.
 5. People too far off to be about two pixels wide are not drawn.
+6. Trees over 18 m away have straight branches, not curved ones, so they need fewer corners. They look the same.
+7. At night, one test rules out every spot that no lamp can reach.
 
 ## Groomed snow
 
@@ -486,7 +512,7 @@ A traced path, the chosen run, best times, ghosts and the settings live in `loca
 | CDLOD (Strugar, 2009) | One big mesh | 5 million lidar points is too many triangles; this draws detail only near the camera |
 | Slopes in a texture | Normals per vertex | Full detail at any distance, and slopes average correctly when shrunk |
 | Real trees from lidar points | Trees scattered by rule | The forest edges and gaps are Ridge Run's own |
-| Shadows baked ahead of time | Live shadow maps | Three fixed suns are enough, and baked shadows reach 15 km without artefacts |
+| Shadows baked ahead of time | Live shadow maps | They reach 15 km without artefacts. On a day that passes, hill shadows can only blend between known times |
 | Sound made from noise | Recordings | Nothing to download or license, and it follows the speed smoothly |
 | Sky from scattering physics | A gradient or photo | The haze and the blue in shadows come from the same calculation, so they agree |
 | Lake floor sloping down under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
@@ -566,12 +592,16 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - Trips: every one tried in the tests goes down on snow, keeps to the difficulty chosen and stays on the detailed snow. In the page, trips were ridden and skied, jumping to the end of each part, with WebGPU, and skied at phone size with WebGL 2.
 - On a simulated iPhone 17 the page loaded, rode the whole run, and kept its picture for 40 s on a night with the new clouds and fog.
 - Going to the start of a race held a simulated iPhone's page for about 2.4 s each time. It is now 0.2 s, or two holds of 0.4 and 0.2 s the first time, as what one can run into is listed only once.
+- Frames at 2160 × about 1300 with WebGPU, the graphics card's own time, in turns with the version before, on a busy Mac: 15.4 ms on a cloudy night against 17.2, and 12.6 on a clear day against 13.6. The lake and the passing day add nothing that stands out from the noise.
+- A day that passes takes about 0.1 ms of script in a typical frame. Now and then one takes longer, when a new known time is loaded: up to 68 ms, measured on a very busy Mac.
+- The lake at midday, in the spot measured before: 34, 75, 125, against 35, 83, 139 before and 35, 71, 111 in a photograph.
+- The day log was ridden, skied and taken up a lift in the page, at desktop and phone size. Pausing, loading again, a new day and both delete buttons work. This version has not been tried on a simulated or real iPhone.
 
 ## Privacy and security
 
-There are no accounts, no personal data, no analytics and no third-party requests. The page's security policy allows only its own files. Saved paths and ghosts are checked before use, since anything can be put in `localStorage`. The feedback link opens GitHub, where a person chooses what to send.
+There are no accounts, no personal data, no analytics and no third-party requests. The page's security policy allows only its own files. Saved paths, ghosts and days are checked before use, since anything can be put in `localStorage`. The feedback link opens GitHub, where a person chooses what to send.
 
 ## Later steps, and what they would change
 
-- **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. A sun that moves freely would need live shadows.
+- **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. More known times would also make hill shadows blend more closely on a day that passes.
 - **Runs further out:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

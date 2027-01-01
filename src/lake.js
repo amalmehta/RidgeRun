@@ -3,7 +3,7 @@
 // follows measurements of real water (Cox and Munk, 1954).
 import { Fn, If, cameraPosition, clamp, dFdx, dFdy, dot, exp, float, max, mix, normalize, pow, smoothstep, texture, vec2, vec3 } from 'three/tsl';
 
-const DEEP = [0.005, 0.022, 0.05]; // approximate: deep, very clear water seen from above, set against photographs from the ridge
+const DEEP = [0.007, 0.015, 0.024]; // approximate: deep, very clear water seen from above, set against photographs from the ridge
 const SHALLOW = [0.05, 0.135, 0.14]; // approximate: pale sand under a few metres of it
 const SHELF = 12; // metres; the lake's floor, which is invented, gets no deeper
 const GLOW = [0.34, 0.47, 0.42]; // share of the town's light that comes back off it. Set by eye.
