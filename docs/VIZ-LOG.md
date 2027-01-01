@@ -296,3 +296,19 @@ Snow already matched, so it was left alone. Cameras differ, so this is a nudge t
 4. The lake's measured colour had hardly moved, so blue was taken out of the deep water. It is now about halfway to the photographs.
 
 **What still gives it away.** Hill shadows fade between known times instead of sweeping. The sun's glitter never falls on the lake as seen from the run. The lake is still a little bluer than in photographs.
+
+## 2026-12-31: shadows that sweep, photos, lessons
+
+![Hill shadows at 8:40, 10:00, 16:00 and 16:30](images/sweep.jpg)
+
+![The photo mode](images/photo.jpg)
+
+![Lessons on a phone](images/lessons.jpg)
+
+**What changed after looking.**
+
+1. Hill shadows used to keep one outline and fade. Now the outline itself moves.
+2. The first way of finding the horizon took 3.2 s of processor time per bearing. Going row by row, and looking less far over fine ground, brought it to 1.9 s.
+3. Timing suggested that a passing day doubled the drawing time. Timed apart, the main picture took as long as ever (5.3 ms) and a slice of tree shadows a fraction of that. The timer probably counted the gap between the two, so nothing was changed.
+
+**What still gives it away.** Between two bearings a shadow's edge can be a little off, most late in the day.

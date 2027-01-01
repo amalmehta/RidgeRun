@@ -82,6 +82,9 @@ flowchart TD
 | `src/terrain-data.js` | Answers "how high is the ground here?" |
 | `src/lake.js` | The lake's colour |
 | `src/day.js` | The sun's path through a day, and what the light is like at any minute |
+| `src/horizon.js` | How high the land stands toward a bearing, from every spot |
+| `src/lessons.js` | The lessons' goals, what counts, and where they start |
+| `src/photo.js` | The photo mode's camera and its limits |
 | `src/log.js` | Adds up a day's runs, lifts and distance, and keeps its line |
 | `src/forest.js` | Unpacks the trees; leaves out any on the path; shade formula; what hides the lake |
 | `src/cover.js` | Plants trees beyond the lidar to match the cover map |
@@ -323,10 +326,22 @@ The camera's colour correction stays at its midday setting, so morning and eveni
 ### A day that passes
 
 1. The sun follows its real path on 10 February, worked out with NOAA's formulas. 8:30 to 18:15 passes in 12 minutes of riding.
-2. Thirteen skies, for a sun from 37° high to 6° below the horizon, are worked out ahead of time: 0.33 MB, fetched when picked, along with the morning and evening shadow maps. The two nearest are mixed on the graphics card.
-3. Hill shadows are only known for the three fixed times, so they fade from one to the next. They don't sweep.
+2. Thirteen skies, for a sun from 37° high to 6° below the horizon, are worked out ahead of time: 0.33 MB, fetched when picked. The two nearest are mixed on the graphics card.
+3. Hill shadows sweep. A spot is in shadow while the sun is lower than the horizon, seen from there. So a background worker finds the horizon's height from every spot, toward the sun's bearing, about every 20 minutes of the day. It uses the heights already on the page, so nothing is downloaded. The graphics card mixes two bearings and compares the result with the sun's height.
+   - The far grid is done first, and each finer one starts from it, so fine ground only needs to look 60 m ahead.
+   - The next bearing is ready before it is needed. It is copied in over a few pictures, in the place that doesn't show, to spread the work.
+   - After a jump in time, work on bearings no longer needed is dropped, and the nearest is done first. The photo mode says when shadows are still on their way.
+   - Halfway between two bearings it is least exact.
 4. Tree shadows do move. Drawing them all at once took 88 ms, so a second map is drawn a slice at a time over 80 frames (160 on a phone). It then fades in over a second, and the two swap jobs.
 5. Lamps come on as the sun nears the horizon. Once no sunlight is left, the moon takes over. It stands where the midday sun stood, so its shadows are known.
+
+## Lessons
+
+Each lesson counts one thing from the skier's own motion: changes of edge, metres to stop, metres on deep snow, metres on ice without skidding, jumps landed upright. The powder and ice lessons look along Ridge Run for the straight, clear way with the most of that snow, and start there. The ice lesson is on groomed snow, as in a race, so that new snow doesn't hide the ice.
+
+## Photos
+
+The ride stops being moved on, and a free camera draws the same scene. Time of day works as on a day that passes, at whatever minute the slider says. A saved photo is drawn once more, up to 3,840 pixels along its longer side (2,400 on a phone), and kept as a JPEG. On closing, the weather, the light and the settled snow go back to what they were.
 
 ## The lake
 
@@ -512,7 +527,7 @@ A traced path, the chosen run, best times, ghosts and the settings live in `loca
 | CDLOD (Strugar, 2009) | One big mesh | 5 million lidar points is too many triangles; this draws detail only near the camera |
 | Slopes in a texture | Normals per vertex | Full detail at any distance, and slopes average correctly when shrunk |
 | Real trees from lidar points | Trees scattered by rule | The forest edges and gaps are Ridge Run's own |
-| Shadows baked ahead of time | Live shadow maps | They reach 15 km without artefacts. On a day that passes, hill shadows can only blend between known times |
+| Shadows baked ahead of time | Live shadow maps | They reach 15 km without artefacts. A day that passes works out its own |
 | Sound made from noise | Recordings | Nothing to download or license, and it follows the speed smoothly |
 | Sky from scattering physics | A gradient or photo | The haze and the blue in shadows come from the same calculation, so they agree |
 | Lake floor sloping down under a flat plane | A drawn shoreline | The real shoreline falls out of the terrain |
@@ -593,7 +608,11 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - On a simulated iPhone 17 the page loaded, rode the whole run, and kept its picture for 40 s on a night with the new clouds and fog.
 - Going to the start of a race held a simulated iPhone's page for about 2.4 s each time. It is now 0.2 s, or two holds of 0.4 and 0.2 s the first time, as what one can run into is listed only once.
 - Frames at 2160 × about 1300 with WebGPU, the graphics card's own time, in turns with the version before, on a busy Mac: 15.4 ms on a cloudy night against 17.2, and 12.6 on a clear day against 13.6. The lake and the passing day add nothing that stands out from the noise.
-- A day that passes takes about 0.1 ms of script in a typical frame. Now and then one takes longer, when a new known time is loaded: up to 68 ms, measured on a very busy Mac.
+- A day that passes, at an iPhone's size on a heavily loaded Mac, over 25 swaps of hill shadows: a picture takes 6.4 ms of script while a swap is under way and 4.9 ms otherwise (middle values). The slowest 1% took 65 ms or more against 47, so most long waits there come from the busy Mac. Not yet measured on a quiet one, or on a phone.
+- Hill shadows against the maps baked by separate code, at 8:30 and 16:50: under 0.5% of spots differ (up to 1.5% with the quicker way phones use). Halfway between two bearings, against the exact answer: 0.8% of spots near the run are wrong in mid-morning, and 3.8% late in the afternoon.
+- One bearing takes about 1.9 s of processor time in the background, and about 1.2 s the quicker way, about once every 25 s of riding. On a very busy Mac each took 6 to 8 s or more to come, and after a jump in time the shadows were wrong until then.
+- At an iPhone's size, drawn by this Mac's graphics card with WebGPU: 4.8 ms on a clear day and 5.6 on a cloudy night. This says what costs most, not how fast a phone is.
+- A scripted skier passed all five lessons in the page.
 - The lake at midday, in the spot measured before: 34, 75, 125, against 35, 83, 139 before and 35, 71, 111 in a photograph.
 - The day log was ridden, skied and taken up a lift in the page, at desktop and phone size. Pausing, loading again, a new day and both delete buttons work. This version has not been tried on a simulated or real iPhone.
 
@@ -603,5 +622,5 @@ There are no accounts, no personal data, no analytics and no third-party request
 
 ## Later steps, and what they would change
 
-- **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. More known times would also make hill shadows blend more closely on a day that passes.
+- **More times of day:** add one to `OTHER_TIMES` in `tools/build_terrain.py`, rebuild, and add it to the page's list. A day that passes needs none of them.
 - **Runs further out:** the near tier would need to be split into tiles once it passes about 3 × 3 km.

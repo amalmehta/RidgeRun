@@ -251,6 +251,7 @@ export class RidgeScene {
     this.tree.ranges.clear();
     if (!this.passing) return this.relight();
     for (let k = 0; k < near.light.length; k += 4) near.light[k] = near.light[k + 2] = 0; // no hill in the way, for the moment it takes to know
+    this.day.lights[0].needsUpdate = true;
     this.letPass(this.passing.day, () => this.passing.minute);
   }
 
@@ -895,13 +896,24 @@ export class RidgeScene {
     const { held } = passing;
     const [a, b] = now.keys;
     this.day.height.value = now.height;
+    if (passing.filling && !now.keys.includes(passing.filling.key)) { // the time has jumped, so it is no longer of use
+      held[passing.filling.place] = null;
+      passing.filling = null;
+    }
     if (!passing.filling) {
-      const wanted = [a, b].find((key) => !held.includes(key));
+      const wanted = (now.turning > 0.5 ? [b, a] : [a, b]).find((key) => !held.includes(key)); // the nearer one first
       if (wanted) {
         const other = held.indexOf(wanted === a ? b : a);
         const place = other >= 0 ? 1 - other : this.day.turning.value > 0.5 ? 0 : 1;
         const filling = (passing.filling = { place, key: wanted, planes: null, tier: 0, from: 0, sent: 0 });
-        horizons.toward(wanted.azimuth).then((planes) => (filling.planes = planes), (error) => console.error(error));
+        horizons.toward(wanted.azimuth).then((planes) => (filling.planes = planes), (error) => {
+          console.error(error);
+          if (this.horizons !== horizons || passing.failed) return; // one more go, no more
+          passing.failed = true;
+          horizons.stop();
+          this.horizons = new Horizons(this.terrain.tiers, this.small);
+          passing.filling = null;
+        });
       } else if (now.next) horizons.toward(now.next.azimuth);
     }
     const { filling } = passing;

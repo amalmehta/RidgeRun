@@ -47,6 +47,7 @@ flowchart TD
 - **Glow, a park, a crowd.** The download is a fifth smaller. A headlamp lights the night and lamps cast shadows. The jumps grew into a park with boxes, a rail, named grabs and combos. Five computer racers can line up beside you.
 - **A cup, moving weather, honest lamps.** The ride no longer waits for the trees. Racers have names, three levels and a cup. Clouds shade the slopes and fog lies across the run. Trees and walls stop lamp light. The page had been showing through the edges of the trees; it no longer does.
 - **A whole day.** The light can move from morning to night as you ride, with lamps coming on. The lake got gusts, shallows and cloud shadows. The map adds up your day and saves it as a picture.
+- **Sweeping shadows, photos, lessons.** Hill shadows now creep across the slopes, worked out in the browser. Everything can be stopped for a photo from anywhere nearby. Five lessons teach the controls.
 
 ## Code map
 

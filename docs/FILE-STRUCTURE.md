@@ -11,6 +11,8 @@ src/
   scene.js            ground, lake, sky and haze on the graphics card
   lake.js             the lake's colour: gusts, glitter, shallows, cloud shadows
   day.js              a day that passes: the sun's path and the light at any minute
+  horizon.js          how high the hills stand toward the sun, for shadows that sweep
+  horizon-worker.js   does that off the main thread
   forest.js           where trees stand; shade and sight lines
   cover.js            the forest beyond the lidar, from the tree-cover map
   piste.js            where the runs are groomed
@@ -57,6 +59,8 @@ src/
   sound.js            wind, skis, thumps and gates, made as they play
   sharpness.js        pixels drawn, to stay smooth
   map.js              trail map: choosing runs, tracing and planning trips
+  lessons.js          ski lessons: goals, and where each starts
+  photo.js            the photo mode's free camera
   log.js              your day: runs, lifts, distance, top speed, where you went
   trip.js             finds a way from a start to a finish, by lifts and runs
   guide.js            names the peaks, lake, towns and lifts in view

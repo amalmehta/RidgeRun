@@ -32,6 +32,7 @@ One switch at the bottom picks what you do. Moving it starts that at once.
 | See yourself from behind, or go back to your own eyes | V, or the eye |
 | Turn your headlamp on or off, at night | L |
 | Name the peaks, lake, towns and lifts in view, or stop | N |
+| Take a photo | P |
 | Open the map | M |
 | Open settings | ⌘, |
 
@@ -54,6 +55,10 @@ The snow differs from place to place:
 | Ice | Blue-grey patches where a run is steep | Edges slip and braking takes longer |
 
 Skiing the same line again packs powder down and hardens a groomed run. Falling snow covers the ice and softens everything. Relaxed steering feels a little over half as much of it.
+
+### Lessons
+
+While skiing, press **Lessons** and pick one: turning, stopping, powder, ice or a first jump. Each has one goal, counted at the top of the view, and tips as you go. R starts it again. Passed lessons are remembered in your browser. They teach these controls, not real skiing.
 
 ### Racing
 
@@ -173,6 +178,18 @@ Press M, then click a run on the map or pick one from the list, and press **Star
 4. Press **Ride the trip**. It takes you down each run and up each lift in turn, whether you ride or ski.
 
 It knows the mapped lifts and runs only, not opening hours or snow reports. Where a lift's end lies off the detailed snow, the trip skips the walk between.
+
+## Taking a photo
+
+Press P, or the camera button. Everything stops, and you fly the camera.
+
+| To | On a computer | On a phone |
+| --- | --- | --- |
+| Look round | Drag | Drag |
+| Fly | W A S D or arrows, E up, Q down, Shift for faster | Hold the arrow buttons |
+| Zoom | Scroll, or the slider | Pinch, or the slider |
+
+Time of day and weather change for the photo only. **Save the photo** puts it with your downloads, without the buttons. P or Escape goes back to the ride. The camera stays within 400 m of you, as the far forest looks rough up close.
 
 ## Your day
 
