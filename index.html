@@ -43,6 +43,8 @@
           <button type="button" data-mode="jumps" title="Jumps, boxes and a rail beside Ridge Run (4)">Park</button>
         </div>
         <button id="outside" class="icon" type="button" aria-label="See yourself" title="See yourself (V)" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z" /><circle cx="12" cy="12" r="2.800" /></svg></button>
+        <button id="camera" class="icon" type="button" aria-label="Take a photo" title="Take a photo (P)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3.500l1.500-2.500h6L16.500 8H20v11H4z" /><circle cx="12" cy="13" r="3.400" /></svg></button>
+        <button id="learn" type="button" hidden>Lessons</button>
         <button id="top" class="icon" type="button" aria-label="Start again" title="Start again (R)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.500 8.500A8 8 0 1 1 4 13M5 3.500v5h5" /></svg></button>
         <button id="board" type="button" hidden></button>
         <button id="stop" type="button" hidden></button>
@@ -72,6 +74,39 @@
       <button class="lift" type="button"></button>
       <button id="another" type="button">Pick another run</button>
       <button id="stay" type="button">Stay and look around</button>
+    </section>
+
+    <section id="lessons" hidden aria-labelledby="lessons-title">
+      <h2 id="lessons-title">Ski lessons</h2>
+      <p id="lessons-says" role="status"></p>
+      <div id="lessons-list"></div>
+      <button id="lessons-close" type="button">Close</button>
+    </section>
+
+    <section id="photo" hidden aria-label="Photo mode">
+      <p id="photo-says" role="status"></p>
+      <div id="fly" role="group" aria-label="Move the camera">
+        <button type="button" data-fly="up 1" aria-label="Higher" title="Higher (E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20h14M12 16V4M7 9l5-5 5 5" /></svg></button>
+        <button type="button" data-fly="ahead 1" aria-label="Forward" title="Forward (W)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg></button>
+        <button type="button" data-fly="up -1" aria-label="Lower" title="Lower (Q)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14M12 8v12M7 15l5 5 5-5" /></svg></button>
+        <button type="button" data-fly="right -1" aria-label="Left" title="Left (A)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" /></svg></button>
+        <button type="button" data-fly="ahead -1" aria-label="Back" title="Back (S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" /></svg></button>
+        <button type="button" data-fly="right 1" aria-label="Right" title="Right (D)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg></button>
+      </div>
+      <div id="photo-bar">
+        <label>Time of day <output id="photo-clock"></output><input id="photo-time" type="range" min="510" max="1095" step="1" /></label>
+        <label>Zoom <output id="photo-times"></output><input id="photo-zoom" type="range" min="0" max="1" step="0.01" /></label>
+        <label>Weather
+          <select id="photo-weather">
+            <option value="clear">Clear</option>
+            <option value="snow">Snowing</option>
+            <option value="moving">Clouds, fog and wind</option>
+          </select>
+        </label>
+        <label class="check" id="photo-you"><input id="photo-me" type="checkbox" checked /> Show yourself</label>
+        <button id="photo-save" class="main" type="button">Save the photo</button>
+        <button id="photo-close" type="button">Back to the ride</button>
+      </div>
     </section>
 
     <div id="gauge" hidden>
@@ -156,12 +191,12 @@
         <summary>What's real here</summary>
         <p><b>Measured:</b> the ground (USGS lidar, 1 m apart near the run), the peaks, the lake's shoreline and level, where each tree near the run stood in 2022 with its height and width, the height of most of the lift towers, and where the sun stands at each time of day on 10 February. At night the town's lights stand on its mapped buildings and roads. The guide's names, and the heights of peaks, are the mapped ones; it names only what the measured ground and trees leave in view.</p>
         <p><b>Worked out:</b> sky colour, haze and shadows, from approximate physics. Beyond about 500 m from the run, the forest follows a 2021 map of tree cover: the right amount of forest in each place, but not the actual trees. South Lake Tahoe's buildings are plain boxes on their mapped outlines. The hotels at Stateline have measured heights; most other heights are guesses.</p>
-        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the clouds, fog and wind, the lake's ripples, how fast a day passes, the moguls on the black runs, the timed gates, the park beside Ridge Run and what a trick is worth, the computer racers, their names and how good they are, where the powder and ice lie and how they ski, the lodges' decks and signs, the moon, the stars, which lights are on at night and how far they reach, everyone's headlamps, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (the park and moguls aside) and gravity are real, but grip and drag are set by feel. So is how a snowboard differs from skis. The medal times come from an automatic skier or snowboarder racing the same gates on the same snow. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
+        <p><b>Invented:</b> the snow itself. Lidar is flown in summer, so the groomer lines, ski tracks, drifts, grain and sparkle are all made up. So are the kind and shape of each tree and the snow on it, the turns the ride makes and how its speed changes, the wind and ski sounds, and the look of the lodges beside the run, though each stands where it is mapped. The chairlifts' lines, towers and seats per chair are mapped too, but their shapes and speed are invented, and so are the falling snow, the clouds, fog and wind, the lake's ripples, how fast a day passes, the moguls on the black runs, the timed gates, the park beside Ridge Run and what a trick is worth, the computer racers, their names and how good they are, where the powder and ice lie and how they ski, the lodges' decks and signs, the moon, the stars, which lights are on at night and how far they reach, everyone's headlamps, the snow groomer, the ravens, the snow blowing off the ridges, how fast snow settles on things, and everyone you see, yourself included. When you ski it yourself, the slopes (the park and moguls aside) and gravity are real, but grip and drag are set by feel. So is how a snowboard differs from skis. What passes a lesson is made up too, and the lessons teach this page's controls, not real skiing. The medal times come from an automatic skier or snowboarder racing the same gates on the same snow. Trees are left out where your path would brush their branches and within 6 m of a lift line.</p>
         <p>Elevation and trees: U.S. Geological Survey, 3D Elevation Program. Distant forest: USDA Forest Service and the National Land Cover Database. Runs, lifts, buildings, roads and the names of peaks and towns: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a>.</p>
       </details>
       <details>
         <summary>What's stored</summary>
-        <p>Your path, chosen run, settings, best times, medals (which follow from them), best place in the cup, best score in the park, the line you took on your fastest recorded run of each course, and a log of your last two days here (runs, lifts, distance, top speed and where you went), in this browser only. Nothing is sent anywhere.</p>
+        <p>Your path, chosen run, settings, best times, medals (which follow from them), best place in the cup, best score in the park, lessons passed, the line you took on your fastest recorded run of each course, and a log of your last two days here (runs, lifts, distance, top speed and where you went), in this browser only. Nothing is sent anywhere.</p>
         <p>A link you copy for a friend holds only that run: its name, the time at each gate, the line you took and whether you were on skis or a snowboard. It goes where you send it and nowhere else.</p>
         <button id="forget" type="button">Delete my path, times, day and settings</button>
       </details>

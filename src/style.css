@@ -81,6 +81,25 @@ nav { right: var(--right); top: var(--top); display: flex; gap: 8px; }
 .icon { width: 40px; padding: 0; }
 .icon svg { margin: 0; vertical-align: middle; }
 #outside[aria-pressed='true'] { color: var(--blue); border-color: var(--blue); }
+body.photo > :is(#ui, #names, #gauge, #race, #finish, #next, #growing, #friend, #lessons) { display: none; }
+#photo { position: fixed; inset: 0; pointer-events: none; }
+#photo > * { position: absolute; pointer-events: auto; }
+#photo-bar { left: var(--left); right: var(--right); bottom: var(--bottom); display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 12px 16px; }
+#photo-bar label:not(.check) { flex: 1 1 150px; }
+#photo-bar output { float: right; color: var(--quiet); font-variant-numeric: tabular-nums; }
+#photo-bar input[type='range'], #photo-bar select { width: 100%; accent-color: var(--blue); }
+#photo-says { left: 50%; top: var(--top); transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); text-align: center; color: #fff; background: rgb(10 35 70 / .5); padding: 7px 14px 5px; border-radius: 8px; }
+#photo-says:empty { display: none; }
+#fly { right: var(--right); bottom: calc(var(--bottom) + var(--photo-bar, 90px) + 12px); display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; }
+#fly button { padding: 0; min-height: 44px; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#fly svg { margin: 0; vertical-align: middle; }
+#lessons { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px 14px; z-index: 1; }
+#lessons h2 { font-size: 22px; line-height: 1.2; }
+#lessons p { color: var(--quiet); margin: 3px 0 12px; }
+#lessons-list { margin-bottom: 12px; }
+#lessons-list button { display: grid; grid-template-columns: 1fr auto; column-gap: 12px; width: 100%; text-align: left; margin-bottom: 6px; padding: 9px 14px 7px; }
+#lessons-list span { color: inherit; font-size: 15px; grid-column: 1 / -1; }
+#lessons-list i { font-style: normal; font-size: 15px; }
 #finish { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(300px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px 8px; }
 #finish h2 { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 #finish p { color: var(--quiet); margin-top: 3px; }
@@ -190,6 +209,9 @@ progress { width: 190px; height: 5px; accent-color: #1f5fae; }
   #gauge { bottom: calc(var(--bottom) + 128px + var(--buttons, 40px)); }
 }
 @media (max-width: 640px) {
+  #photo-bar { gap: 8px 14px; padding: 10px 12px; }
+  #photo-bar label:not(.check) { flex-basis: 40%; }
+  #photo-bar button { flex: 1; }
   :root { --left: max(14px, env(safe-area-inset-left)); --right: max(14px, env(safe-area-inset-right)); --top: max(12px, env(safe-area-inset-top)); --bottom: max(14px, env(safe-area-inset-bottom)); }
   header p { display: none; }
   header { min-height: 40px; }

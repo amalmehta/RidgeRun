@@ -25,6 +25,8 @@ import { loadTown } from './town-data.js';
 import { HOME, PUSH } from './jumps.js';
 import { Tally } from './tricks.js';
 import { fromHash, holdsRace, toHash } from './share.js';
+import { LESSONS, Lesson, bestStart } from './lessons.js';
+import { FreeCamera, ZOOM } from './photo.js';
 import { LEVELS, Rivals } from './rivals.js';
 import { Cup, POINTS, RUNS as CUP_RUNS } from './cup.js';
 import { Film, Follower, filmRun, track } from './watch.js';
@@ -79,9 +81,9 @@ function readStore(tier, runs) {
       resample(saved.path, 1).length >= SHORTEST;
     const tricks = Number.isFinite(saved.tricks) && saved.tricks > 0 && saved.tricks < 1e6 ? Math.round(saved.tricks) : 0;
     const cups = Object.fromEntries(Object.keys(LEVELS).map((level) => [level, saved.cups?.[level]]).filter(([, place]) => Number.isInteger(place) && place > 0 && place < 7));
-    return { settings, cups, mine: good ? saved.path : null, own: good && saved.own !== false, run, best, tricks };
+    return { learned: new Set(Array.isArray(saved.learned) ? LESSONS.map((l) => l.id).filter((id) => saved.learned.includes(id)) : []), settings, cups, mine: good ? saved.path : null, own: good && saved.own !== false, run, best, tricks };
   } catch {
-    return { settings: { ...DEFAULTS }, cups: {}, mine: null, own: false, run: runs[0], best: {}, tricks: 0 };
+    return { learned: new Set(), settings: { ...DEFAULTS }, cups: {}, mine: null, own: false, run: runs[0], best: {}, tricks: 0 };
   }
 }
 
@@ -138,7 +140,7 @@ async function main() {
     sound.turn(false);
     awake?.release?.();
     awake = null;
-    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('friend').hidden = $('finish').hidden = $('loading').hidden = true;
+    $('ui').hidden = $('gauge').hidden = $('settings').hidden = $('map').hidden = $('next').hidden = $('friend').hidden = $('finish').hidden = $('loading').hidden = $('lessons').hidden = $('photo').hidden = true;
     $('growing').hidden = true;
     $('opening').hidden = false;
     $('opening').classList.remove('gone');
@@ -170,13 +172,13 @@ async function main() {
   const height = (x, z) => terrain.heightAt(x, z);
   let runs = listRuns(trails, terrain.near, height);
   // mine: the last path traced, kept while mapped runs are ridden. traced: the same when it is being ridden, or null.
-  let { settings, cups, mine, own: onMine, run, best, tricks } = readStore(terrain.near, runs);
+  let { settings, cups, mine, own: onMine, run, best, tricks, learned } = readStore(terrain.near, runs);
   let traced = onMine ? mine : null;
   let trip = null; // { from, to, parts, k: which part is under way, left: whether it was given up, moved: when it last went on to the next }. On snow, `traced` is that part's path.
   const save = () => {
     $('forget').textContent = 'Delete my path, times, day and settings';
     try {
-      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced && traced === mine), run: run.name, best, tricks, cups }));
+      localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced && traced === mine), run: run.name, best, tricks, cups, learned: [...learned] }));
     } catch {
       // Private windows can refuse storage; the ride still works, it just isn't remembered.
     }
@@ -209,7 +211,7 @@ async function main() {
     scene.dusk = scene.passing.now.lit > 0;
     showClock();
   }
-  const isDark = () => hour === 'night' || (hour === 'day' && scene.passing.now.lit > 0.4);
+  const isDark = () => (scene.passing ? scene.passing.now.lit > 0.4 : hour === 'night');
   async function chooseTime() {
     const wanted = settings.time;
     $('time-says').textContent = wanted === hour ? '' : 'Loading';
@@ -378,6 +380,7 @@ async function main() {
   }
   function begins(next) {
     putAway();
+    lesson = null;
     // A race is on a run of its own, not on part of a trip.
     if (trip && next === 'race') chooseRun((trip.parts[trip.k].runs ?? []).find((r) => runs.some((q) => q.name === r.name))?.name ?? run.name);
     mode = next;
@@ -396,6 +399,7 @@ async function main() {
   }
   /** From the start of whatever one is doing. */
   function startAgain() {
+    if (lesson) return takeLesson(lesson.k);
     if (cup && mode === 'race' && race?.state === 'finished') return nextInCup(); // once finished, it counts
     if (mode === 'jumps') return toTheJumps();
     if (trip?.parts[trip.k].lift && !trip.left) return goOn(trip.k);
@@ -415,6 +419,7 @@ async function main() {
   for (const button of modeButtons) button.addEventListener('click', () => setMode(button.dataset.mode));
 
   // ---- Timed gates ----
+  let lesson = null; // the one being taken
   let race = null; // the go in progress, only while steering with gates up
   const ghosts = new Ghosts();
   ghosts.kept = withoutOldDays(ghosts.kept, courseOfTheDay(new Date(), runs).key);
@@ -510,7 +515,13 @@ async function main() {
   let flash = ''; // the last thing the course said, and for how much longer it stays up
   let flashing = 0;
   function showRace() {
-    $('race').hidden = !race && !(steering && tally.count && !replay);
+    const taught = lesson && steering && !replay;
+    $('race').hidden = !race && !(steering && tally.count && !replay) && !taught;
+    if (taught) {
+      if ($('clock').textContent !== lesson.name) $('clock').textContent = lesson.name;
+      if ($('race-facts').textContent !== lesson.progress) $('race-facts').textContent = lesson.progress;
+      return;
+    }
     if (!race) {
       if ($('race').hidden) return;
       const [points, facts] = [`${tally.total.toLocaleString('en-US')} points`, `${tally.count} ${tally.count > 1 ? 'tricks' : 'trick'}${tally.combo > 1 && tally.linked(free.clock) ? ` · ${tally.combo} in a row` : ''}${tricks ? ` · best ${tricks.toLocaleString('en-US')}` : ''}`];
@@ -681,12 +692,12 @@ async function main() {
     if (steer || brake || push || pressed.length) using = 'pad';
     if (across || up) turn(across * 2.1 * dt, -up * 1.2 * dt);
     if (mapOpen() || !$('settings').hidden) return;
-    const card = ['friend', 'finish', 'next'].map($).find((c) => !c.hidden);
+    const card = ['friend', 'lessons', 'finish', 'next'].map($).find((c) => !c.hidden);
     if (idle && (push || steer) && steering && !playing && !card && !replay && !aloft) togglePlay(); // as a key would
     for (const button of pressed) {
       wake();
       if (card && button === 0) return card.querySelector('button.main:not([hidden])')?.click();
-      if (card && button === 1) return card.id === 'finish' ? $('stay').click() : card.id === 'friend' ? $('friend-choices').lastElementChild.click() : undefined;
+      if (card && button === 1) return card.id === 'lessons' ? hideLessons() : card.id === 'finish' ? $('stay').click() : card.id === 'friend' ? $('friend-choices').lastElementChild.click() : undefined;
       if (button === 9) togglePlay();
       else if (button === 3) setOutside();
       else if (replay || aloft || card) {
@@ -750,7 +761,7 @@ async function main() {
     putAway();
     if (!free) {
       const { waiting } = scene.obstacles;
-      free = new FreeSki(height, hits, (x, z) => terrain.near.inset(x, z), (x, z) => scene.snow.at(x, z, Boolean(race))); // every race is on groomed snow, whatever has fallen since
+      free = new FreeSki(height, hits, (x, z) => terrain.near.inset(x, z), (x, z) => scene.snow.at(x, z, Boolean(race || lesson?.groomed))); // every race is on groomed snow, whatever has fallen since
       free.waiting = waiting;
       free.onJump = (x, z) => scene.inPark(x, z);
       free.rails = scene.rails;
@@ -775,6 +786,7 @@ async function main() {
     view.focus({ preventScroll: true });
   }
   function stopSteering() {
+    lesson = null;
     if (!steering) return;
     steering = false;
     race = ghost = rivals = null;
@@ -817,7 +829,7 @@ async function main() {
   const SNOWS = [['deep', 0.6, 'Deep powder. It slows you down, and lands softly.'], ['ice', 0.55, 'Ice! Your edges slip. Go easy on the turns.']];
   const told = new Set();
   function tellSnow() {
-    if (race || flashing > 0 || free.speed < 4 || free.air || free.fallen) return;
+    if (race || lesson || flashing > 0 || free.speed < 4 || free.air || free.fallen) return;
     if (free.bite < 0.8 && free.skid > 1.5 && !told.has('loose')) {
       told.add('loose');
       [flash, flashing] = ['Your edges let go. Ease off, then turn again.', 3];
@@ -830,7 +842,7 @@ async function main() {
   }
   function skiFreely(dt) {
     const wanted = controls();
-    if (!$('finish').hidden && Math.abs(wanted.steer) < 0.3 && !wanted.push) wanted.brake = 1; // comes to a stop behind the card
+    if (!($('finish').hidden && $('lessons').hidden) && Math.abs(wanted.steer) < 0.3 && !wanted.push) wanted.brake = 1; // comes to a stop behind the card
     if (playing && !scrubbing && dt > 0) {
       const { people } = scene.skiers;
       const [x, z, up] = [free.x, free.z, !free.fallen];
@@ -847,6 +859,7 @@ async function main() {
       else if (free.thump > 2.2) sound.knock(Math.min(0.8, (free.thump - 1.6) / 9));
       if (up && free.fallen) sound.slide();
       judge(dt, x, z);
+      if (lesson) learn(dt);
       if (free.landed) landed();
       else if (!race && tally.combo > 1) showRace(); // so that a combo that has run out goes
       if (flashing > 0) flashing -= dt;
@@ -858,8 +871,251 @@ async function main() {
     begun ||= held.size > 0 || stick.finger !== null || Math.abs(wanted.steer) > 0.2;
     if (begun) hint -= dt;
     stuck = playing && free.speed < 0.4 && !wanted.brake && !free.fallen && path.length - ride.s > AT_THE_BOTTOM ? stuck + dt : 0;
-    coach(!race && free.slide && tally.count < 8 ? advise('rail') : !race && free.flight?.built && tally.count < 2 ? advise('air') : free.fallen && !(flashing > 0 && free.fallen > 1) ? advise('fell') : flashing > 0 ? flash : stuck > 1.5 ? advise('stuck') : free.atEdge ? EDGE : hint > 0 ? advise('how') : '');
+    coach(!race && free.slide && tally.count < 8 ? advise('rail') : !race && free.flight?.built && tally.count < 2 ? advise('air') : free.fallen && !(flashing > 0 && free.fallen > 1) ? advise('fell') : lesson ? (hint > 0 && lesson.count === 0 && !lesson.says ? advise('how') : stuck > 1.5 ? advise('stuck') : free.atEdge ? EDGE : lesson.says || lesson.tip) : flashing > 0 ? flash : stuck > 1.5 ? advise('stuck') : free.atEdge ? EDGE : hint > 0 ? advise('how') : '');
   }
+
+  // ---- Lessons ----
+  const lessonStarts = {}; // where the powder and ice lessons start, looked for the first time each is taken
+  const startOf = (what) => {
+    const line = resample(run.line, 1).points;
+    return (lessonStarts[what] ??= bestStart(line, what, (x, z) => scene.snow.asGroomed(x, z), (x, z) => terrain.near.inset(x, z) > 60 && !hits(x, z).length && !scene.inPark(x, z, 1)));
+  };
+  function takeLesson(k) {
+    putAway();
+    if (traced || trip || run.name !== HOME) chooseRun(HOME);
+    begins('ski');
+    if (!steering) startSteering();
+    race = rivals = ghost = null;
+    const next = new Lesson(k);
+    const at = { powder: () => startOf('deep'), ice: () => startOf('ice'), jump: () => scene.park.entry }[next.id]?.();
+    standOn(0);
+    if (at) {
+      free.start(at.x, at.z, at.heading, next.id === 'jump' ? PUSH : PUSH_OFF);
+      ride.s = alongPath();
+    }
+    lesson = next;
+    playing = true;
+    handBack = 0;
+    look.yaw = look.pitch = look.toYaw = look.toPitch = 0;
+    [hint, begun, stuck, flashing] = [4, false, 0, 0];
+    showRace();
+    showButton();
+    view.focus({ preventScroll: true });
+  }
+  /** After each step on snow in a lesson. */
+  function learn(dt) {
+    if (lesson.step(dt, free)) sound.chime('passed');
+    showRace();
+    if (!lesson.done) return;
+    if (!learned.has(lesson.id)) {
+      learned.add(lesson.id);
+      save();
+    }
+    if (lesson.over > 1.3) showLessons(lesson);
+  }
+  /** The list of lessons. passed: the one just done, if any. */
+  function showLessons(passed = null) {
+    closeSettings();
+    letGo();
+    const next = LESSONS.findIndex((l, i) => !learned.has(l.id) && i !== passed?.k);
+    $('lessons-title').textContent = passed ? `${passed.name}: passed` : 'Ski lessons';
+    $('lessons-says').textContent = learned.size === LESSONS.length ? 'You have passed them all. Take any again.' : passed ? 'Ready for the next one?' : 'Short goals on the real slopes. They teach the controls here, not real skiing.';
+    $('lessons-list').replaceChildren(...LESSONS.map(({ id, name, aim }, k) => {
+      const button = cell('button', '', k === next ? 'main' : '');
+      button.type = 'button';
+      button.append(cell('b', name), cell('i', learned.has(id) ? 'Passed' : ''), cell('span', aim));
+      button.addEventListener('click', () => {
+        $('lessons').hidden = true;
+        veil(() => takeLesson(k));
+      });
+      return button;
+    }));
+    if (passed) lesson = null;
+    else waits = playing;
+    if (!passed) playing = false;
+    $('lessons').hidden = false;
+    showRace();
+    showButton();
+    ($('lessons-list').querySelector('.main') ?? $('lessons-close')).focus({ preventScroll: true });
+  }
+  let waits = true; // whether the ride was under way when the list was opened
+  function hideLessons() {
+    if ($('lessons').hidden) return;
+    $('lessons').hidden = true;
+    playing ||= waits;
+    showButton();
+    view.focus({ preventScroll: true });
+  }
+  $('learn').addEventListener('click', () => showLessons());
+  $('lessons-close').addEventListener('click', hideLessons);
+
+  // ---- Photos ----
+  let photo = null; // {camera, was: what to put back, minute, lit: whether the time was changed, held: where it is told to fly, fingers}
+  const FLY = { w: ['ahead', 1], ArrowUp: ['ahead', 1], s: ['ahead', -1], ArrowDown: ['ahead', -1], a: ['right', -1], ArrowLeft: ['right', -1], d: ['right', 1], ArrowRight: ['right', 1], e: ['up', 1], q: ['up', -1] };
+  const MINUTES = { morning: STARTS, midday: 12.25 * 60, sunset: 16 * 60 + 50, night: ENDS };
+  const canPhoto = () => !photo && !lost && !mapOpen() && scene.furnished;
+  function openPhoto() {
+    if (!canPhoto()) return;
+    closeSettings();
+    hideLessons();
+    letGo();
+    guide?.hide();
+    const own = !replay && !aloft && outside < 0.5;
+    const me = aloft ? null : { ...(replay ? replay.now : body()), outside: true };
+    const camera = new FreeCamera(seen, { heightAt: height, inset: (x, z) => terrain.near.inset(x, z), own });
+    photo = { camera, me, ghost: haunting(), lamp: headlamp(), held: new Map(), fingers: new Map(), minute: hour === 'day' ? minute : MINUTES[hour], lit: false, was: { light: scene.light, settled: scene.day.settled.value } };
+    sound.follow(0, 0);
+    document.body.classList.add('photo');
+    $('photo').hidden = false;
+    $('photo-time').value = photo.minute;
+    $('photo-weather').value = settings.weather;
+    $('photo-me').checked = true;
+    $('photo-you').hidden = !me;
+    $('photo-says').textContent = TOUCH ? 'Drag to look round, pinch to zoom.' : 'Drag to look round, scroll to zoom. W A S D to fly, E and Q for up and down.';
+    showPhoto();
+    view.focus({ preventScroll: true });
+  }
+  function closePhoto() {
+    const { was, lit } = photo;
+    photo = null;
+    document.body.classList.remove('photo');
+    $('photo').hidden = true;
+    if (scene.weather !== settings.weather) {
+      scene.setWeather(settings.weather);
+      scene.day.settled.value = was.settled;
+    }
+    if (lit) {
+      if (hour === 'day') scene.jumpTo(minute);
+      else scene.setTime(was.light);
+    }
+    view.focus({ preventScroll: true });
+  }
+  function showPhoto() {
+    const { zoom } = photo.camera;
+    $('photo-clock').textContent = clockTime(photo.minute);
+    $('photo-times').textContent = `${zoom.toFixed(1)}×`;
+    $('photo-zoom').value = Math.log(zoom / ZOOM[0]) / Math.log(ZOOM[1] / ZOOM[0]);
+  }
+  /** Light the photo for its minute. whole: put the trees' shadows right at once, not just the sun and the sky. */
+  async function lightPhoto(whole) {
+    const mine = photo;
+    photo.lit = true;
+    if (!scene.passing) {
+      if (photo.fetching) return;
+      photo.fetching = true;
+      $('photo-says').textContent = 'Loading the light';
+      try {
+        const day = await (arriving.day ??= fetchTime('day'));
+        if (photo !== mine || !(await scene.letPass(day, () => mine.minute))) return;
+        $('photo-says').textContent = '';
+      } catch (error) {
+        console.error(error);
+        delete arriving.day;
+        if (photo !== mine) return;
+        photo.lit = false;
+        $('photo-says').textContent = "The light didn't load. Try again.";
+      } finally {
+        mine.fetching = false;
+      }
+    } else if (whole) scene.jumpTo(photo.minute);
+    photo.lamp = headlamp();
+  }
+  /** What everything but the camera looks like, for the scene. */
+  const standing = () => [$('photo-me').checked ? photo.me : null, photo.ghost, rivals && !replay ? rivals.bodies(height, 0) : []];
+  function takePhoto(dt) {
+    const { camera, held } = photo;
+    const wanted = { fast: held.get('fast') };
+    for (const [way, much] of [...held.values()].filter(Array.isArray)) wanted[way] = (wanted[way] ?? 0) + much;
+    camera.step(dt, wanted);
+    if (scene.passing && photo.lit) scene.passTo(photo.minute);
+    scene.headlamp = photo.lamp && { ...photo.lamp, own: true };
+    scene.render(camera, 0, ...standing());
+  }
+  async function savePhoto() {
+    const button = $('photo-save');
+    button.disabled = true;
+    const blob = await scene.picture(photo.camera, SMALL ? 2400 : 3840, ...standing());
+    button.disabled = false;
+    if (!blob) return void ($('photo-says').textContent = "Couldn't make the photo. Try again.");
+    const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `ridge-run-photo-${Date.now()}.jpg` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    $('photo-says').textContent = 'Saved with your downloads. If you share it, credit the map data: USGS and © OpenStreetMap contributors.';
+  }
+  $('camera').addEventListener('click', openPhoto);
+  $('photo-close').addEventListener('click', closePhoto);
+  $('photo-save').addEventListener('click', savePhoto);
+  for (const kind of ['input', 'change'])
+    $('photo-time').addEventListener(kind, () => {
+      photo.minute = Number($('photo-time').value);
+      showPhoto();
+      lightPhoto(kind === 'change');
+    });
+  $('photo-zoom').addEventListener('input', () => {
+    photo.camera.zoom = ZOOM[0] * (ZOOM[1] / ZOOM[0]) ** Number($('photo-zoom').value);
+    showPhoto();
+  });
+  $('photo-weather').addEventListener('change', () => {
+    scene.setWeather($('photo-weather').value);
+    if ($('photo-weather').value === settings.weather) scene.day.settled.value = photo.was.settled;
+  });
+  for (const button of document.querySelectorAll('#fly button')) {
+    const [way, much] = button.dataset.fly.split(' ');
+    const go = (on) => photo && (on ? photo.held.set(button, [way, Number(much)]) : photo.held.delete(button));
+    button.addEventListener('pointerdown', (e) => {
+      button.setPointerCapture(e.pointerId);
+      go(true);
+    });
+    for (const end of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'keyup']) button.addEventListener(end, () => go(false));
+    button.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && go(true));
+  }
+  new ResizeObserver(() => document.documentElement.style.setProperty('--photo-bar', `${$('photo-bar').offsetHeight}px`)).observe($('photo-bar'));
+  $('view').addEventListener('wheel', (e) => {
+    if (!photo) return;
+    e.preventDefault();
+    photo.camera.magnify(Math.exp(-e.deltaY * 0.002));
+    showPhoto();
+  }, { passive: false });
+  /** Fingers, or the mouse, on the picture: one turns the camera, two zoom. */
+  function aimPhoto(e) {
+    const { fingers, camera } = photo;
+    if (e.type === 'pointerdown') {
+      $('view').setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, [e.clientX, e.clientY]);
+      return;
+    }
+    const was = fingers.get(e.pointerId);
+    if (!was) return;
+    if (e.type !== 'pointermove') return fingers.delete(e.pointerId);
+    const spread = () => {
+      const [a, b] = [...fingers.values()];
+      return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1;
+    };
+    const before = fingers.size === 2 && spread();
+    fingers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (before) {
+      camera.magnify(spread() / before);
+      showPhoto();
+    } else if (fingers.size === 1) camera.turn((was[0] - e.clientX) * 0.0026, (e.clientY - was[1]) * 0.0026);
+  }
+  for (const kind of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'])
+    $('view').addEventListener(kind, (e) => {
+      if (!photo) return;
+      e.stopImmediatePropagation();
+      if (!e.button || kind !== 'pointerdown') aimPhoto(e);
+    });
+  /** A key while the photo mode is on. */
+  function keyPhoto(e) {
+    if (e.key === 'Escape' || (e.key.toLowerCase() === 'p' && !e.repeat)) return closePhoto();
+    if (e.metaKey || e.ctrlKey || e.altKey || e.target.matches('input, select')) return;
+    if (e.key === 'Shift') return photo.held.set('fast', true);
+    const way = FLY[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (!way) return;
+    e.preventDefault();
+    photo.held.set(e.code, way);
+  }
+  addEventListener('keyup', (e) => photo && (e.key === 'Meta' ? photo.held.clear() : photo.held.delete(e.key === 'Shift' ? 'fast' : e.code)));
+  addEventListener('blur', () => photo?.held.clear());
 
   // ---- Seen from outside ----
   const film = new Film(); // the last run skied by hand
@@ -1154,12 +1410,14 @@ async function main() {
     say($('stop'), replay ? 'Stop the replay' : aloft ? 'Skip to the top' : '');
     offered = busy || !scene.furnished || (cup && !cup.over) || !(atEnd || steering) ? [] : liftsFrom(scene.lifts.lifts, steering ? [free.x, free.z] : [pose.x, pose.z], atEnd ? TO_THE_LIFT : BESIDE_LIFT, run.line[0]);
     if (trip && !trip.left && atEnd && !busy && !lost && (trip.parts[trip.k].lift || trip.parts[trip.k + 1])) return onward();
-    const card = atEnd && !stayed && !busy && !lost && $('friend').hidden;
+    const card = atEnd && !stayed && !busy && !lost && $('friend').hidden && $('lessons').hidden;
     say($('board'), atEnd && stayed && !busy ? 'What next?' : !atEnd && offered[0] ? `Ride ${offered[0].name} up` : '');
     const { outside: from } = settings;
     if ($('outside').ariaPressed !== String(from)) $('outside').ariaPressed = String(from);
     if ($('outside').hidden !== Boolean(replay)) $('outside').hidden = Boolean(replay);
     if ($('top').hidden !== !(steering || atEnd)) $('top').hidden = !(steering || atEnd);
+    if ($('learn').hidden !== (mode !== 'ski' || busy)) $('learn').hidden = mode !== 'ski' || busy;
+    if ($('camera').hidden !== !scene.furnished) $('camera').hidden = !scene.furnished;
     if (card) {
       const next = mode === 'race' && cup;
       say($('again'), trip && !trip.left ? 'Do the trip again' : !next ? AGAIN[mode] : cup.over ? 'Race the cup again' : CUP_RUNS[raced()] ? `Next: ${CUP_RUNS[raced()]}` : 'See who won');
@@ -1590,7 +1848,7 @@ async function main() {
     letGo();
     $('gauge').hidden = true;
     $('map').hidden = false;
-    $('ui').inert = view.inert = $('next').inert = $('finish').inert = true;
+    $('ui').inert = view.inert = $('next').inert = $('finish').inert = $('lessons').inert = true;
     trailMap.setPath(traced ?? run.line, path.traced, trip);
     showRun();
     trailMap.rider = [pose.x, pose.z];
@@ -1602,7 +1860,7 @@ async function main() {
     $('bests').hidden = true;
     $('gauge').hidden = !(steering || replay || (aloft && !aloft.top));
     $('map').hidden = true;
-    $('ui').inert = view.inert = $('next').inert = $('finish').inert = false;
+    $('ui').inert = view.inert = $('next').inert = $('finish').inert = $('lessons').inert = false;
     trailMap.tracing = trailMap.planning = false;
     view.focus({ preventScroll: true });
   };
@@ -1967,6 +2225,7 @@ async function main() {
     log.clear();
     forgetStored(LOG);
     ghosts.forget();
+    learned.clear();
     ghost = null;
     best = {};
     cups = {};
@@ -1990,6 +2249,8 @@ async function main() {
   // ---- Keys ----
   addEventListener('keydown', (e) => {
     if (lost || !rolling) return; // there is nothing to steer, start again or show on the map until the ride is under way
+    if (photo) return keyPhoto(e);
+    if (e.key === 'Escape' && !$('lessons').hidden) return hideLessons();
     const command = e.metaKey || e.ctrlKey;
     if (e.key === 'Escape' && !$('log').hidden) {
       hideLog();
@@ -2036,6 +2297,7 @@ async function main() {
     else if (e.key.toLowerCase() === 'r') e.repeat || startAgain();
     else if ('1234'.includes(e.key) && !replay && !aloft) setMode(modeButtons[e.key - 1].dataset.mode);
     else if (e.key.toLowerCase() === 'v') setOutside();
+    else if (e.key.toLowerCase() === 'p') e.repeat || openPhoto();
     else if (e.key.toLowerCase() === 'n') {
       settings.guide = !settings.guide;
       applySettings();
@@ -2062,7 +2324,7 @@ async function main() {
     $('ui').classList.remove('resting');
     clearTimeout(resting);
     resting = setTimeout(() => {
-      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || !$('friend').hidden || !$('finish').hidden || $('ui').querySelector(':focus-visible');
+      const busy = !playing || !$('settings').hidden || mapOpen() || !$('next').hidden || !$('lessons').hidden || !$('friend').hidden || !$('finish').hidden || $('ui').querySelector(':focus-visible');
       if (!busy) $('ui').classList.add('resting');
     }, 4000);
   };
@@ -2088,6 +2350,7 @@ async function main() {
     before = now;
     if (mapOpen()) return sound.follow(0, 0);
     const dt = Math.min(0.1, ms / 1000);
+    if (photo) return takePhoto(dt);
     readController(dt);
     if (playing && !scrubbing && !steering && !replay && !aloft) {
       const was = ride.done;
@@ -2107,7 +2370,7 @@ async function main() {
       scene.pixelRatio = ratio;
       scene.resize();
     }
-    scene.raced.value = race ? 1 : 0;
+    scene.raced.value = race || lesson?.groomed ? 1 : 0;
     scene.headlamp = headlamp();
     scene.render(seen, still ? 0 : dt, own(), haunting(), rivals && !replay ? rivals.bodies(height, playing ? dt : 0) : []);
     const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
@@ -2132,7 +2395,7 @@ async function main() {
   dropEarly();
   wake();
   if (checking)
-    window.ridgeRun = { trailMap, log, setMinute: (m) => { minute = m; scene.jumpTo(m); passTime(0); }, passTime, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { takeLesson, get lesson() { return lesson; }, get photo() { return photo; }, openPhoto, closePhoto, trailMap, log, setMinute: (m) => { minute = m; scene.jumpTo(m); passTime(0); }, passTime, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
   try {

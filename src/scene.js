@@ -1124,6 +1124,19 @@ export class RidgeScene {
     return { posts: [...legs, ...towers], boxes: [...this.lodges, ...decks, ...stairs, ...racks, ...rails], waiting: people.filter((p) => p.skis || p.walks) };
   }
 
+  /** A large picture of what render() would show: a promise of a JPEG, or of null. wide: pixels along the longer side. */
+  async picture(pose, wide, ...others) {
+    const { canvas, pixelRatio } = this;
+    this.pixelRatio = Math.max(pixelRatio, Math.min(4, wide / Math.max(canvas.clientWidth, canvas.clientHeight)));
+    this.resize();
+    this.render(pose, 0, ...others);
+    const made = new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.92)); // in the same go, before the browser takes the picture away
+    return made.finally(() => {
+      this.pixelRatio = pixelRatio;
+      this.resize();
+    });
+  }
+
   /** Leave out far-off detail, for a device that is still too slow with few pixels. level: 0 for none, up to 2. */
   setLevel(level) {
     this.level = level;
