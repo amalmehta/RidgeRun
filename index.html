@@ -129,8 +129,10 @@
           <option value="midday">Midday, 12:15</option>
           <option value="sunset">Near sunset, 16:50</option>
           <option value="night">Night, by moonlight</option>
+          <option value="day">A day that passes</option>
         </select>
       </label>
+      <p id="passing" hidden>It is <output id="clock" aria-live="off"></output>, and time passes while you ride. <button id="dawn" type="button">Back to morning</button></p>
       <label class="check"><input id="headlamp" type="checkbox" /> Headlamp at night (L)</label>
       <label>Weather
         <select id="weather">
@@ -159,9 +161,9 @@
       </details>
       <details>
         <summary>What's stored</summary>
-        <p>Your path, chosen run, settings, best times, medals (which follow from them), best place in the cup, best score in the park, and the line you took on your fastest recorded run of each course, in this browser only. Nothing is sent anywhere.</p>
+        <p>Your path, chosen run, settings, best times, medals (which follow from them), best place in the cup, best score in the park, the line you took on your fastest recorded run of each course, and a log of your last day here (runs, lifts, distance, top speed and where you went), in this browser only. Nothing is sent anywhere.</p>
         <p>A link you copy for a friend holds only that run: its name, the time at each gate, the line you took and whether you were on skis or a snowboard. It goes where you send it and nowhere else.</p>
-        <button id="forget" type="button">Delete my path, times and settings</button>
+        <button id="forget" type="button">Delete my path, times, day and settings</button>
       </details>
       <p><a id="feedback" href="https://github.com/amalmehta/RidgeRun/issues/new" target="_blank" rel="noreferrer">Send feedback</a></p>
     </aside>
@@ -191,11 +193,19 @@
         <button id="day" type="button">Course of the day</button>
         <button id="cup" type="button">Race the cup</button>
         <button id="open-bests" type="button">Your bests</button>
+        <button id="open-log" type="button">Your day</button>
       </div>
       <aside id="bests" hidden aria-labelledby="bests-title">
         <header><h2 id="bests-title">Your bests</h2><button id="close-bests" type="button">Close</button></header>
         <p id="bests-says" role="status"></p>
         <ul id="bests-list"></ul>
+      </aside>
+      <aside id="log" hidden aria-labelledby="log-title">
+        <header><h2 id="log-title">Your day</h2><button id="close-log" type="button">Close</button></header>
+        <p id="log-says" role="status"></p>
+        <dl id="log-sums"></dl>
+        <ul id="log-list"></ul>
+        <div id="log-does"><button id="log-save" class="main" type="button">Save a picture</button><button id="log-clear" type="button">Delete this day</button></div>
       </aside>
     </section>
 

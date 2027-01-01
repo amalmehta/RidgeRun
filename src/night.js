@@ -34,6 +34,7 @@ export function moonlit({ sun, pixels, balance }) {
 export class Night {
   constructor() {
     this.on = uniform(0); // 1 at night
+    this.dark = uniform(0); // how well stars show
     this.pictures = 0;
     this.carried = new Map(); // for each lamp that moves, how far its light gets, and when that was worked out
     this.lamp = uniform(0); // what makes a light come out as bright on the screen as it is written, whatever the camera does
@@ -113,11 +114,12 @@ export class Night {
     });
   }
 
-  /** exposure: what the camera is set to now, and what it is on a clear midday. */
-  set(on, exposure, usual) {
-    this.on.value = on ? 1 : 0;
-    this.lamp.value = on ? 1 / exposure : 0;
-    this.bulbs.value = on ? usual / exposure : 1;
+  /** lit: how far the lamps are on, 0 to 1. exposure: what the camera is set to now. usual: what it is on a clear midday. dark: how well stars show. */
+  set(lit, exposure, usual, dark = lit) {
+    this.on.value = lit > 0 ? 1 : 0;
+    this.lamp.value = lit / exposure;
+    this.dark.value = dark;
+    this.bulbs.value = 1 + lit * (usual / exposure - 1);
   }
 
   /** Two lamps on each lodge, one over each long wall. lodges: from findLodges(). */

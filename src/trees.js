@@ -3,7 +3,7 @@
 // Every tree's numbers stay on the graphics card in one texture. A frame only says which of them to draw.
 import * as THREE from 'three/webgpu';
 import {
-  Discard, Fn, abs, atan, attribute, cameraPosition, clamp, dot, float, floor, fract, instanceIndex, int, ivec2, max, min, mix, normalize, sin,
+  Discard, Fn, If, abs, atan, attribute, cameraPosition, clamp, dot, float, floor, fract, instanceIndex, int, ivec2, max, min, mix, normalize, sin,
   positionGeometry, select, smoothstep, texture, textureLoad, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { KINDS, SEGMENTS, sprayTexture, treeShape } from './foliage.js';
@@ -43,6 +43,8 @@ const ROW = 1024; // trees per row of the texture; each takes two texels: x, y, 
 const THINNED = 4; // a tree is listed as its number times this, plus how far it is thinned
 
 /** The shadows of the trees and buildings, as a map over the near ground. Empty, so full sun, until Trees.update() draws it. */
+const SMOOTH = { minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 };
+const TRADES = 1; // seconds in which one shadow map takes over from the other
 export class Shade {
   constructor(near) {
     this.near = near;
@@ -51,19 +53,69 @@ export class Shade {
     // The sun as the shadow map needs it: the level direction toward it, and how far it climbs per metre.
     this.sunward = uniform(new THREE.Vector2());
     this.climb = uniform(1);
+    this.aim = { sunward: uniform(new THREE.Vector2()), climb: uniform(1) }; // the same for the map being drawn
     this.drawn = uniform(0);
     // For every half metre of snow: how deep in tree shadow it is, and how high above it the shade reaches.
     // A branch below that height is shaded too, so one map serves the snow and the trees.
-    this.target = new THREE.RenderTarget(this.width, this.height, {
-      format: THREE.RGFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4,
-    });
-    this.map = this.target.texture;
+    // While the sun moves there is a second map: one is drawn a slice at a time as the other shows, and then they trade places.
+    this.targets = [this.target(), null];
+    const nothing = new THREE.DataTexture(new Uint8Array(2), 1, 1, THREE.RGFormat, THREE.UnsignedByteType);
+    Object.assign(nothing, SMOOTH, { needsUpdate: true }); // whatever takes its place is read the way this one was
+    this.maps = [texture(this.targets[0].texture), texture(nothing)];
+    this.second = uniform(0); // how much of the second map shows
+    this.front = 0;
   }
 
-  setSun({ altitude, azimuth }) {
-    this.sunward.value.set(Math.sin(azimuth), -Math.cos(azimuth));
-    this.climb.value = Math.tan(altitude);
+  target() {
+    return new THREE.RenderTarget(this.width, this.height, {
+      format: THREE.RGFormat, type: THREE.UnsignedByteType, depthBuffer: false, generateMipmaps: true, ...SMOOTH,
+    });
+  }
+
+  /** What the maps hold at `uv`; way: how to read one. */
+  read(uv, way = (map) => map) {
+    return Fn(() => {
+      const value = way(this.maps[0].sample(uv)).toVar();
+      If(this.second.greaterThan(0), () => {
+        value.assign(mix(value, way(this.maps[1].sample(uv)), this.second));
+      });
+      return value;
+    })();
+  }
+
+  setSun(sun) {
+    this.aimAt(sun);
+    this.sunward.value.copy(this.aim.sunward.value);
+    this.climb.value = this.aim.climb.value;
+    this.part = null;
+    this.second.value = this.front;
+  }
+
+  aimAt({ altitude, azimuth }) {
+    this.aim.sunward.value.set(Math.sin(azimuth), -Math.cos(azimuth));
+    this.aim.climb.value = Math.tan(altitude);
+  }
+
+  /** Call once a picture while the sun moves: draws the next map bit by bit, then lets it take over. sun: where it is now, or null to begin no other map. draw(target, part, parts) draws one slice. */
+  follow(sun, dt, parts, draw) {
+    const { sunward, climb, aim } = this;
+    if (!this.part) {
+      if (!sun) return;
+      this.aimAt(sun);
+      this.part = { done: 0, shown: 0, from: sunward.value.clone(), climb: climb.value };
+    }
+    const { part, front } = this;
+    const back = 1 - front;
+    if (part.done < parts) {
+      if (!this.targets[back]) this.maps[back].value = (this.targets[back] = this.target()).texture;
+      draw(this.targets[back], part.done++, parts);
+      return;
+    }
+    part.shown = Math.min(1, part.shown + dt / TRADES);
+    this.second.value = back ? part.shown : 1 - part.shown;
+    sunward.value.lerpVectors(part.from, aim.sunward.value, part.shown).normalize();
+    climb.value = part.climb + (aim.climb.value - part.climb) * part.shown;
+    if (part.shown === 1) [this.front, this.part] = [back, null];
   }
 
   shadeUv(xz) {
@@ -78,16 +130,16 @@ export class Shade {
 
   /** Metres above the snow that shade reaches; 0 beyond the lidar area. */
   shadeHeight(uv) {
-    return texture(this.map, uv).level(0).g.mul(SHADE_TOP).mul(this.known(uv));
+    return this.read(uv, (map) => map.level(0)).g.mul(SHADE_TOP).mul(this.known(uv));
   }
 
   /** For the snow: x is how much sun gets past the trees, y how much of the sky does. */
   onSnow(xz) {
     const uv = this.shadeUv(xz);
-    const crowd = texture(this.map, uv).level(4).r;
+    const crowd = this.read(uv, (map) => map.level(4)).r;
     // Fades out at the map's edge, where its smaller copies would smear shadows across the land beyond.
     const known = this.known(uv).mul(this.drawn);
-    return vec2(smoothstep(0, 1, texture(this.map, uv).r).mul(0.94), crowd.mul(0.5)).mul(known).oneMinus();
+    return vec2(smoothstep(0, 1, this.read(uv).r).mul(0.94), crowd.mul(0.5)).mul(known).oneMinus();
   }
 }
 
@@ -146,7 +198,7 @@ export class Trees {
 
   /** Get the graphics card ready to draw the shadow map. */
   async readyShade(renderer) {
-    renderer.setRenderTarget(this.shade.target);
+    renderer.setRenderTarget(this.shade.targets[0]);
     const ready = renderer.compileAsync(this.shadeScene, new THREE.OrthographicCamera()); // it lists what to do before it first waits
     renderer.setRenderTarget(null);
     await ready;
@@ -154,7 +206,7 @@ export class Trees {
 
   /** Call after forest.clear(): redraws the shadows without the trees that were left out. */
   update(renderer) {
-    const { forest, numbers, shadeScene } = this;
+    const { forest, numbers } = this;
     let k = 3;
     for (const t of [forest, forest.belt])
       for (let i = 0; i < t.count; i++, k += 8) {
@@ -162,23 +214,41 @@ export class Trees {
         numbers[k + 1] = t.hidden[i] ? 0 : t.wide[i];
       }
     this.list.needsUpdate = true;
+    this.shade.part = null; // what was drawn of another map had the trees as they were
+    this.drawShade(renderer, this.shade.targets[this.shade.front]);
+  }
+
+  /** Draw the shadows in `target`, all of them or one slice of as many as `parts`. */
+  drawShade(renderer, target, part = 0, parts = 1) {
+    const { shadeScene, shadows } = this;
+    const each = Math.ceil(this.forest.count / parts);
+    const last = part === parts - 1;
+    shadows.from.value = part * each;
+    shadows.geometry.instanceCount = Math.max(0, Math.min(each, this.forest.count - part * each));
+    if (shadows.lodges) shadows.lodges.visible = last;
+    target.texture.mipmapsAutoUpdate = last;
     const colour = renderer.getClearColor(new THREE.Color());
+    const { autoClear } = renderer;
+    renderer.autoClear = !part;
     renderer.setClearColor(0x000000, 0);
-    renderer.setRenderTarget(this.shade.target);
+    renderer.setRenderTarget(target);
     renderer.render(shadeScene, new THREE.OrthographicCamera());
     renderer.setRenderTarget(null);
     renderer.setClearColor(colour, 1);
+    renderer.autoClear = autoClear;
   }
 
   /** One rectangle per tree, laid along its shadow; where shadows overlap, the higher shade is kept. */
   buildShade(groundHeight) {
     const { forest } = this;
-    const { climb, sunward } = this.shade;
+    const { climb, sunward } = this.shade.aim;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3));
     g.setIndex([0, 1, 2, 1, 3, 2]);
     g.instanceCount = forest.count;
-    const [place, build] = this.read(int(instanceIndex));
+    const from = uniform(0, 'int'); // the first tree of the slice
+    this.shadows = { geometry: g, from };
+    const [place, build] = this.read(int(instanceIndex).add(from));
     const wide = build.x.mul(select(build.z.equal(DEAD), DEAD_SHADE, 1)); // bare branches shade little
     const keepHighest = () => new THREE.MeshBasicNodeMaterial({
       side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending,
@@ -215,7 +285,7 @@ export class Trees {
     this.shadeScene = new THREE.Scene().add(mesh);
     if (this.lodges.length) {
       const stored = (above) => vec4(min(above, 1), min(above.div(SHADE_TOP), 1), 0, 1);
-      this.shadeScene.add(shadeLodges(this.lodges, { shadeUv: (at) => this.shade.shadeUv(at), groundHeight, level: sunward, climb, pack, stored, material: keepHighest() }));
+      this.shadeScene.add(this.shadows.lodges = shadeLodges(this.lodges, { shadeUv: (at) => this.shade.shadeUv(at), groundHeight, level: sunward, climb, pack, stored, material: keepHighest() }));
     }
   }
 

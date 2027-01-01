@@ -46,6 +46,13 @@ export function evens(pairs) {
   return out;
 }
 
+/** Pairs to fours, as graphics cards want them: room for the sun's share at a second time of day. */
+function widened(pairs) {
+  const out = new Uint8Array(pairs.length * 2);
+  for (let i = 0; i < pairs.length; i += 2) [out[i * 2], out[i * 2 + 1]] = [pairs[i], pairs[i + 1]];
+  return out;
+}
+
 /**
  * base: where the data is. info: the tier's entry in terrain.json. moguls: raise them, for which the runs and
  * buildings are read too. onBytes: told of every piece that arrives.
@@ -64,7 +71,7 @@ export async function unpackTier({ base, info, moguls = false }, onBytes) {
     hollowMoguls(tier);
     raiseJumps(tier, layJumps(trails.ridgeRun).jumps);
   }
-  return { heights: tier.heights, light: tier.light, sunny, slopes: slopesOf(tier), bumpy: tier.bumpy, jumps: tier.jumps };
+  return { heights: tier.heights, light: widened(tier.light), sunny, slopes: slopesOf(tier), bumpy: tier.bumpy, jumps: tier.jumps };
 }
 
 /** The trees, sown but not yet stood on the ground. */

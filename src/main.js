@@ -1,5 +1,6 @@
 // Starts the app and connects the scene, the ride, the map and the controls.
 import './style.css';
+import { Day, ENDS, PACE, STARTS, clockTime, unpackSkies } from './day.js';
 import { growForest } from './forest.js';
 import { FEEL, FreeSki, GEAR, solids } from './free.js';
 import { PENALTY, Race, clock, setCourse } from './gates.js';
@@ -8,8 +9,9 @@ import { Tilt, readPad, shake } from './lean.js';
 import { SPEED as LIFT_SPEED, liftsFrom, runsFrom } from './lifts.js';
 import { fetched, letGo as dropEarly } from './fetched.js';
 import { loadGround } from './load.js';
+import { DayLog, dateOf, summed } from './log.js';
 import { courseOfTheDay, medalFor, pace, targets, withoutOldDays } from './medals.js';
-import { TrailMap } from './map.js';
+import { TrailMap, dayPicture } from './map.js';
 import { LIMITS, joinUp, placeNear, planTrip, spotsOf, tell } from './trip.js';
 import { Guide, gather } from './guide.js';
 import { CRUISE, Ride, RidePath, lakeFinder, resample, steepness, wrap } from './path.js';
@@ -61,7 +63,7 @@ function readStore(tier, runs) {
     if (Number.isFinite(saved.speed)) settings.speed = clamp(saved.speed, 20, 90);
     for (const k of ['ski', 'guide', 'lean', 'grain', 'sound', 'tilt', 'headlamp', 'outside']) if (typeof saved[k] === 'boolean') settings[k] = saved[k];
     if (calmMotion) settings.ski = false; // can still be turned on for this visit
-    if (['morning', 'midday', 'sunset', 'night'].includes(saved.time)) settings.time = saved.time;
+    if (['morning', 'midday', 'sunset', 'night', 'day'].includes(saved.time)) settings.time = saved.time;
     if (Object.hasOwn(LEVELS, saved.crowd)) settings.crowd = saved.crowd;
     else if (saved.crowd === true) settings.crowd = 'medium'; // from before there was a choice
     if (['clear', 'snow', 'moving'].includes(saved.weather)) settings.weather = saved.weather;
@@ -82,6 +84,30 @@ function readStore(tier, runs) {
     return { settings: { ...DEFAULTS }, cups: {}, mine: null, own: false, run: runs[0], best: {}, tricks: 0 };
   }
 }
+
+const LOG = `${STORE}-day`; // where the log of one's day is kept
+/** What is stored there, or null. Private windows can refuse storage; then it just isn't remembered. */
+const stored = (key) => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+const store = (key, value) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // as above
+  }
+};
+const forgetStored = (key) => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // as above
+  }
+};
 
 const checking = import.meta.env.DEV || new URLSearchParams(location.search).has('check'); // ?check opens the scene to the console
 let lost = false; // whether the graphics chip dropped the picture
@@ -148,7 +174,7 @@ async function main() {
   let traced = onMine ? mine : null;
   let trip = null; // { from, to, parts, k: which part is under way, left: whether it was given up, moved: when it last went on to the next }. On snow, `traced` is that part's path.
   const save = () => {
-    $('forget').textContent = 'Delete my path, times and settings';
+    $('forget').textContent = 'Delete my path, times, day and settings';
     try {
       localStorage.setItem(STORE, JSON.stringify({ ...settings, path: mine, own: Boolean(traced && traced === mine), run: run.name, best, tricks, cups }));
     } catch {
@@ -158,13 +184,35 @@ async function main() {
 
   // ---- Time of day ----
   let hour = 'midday';
+  let minute = STARTS; // of the day that passes, while hour is 'day'
   const arriving = {}; // one download per time, however often it is asked for
   const fetchTime = async (name) => {
     if (name === 'midday') return scene.midday;
     if (name === 'night') return scene.moonlight;
+    if (name === 'day') {
+      const [morning, sunset, skies] = await Promise.all([...['morning', 'sunset'].map((of) => (arriving[of] ??= fetchTime(of))), gunzip(`${base}day.sky.bin`)]).catch((error) => {
+        for (const of of ['morning', 'sunset']) delete arriving[of];
+        throw error;
+      });
+      return new Day({ meta: terrain.meta, skies: unpackSkies(skies, sky.balance), planes: { morning: morning.planes, midday: scene.midday.planes, sunset: sunset.planes }, moon: scene.moonlight, bright: BRIGHTER.morning });
+    }
     const [suns, light] = await Promise.all([gunzip(`${base}${name}.sun.bin`), loadSky(`${base}${name}.sky.bin`, sky.balance)]);
     return { sun: terrain.meta.times[name], sky: light, planes: unpackSuns(suns, terrain.tiers), brighter: BRIGHTER[name] };
   };
+  function showClock() {
+    $('passing').hidden = hour !== 'day';
+    const shows = clockTime(minute);
+    if ($('clock').textContent !== shows) $('clock').textContent = shows;
+  }
+  /** The day goes on for as long as one rides. */
+  function passTime(dt) {
+    if (hour !== 'day' || minute >= ENDS) return;
+    minute = Math.min(ENDS, minute + dt * PACE);
+    scene.passTo(minute, dt);
+    scene.dusk = scene.passing.now.lit > 0;
+    showClock();
+  }
+  const isDark = () => hour === 'night' || (hour === 'day' && scene.passing.now.lit > 0.4);
   async function chooseTime() {
     const wanted = settings.time;
     $('time-says').textContent = wanted === hour ? '' : 'Loading';
@@ -172,9 +220,12 @@ async function main() {
     try {
       const light = await (arriving[wanted] ??= fetchTime(wanted));
       if (wanted !== settings.time || wanted === hour) return; // another was picked meanwhile, or this is already done
-      scene.setTime(light);
       hour = wanted;
+      minute = STARTS;
+      if (hour === 'day') scene.letPass(light, minute);
+      else scene.setTime(light);
       scene.dusk = hour === 'sunset' || hour === 'night'; // when the groomers are out
+      showClock();
       $('time-says').textContent = '';
     } catch (error) {
       delete arriving[wanted];
@@ -1229,7 +1280,7 @@ async function main() {
 
   /** Where the lamp on one's helmet is and which way it shines, for the scene, or null while it is off. */
   function headlamp() {
-    if (!settings.headlamp || hour !== 'night' || aloft?.top) return null;
+    if (!settings.headlamp || !isDark() || aloft?.top) return null;
     const from = replay ? { ...replay.now, y: replay.now.feet + 1.7 } : steering ? { x: free.x, z: free.z, y: free.eye, heading: free.heading, lying: free.lying } : { x: seen.x, z: seen.z, y: seen.y, heading: aloft ? seen.yaw : pose.heading };
     // It turns with the head: with the view, through one's own eyes.
     const way = replay || outside > 0.5 ? from.heading : steering || !aloft ? from.heading + (seen.yaw - pose.heading) * 0.8 : from.heading;
@@ -1548,6 +1599,7 @@ async function main() {
     $('ride-path').focus({ preventScroll: true });
   };
   const shutMap = () => {
+    hideLog();
     $('bests').hidden = true;
     $('gauge').hidden = !(steering || replay || (aloft && !aloft.top));
     $('map').hidden = true;
@@ -1663,6 +1715,7 @@ async function main() {
   let listing = 0; // goes up when a newer list replaces one still being worked out
   async function showBests() {
     if (!$('bests').hidden) return void ($('bests').hidden = true);
+    hideLog();
     const mine = ++listing;
     $('bests').hidden = false;
     $('bests-list').replaceChildren();
@@ -1698,6 +1751,91 @@ async function main() {
   $('close-bests').addEventListener('click', () => {
     $('bests').hidden = true;
     $('open-bests').focus();
+  });
+
+  // ---- The day so far ----
+  const log = new DayLog(stored(LOG));
+  let written = 0; // when the log was last stored
+  function keepLog() {
+    written = performance.now();
+    if (log.day) store(LOG, String(log));
+  }
+  /** Write down where one has got to. Call once a picture, after place(). */
+  function noteDown() {
+    if (!playing || scrubbing || replay || handBack > 0 || aloft?.top) return log.rest();
+    const date = dateOf(new Date());
+    if (aloft) {
+      const { posts } = aloft.lift;
+      const [a, b] = [posts[0], posts.at(-1)];
+      const share = clamp(scene.lifts.ridden(scene.clock).gone / aloft.lift.length, 0, 1);
+      const [x, z] = [a.x + (b.x - a.x) * share, a.z + (b.z - a.z) * share];
+      log.follow({ x, z, y: height(x, z), speed: 0, lift: aloft.lift.name }, date);
+    } else {
+      const names = trip && !trip.left && trip.parts[trip.k].runs?.map((r) => r.name);
+      const on = names?.length ? { name: names.join(', then '), colour: '' } : traced ? { name: 'Your own path', colour: '' } : { name: run.name, colour: run.colour };
+      const at = steering ? free : pose;
+      log.follow({ x: at.x, z: at.z, y: height(at.x, at.z), speed: steering ? free.speed : ride.v, run: on }, date);
+    }
+    if (performance.now() - written > 15000) keepLog();
+  }
+  addEventListener('pagehide', keepLog);
+  document.addEventListener('visibilitychange', () => document.hidden && keepLog());
+  const dayName = () => new Date(`${log.day.date}T12:00`).toLocaleDateString('en-US', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const dayFacts = () => [['Runs', log.day.runs.length], ['Lifts', log.day.lifts.length], ['Distance', `${(log.day.distance / 1000).toFixed(1)} km`], ['Metres down', metres(log.day.down)], ['Top speed', `${Math.round(log.day.top * 3.6)} km/h`]].map(([name, value]) => [name, String(value)]);
+  const often = (n) => (n > 1 ? `, ${n} times` : '');
+  function showLog() {
+    const { any, day } = log;
+    $('bests').hidden = true;
+    $('log').hidden = false;
+    for (const id of ['log-sums', 'log-list', 'log-does']) $(id).hidden = !any;
+    $('log-says').textContent = any ? `${dayName()}. Kept in this browser only.` : 'Nothing yet. Ride or ski for a little, and it shows here.';
+    if (!any) return trailMap.showDay(null);
+    $('log-sums').replaceChildren(...dayFacts().map(([name, value]) => {
+      const pair = document.createElement('div');
+      pair.append(cell('dt', name), cell('dd', value));
+      return pair;
+    }));
+    const lifts = new Map();
+    for (const name of day.lifts) lifts.set(name, (lifts.get(name) ?? 0) + 1);
+    $('log-list').replaceChildren(...summed(day.runs).map((r) => {
+      const row = document.createElement('li');
+      row.append(cell('b', r.name), cell('span', r.times > 1 ? `× ${r.times}` : ''), cell('small', `${km(r.long)}, ${metres(r.down)} down, up to ${Math.round(r.top * 3.6)} km/h`));
+      return row;
+    }), ...[...lifts].map(([name, n]) => {
+      const row = document.createElement('li');
+      row.append(cell('b', name), cell('span', n > 1 ? `× ${n}` : ''), cell('small', 'Lift'));
+      return row;
+    }));
+    trailMap.showDay(day.lines.length ? day.lines : null); // last, as the map keeps clear of the panel
+  }
+  function hideLog() {
+    $('log').hidden = true;
+    trailMap.showDay(null);
+  }
+  $('open-log').addEventListener('click', () => ($('log').hidden ? showLog() : hideLog()));
+  $('close-log').addEventListener('click', () => {
+    hideLog();
+    $('open-log').focus();
+  });
+  $('log-clear').addEventListener('click', () => {
+    log.clear();
+    forgetStored(LOG);
+    showLog();
+    $('log-says').textContent = 'Deleted.';
+    $('close-log').focus();
+  });
+  $('log-save').addEventListener('click', () => {
+    const { day } = log;
+    const lifts = new Map();
+    for (const name of day.lifts) lifts.set(name, (lifts.get(name) ?? 0) + 1);
+    const rows = [...summed(day.runs).map((r) => `${r.name}${often(r.times)}`), ...[...lifts].map(([name, n]) => `${name} lift${often(n)}`)];
+    dayPicture(terrain.near, trails, day.lines, { title: ['A day on Ridge Run', dayName()], facts: dayFacts(), rows, names: new Set([...day.runs.flatMap((r) => r.name.split(', then ')), ...day.lifts]) }).toBlob((blob) => {
+      if (!blob) return void ($('log-says').textContent = "Couldn't make the picture. Try again.");
+      const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `ridge-run-${day.date}.png` });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      $('log-says').textContent = 'Saved with your downloads.';
+    });
   });
 
   // ---- Settings ----
@@ -1790,6 +1928,12 @@ async function main() {
     }
     if (race && race.state !== 'finished' && settings.crowd !== (rivals?.level ?? 'none')) veil(startAgain); // the others can't join halfway
   });
+  $('dawn').addEventListener('click', () => {
+    minute = STARTS;
+    scene.letPass(scene.passing.day, minute);
+    scene.dusk = false;
+    showClock();
+  });
   $('forget').addEventListener('click', () => {
     try {
       localStorage.removeItem(STORE);
@@ -1798,6 +1942,8 @@ async function main() {
     }
     if (mode !== 'ride') begins('ride');
     settings = { ...DEFAULTS };
+    log.clear();
+    forgetStored(LOG);
     ghosts.forget();
     ghost = null;
     best = {};
@@ -1823,6 +1969,11 @@ async function main() {
   addEventListener('keydown', (e) => {
     if (lost || !rolling) return; // there is nothing to steer, start again or show on the map until the ride is under way
     const command = e.metaKey || e.ctrlKey;
+    if (e.key === 'Escape' && !$('log').hidden) {
+      hideLog();
+      $('open-log').focus();
+      return;
+    }
     if (e.key === 'Escape' && !$('bests').hidden) {
       $('bests').hidden = true;
       $('open-bests').focus();
@@ -1868,7 +2019,7 @@ async function main() {
       applySettings();
       save();
     }
-    else if (e.key.toLowerCase() === 'l' && hour === 'night') {
+    else if (e.key.toLowerCase() === 'l' && isDark()) {
       settings.headlamp = !settings.headlamp;
       applySettings();
       save();
@@ -1921,9 +2072,11 @@ async function main() {
       ride.step(dt, (settings.speed / 3.6) * pose.pace);
       if (ride.done !== was) wake();
     }
+    if (playing && !scrubbing && !replay) passTime(dt);
     showButton();
     stayAwake();
     place(dt);
+    noteDown();
     const still = !playing && (calmMotion || aloft); // a stopped lift stops everyone else too
     // Before drawing, as a new size wipes the picture.
     const ratio = sharpness?.frame(ms) ?? scene.pixelRatio;
@@ -1957,7 +2110,7 @@ async function main() {
   dropEarly();
   wake();
   if (checking)
-    window.ridgeRun = { trailMap, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
+    window.ridgeRun = { trailMap, log, setMinute: (m) => { minute = m; passTime(0); }, passTime, get trip() { return trip; }, chooseRun: (name) => chooseRun(name), get rivals() { return rivals; }, get tally() { return tally; }, scene, forest, terrain, look, sound, held, own, get free() { return free; }, get steering() { return steering; }, get race() { return race; }, get course() { return course; }, get aims() { return aims; }, get today() { return today; }, gatesOn, get best() { return best; }, runs, get settings() { return settings; }, scrubTo, place, pose, seen, film, watchRun, takeLift, arrive, putAway, startSteering, haunting, get aloft() { return aloft; }, get replay() { return replay; }, get ghost() { return ghost; }, get playing() { return playing; }, frame, get path() { return path; }, get ride() { return ride; }, pause: () => { playing = false; showButton(); } };
   scene.renderer.setAnimationLoop(frame);
   // Lodges, lifts and people arrive while the ride is under way.
   try {

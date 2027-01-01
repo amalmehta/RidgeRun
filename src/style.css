@@ -138,17 +138,23 @@ a { color: var(--blue); }
 #map.tracing #map-canvas { cursor: crosshair; }
 #close-map { position: absolute; left: var(--left); top: var(--top); }
 #races { position: absolute; right: var(--right); top: var(--top); display: flex; gap: 8px; }
-#bests { position: absolute; right: var(--right); top: calc(var(--top) + 50px); width: min(400px, calc(100% - var(--left) - var(--right))); max-height: calc(100% - var(--top) - var(--bottom) - 150px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 14px 18px 8px; z-index: 1; }
-#bests header { position: static; display: flex; justify-content: space-between; color: inherit; text-shadow: none; min-height: 0; }
-#bests h2 { font-size: 18px; }
-#bests-says { color: var(--quiet); margin: 2px 0 8px; }
-#bests ul { list-style: none; padding: 0; }
-#bests li { border-top: 1px solid var(--line); }
+#bests, #log { position: absolute; right: var(--right); top: calc(var(--top) + 50px); width: min(400px, calc(100% - var(--left) - var(--right))); max-height: calc(100% - var(--top) - var(--bottom) - 150px); overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 14px 18px 8px; z-index: 1; }
+#bests header, #log header { position: static; display: flex; justify-content: space-between; color: inherit; text-shadow: none; min-height: 0; }
+#bests h2, #log h2 { font-size: 18px; }
+#bests-says, #log-says { color: var(--quiet); margin: 2px 0 8px; }
+#bests ul, #log ul { list-style: none; padding: 0; }
+#bests li, #log li { border-top: 1px solid var(--line); }
 #bests li button { display: grid; grid-template-columns: 16px 1fr auto; column-gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; padding: 9px 0 7px; }
 #bests li button:hover b { color: var(--blue); }
-#bests b { font-weight: 600; }
-#bests span { font-variant-numeric: tabular-nums; }
-#bests small { grid-column: 2 / -1; color: var(--quiet); font-size: 15px; }
+#bests b, #log b { font-weight: 600; }
+#bests span, #log span { font-variant-numeric: tabular-nums; }
+#bests small, #log small { grid-column: 2 / -1; color: var(--quiet); font-size: 15px; }
+#log dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px 16px; margin: 4px 0 12px; }
+#log dt { color: var(--quiet); font-size: 15px; }
+#log dd { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#log li { display: grid; grid-template-columns: 1fr auto; column-gap: 10px; padding: 8px 0 6px; }
+#log small { grid-column: 1 / -1; }
+#log-does { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 8px; border-top: 1px solid var(--line); }
 #bests .without { color: var(--quiet); font-size: 15px; padding: 10px 0; }
 .medal { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--line); }
 .medal.gold { background: #e3b02c; border-color: #a87a0c; }
@@ -192,7 +198,9 @@ progress { width: 190px; height: 5px; accent-color: #1f5fae; }
   #settings { left: var(--left); width: auto; max-height: calc(100% - 160px); }
   #map-bar { padding: 10px 12px; }
   #races { flex-direction: column; align-items: end; }
-  #bests { top: var(--top); max-height: calc(100% - var(--top) - var(--bottom)); }
+  #bests, #log { top: var(--top); max-height: calc(100% - var(--top) - var(--bottom)); }
+  #log { top: auto; bottom: var(--bottom); left: var(--left); width: auto; max-height: 52%; }
+  #map:has(#log:not([hidden])) #map-bar { visibility: hidden; }
   #map-bar div { width: 100%; }
   #map-bar button { flex: 1 1 auto; }
   #from, #to { flex: 1 1 100%; }

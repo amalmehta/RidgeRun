@@ -10,7 +10,7 @@ const { sun, times, tiers } = JSON.parse(readFileSync(new URL('terrain.json', da
 test('every time of day on the page has a low sun, a sky and shadows that fit the terrain', () => {
   const page = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const offered = [...page.match(/<select id="time">[^]*?<\/select>/)[0].matchAll(/value="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(offered.sort(), ['midday', 'night', ...Object.keys(times)].sort());
+  assert.deepEqual(offered.sort(), ['day', 'midday', 'night', ...Object.keys(times)].sort());
   for (const [name, at] of Object.entries(times)) {
     assert.ok(at.altitude > 0.05 && at.altitude < sun.altitude / 2);
     assert.equal(readFileSync(new URL(`${name}.sky.bin`, data)).length, readFileSync(new URL('sky.bin', data)).length);

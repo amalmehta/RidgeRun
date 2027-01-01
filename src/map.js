@@ -34,6 +34,84 @@ function relief(tier, dark) {
   return canvas;
 }
 
+const pairs = (points) => Array.from({ length: points.length / 2 }, (_, i) => [points[i * 2], points[i * 2 + 1]]);
+
+/** One line of a day: solid where skied, dotted on a lift. */
+function dayLine({ lift }, stroke, halo, dark) {
+  if (!lift) stroke(5, halo);
+  stroke(lift ? 3 : 2.5, lift ? (dark ? '#e8b26a' : '#a8601a') : dark ? '#8db8ea' : '#1f5fae', lift ? [1, 6] : []);
+}
+
+/** A picture of a day to keep: the map where one went, and words beside it. lines: from log.js. facts: [name, value] pairs. rows: what was skied, as text. names: the runs and lifts to name on the map. */
+export function dayPicture(tier, trails, lines, { title, facts, rows, names }) {
+  const [W, H, SIDE] = [1600, 1000, 440];
+  const canvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const c = canvas.getContext('2d');
+  const all = lines.flatMap((l) => pairs(l.points));
+  const [xs, zs] = [all.map((p) => p[0]), all.map((p) => p[1])];
+  const least = (list) => list.reduce((a, b) => Math.min(a, b));
+  const most = (list) => list.reduce((a, b) => Math.max(a, b));
+  const [x0, x1, z0, z1] = [least(xs), most(xs), least(zs), most(zs)];
+  const [across, down] = [tier.maxX - tier.x, tier.maxZ - tier.z];
+  const scale = Math.max((W - SIDE) / across, H / down, Math.min((W - SIDE) / (x1 - x0 + 300), H / (z1 - z0 + 300), 2));
+  const within = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const left = within((x0 + x1) / 2 - (W - SIDE) / 2 / scale, tier.x, tier.maxX - (W - SIDE) / scale);
+  const top = within((z0 + z1) / 2 - H / 2 / scale, tier.z, tier.maxZ - H / scale);
+  const at = ([x, z]) => [SIDE + (x - left) * scale, (z - top) * scale];
+  c.save();
+  c.beginPath();
+  c.rect(SIDE, 0, W - SIDE, H);
+  c.clip();
+  c.imageSmoothingQuality = 'high';
+  c.drawImage(relief(tier, false), ...at([tier.x, tier.z]), across * scale, down * scale);
+  c.lineJoin = c.lineCap = 'round';
+  const stroke = (line, width, colour, dash = []) => {
+    c.beginPath();
+    line.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](...at(p)));
+    Object.assign(c, { lineWidth: width, strokeStyle: colour });
+    c.setLineDash(dash);
+    c.stroke();
+  };
+  const inks = { green: '#2f7d52', blue: '#2b66a8', black: '#39424c' };
+  c.globalAlpha = 0.55;
+  for (const run of trails.runs) stroke(run.line, 1.5, inks[DIFFICULTY[run.level] ?? 'black']);
+  for (const lift of trails.lifts) stroke(lift.line, 1.5, '#1b2733', [7, 5]);
+  c.globalAlpha = 1;
+  for (const line of lines) dayLine(line, (width, colour, dash) => stroke(pairs(line.points), width * 1.4, colour, dash), 'rgba(255,255,255,.9)', false);
+  c.setLineDash([]);
+  Object.assign(c, { textAlign: 'center', textBaseline: 'middle', font: '600 19px "Overpass Variable", sans-serif', lineWidth: 5, strokeStyle: 'rgba(255,255,255,.9)', fillStyle: '#1b2733' });
+  const taken = [];
+  for (const { name, line } of [...trails.runs, ...trails.lifts].filter((o) => names.has(o.name))) {
+    const [x, y] = at(line[line.length >> 1]);
+    const wide = c.measureText(name).width / 2 + 8;
+    if (x < SIDE + wide || x > W - wide || y < 20 || y > H - 20 || taken.some((t) => Math.abs(t[0] - x) < t[2] + wide && Math.abs(t[1] - y) < 26)) continue;
+    taken.push([x, y, wide]);
+    c.strokeText(name, x, y);
+    c.fillText(name, x, y);
+  }
+  c.restore();
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, SIDE, H);
+  c.textBaseline = 'alphabetic';
+  const say = (words, x, y, size, weight, colour) => {
+    c.font = `${weight} ${size}px "Overpass Variable", sans-serif`;
+    c.fillStyle = colour;
+    c.fillText(words, x, y, SIDE - x - 30);
+  };
+  title.forEach((words, i) => say(words, 44, 84 + i * 36, i ? 22 : 34, i ? 400 : 700, i ? '#5a6775' : '#1b2733'));
+  facts.forEach(([name, value], i) => {
+    const [x, y] = [44 + (i % 2) * 190, 210 + Math.floor(i / 2) * 92];
+    say(name, x, y, 18, 400, '#5a6775');
+    say(value, x, y + 34, 30, 650, '#1b2733');
+  });
+  const from = 210 + Math.ceil(facts.length / 2) * 92 + 24;
+  const fit = Math.floor((H - 90 - from) / 32);
+  const shown = rows.length > fit ? [...rows.slice(0, fit - 1), `and ${rows.length - fit + 1} more`] : rows;
+  shown.forEach((words, i) => say(words, 44, from + i * 32, 19, 400, '#1b2733'));
+  say('Map: USGS lidar, © OpenStreetMap contributors', 44, H - 36, 15, 400, '#5a6775');
+  return canvas;
+}
+
 export class TrailMap {
   /** runs: from listRuns(); onRun(name) is called when one is clicked. */
   constructor(canvas, terrain, trails, onChange, runs = [], onRun = () => {}) {
@@ -49,6 +127,8 @@ export class TrailMap {
     this.trip = null; // from planTrip(), when one is being planned or ridden
     this.hover = null;
     this.rider = null;
+    this.before = null; // the view to go back to after it
+    this.day = null; // lines from log.js, shown in place of the path
     this.images = {};
     this.scheme = matchMedia('(prefers-color-scheme: dark)');
     this.scheme.addEventListener('change', () => this.draw());
@@ -57,8 +137,9 @@ export class TrailMap {
 
   /** Fit the given points, with room around them, in the canvas. */
   frame(points) {
-    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const { clientHeight: h } = this.canvas;
     const { room } = this;
+    const w = this.canvas.clientWidth - (room?.beside ?? 0);
     const xs = points.map((p) => p[0]);
     const zs = points.map((p) => p[1]);
     const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
@@ -66,6 +147,8 @@ export class TrailMap {
     this.scale = Math.min(w / (x1 - x0 + (w < h || room ? 160 : 500)), (room ? h - room.above - room.below : h - 130) / (z1 - z0 + (room ? 80 : 260)), 3);
     this.settle(); // may change the scale, which the centring below depends on
     this.left = (x0 + x1) / 2 - w / 2 / this.scale;
+    // Beside a panel, no more bare paper than it takes to keep the points clear of it.
+    if (room?.beside) this.left = Math.min(this.left, Math.max(x1 - (w - 60) / this.scale, this.tier.maxX - (w + room.beside) / this.scale));
     this.top = (z0 + z1) / 2 - (room ? h + room.above - room.below : h - 90) / 2 / this.scale;
     this.settle();
   }
@@ -73,13 +156,26 @@ export class TrailMap {
   /** A trip may end at the map's very edge, so with one the map can slide clear of the buttons above and the bar below. */
   get room() {
     const { canvas } = this;
-    return this.planning || this.trip ? { above: canvas.clientWidth < 640 ? 170 : 80, below: canvas.parentElement.querySelector('#map-bar').offsetHeight + 40 } : null;
+    return this.day || this.planning || this.trip ? { above: canvas.clientWidth < 640 ? 170 : 80, below: canvas.parentElement.querySelector(this.day && canvas.clientWidth <= 640 ? '#log' : '#map-bar').offsetHeight + 40, beside: this.day && canvas.clientWidth > 900 ? 430 : 0 } : null; // beside: for the day's panel
+  }
+
+  /** Show the lines of a day in place of the path, all in view, or with null what was there before. */
+  showDay(lines) {
+    if (lines) this.before ??= { scale: this.scale, left: this.left, top: this.top };
+    this.day = lines;
+    if (lines) this.frame(lines.flatMap((l) => pairs(l.points)));
+    else if (this.before) {
+      Object.assign(this, this.before, { before: null });
+      this.settle();
+    }
+    this.draw();
   }
 
   settle() {
-    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const { clientHeight: h } = this.canvas;
     const { tier, room } = this;
-    const { above, below } = room ?? { above: 0, below: 0 };
+    const { above, below, beside: taken } = room ?? { above: 0, below: 0, beside: 0 };
+    const w = this.canvas.clientWidth - taken;
     const [across, down] = [tier.maxX - tier.x, tier.maxZ - tier.z];
     // The map fills the screen, except on one held upright, where it may shrink until its full width shows, and with a trip, until all of it does.
     const least = room ? Math.min(w / across, (h - above - below) / down) : w < h ? w / across : Math.max(w / across, h / down);
@@ -350,8 +446,9 @@ export class TrailMap {
       c.fillText(text, x, y);
     };
 
-    const path = this.trip || this.planning ? [] : this.line ?? [];
-    for (const [width, colour] of this.trip ? [[8, halo], [4.5, dark ? '#8db8ea' : '#1f5fae']] : [])
+    const path = this.day || this.trip || this.planning ? [] : this.line ?? [];
+    for (const line of this.day ?? []) dayLine(line, (width, colour, dash) => stroke(pairs(line.points), width, colour, dash), halo, dark);
+    for (const [width, colour] of this.trip && !this.day ? [[8, halo], [4.5, dark ? '#8db8ea' : '#1f5fae']] : [])
       for (const part of this.trip.parts) {
         const lift = part.lift && this.trails.lifts.find((l) => l.name === part.lift);
         stroke(lift ? lift.line : part.points, width, colour, lift && width < 8 ? [2, 8] : []);
@@ -371,6 +468,8 @@ export class TrailMap {
     if (this.tracing) {
       if (this.hover && this.points.length) stroke([this.points.at(-1), this.hover], 2, ink, [2, 6]);
       this.points.forEach((p) => this.dot(p, HANDLE, dark ? '#18202a' : '#fff', ink));
+    } else if (this.day) {
+      if (this.rider) this.dot(this.rider, 7, '#c2512f', '#fff');
     } else if (this.trip || this.planning) {
       const [from, to] = this.planning ? this.ends : [this.trip.from, this.trip.to].map(({ x, z }) => [x, z]);
       if (from) this.dot(from, HANDLE + 1, '#fff', '#1f5fae');

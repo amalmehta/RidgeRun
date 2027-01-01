@@ -13,6 +13,7 @@ import { GROOMED, PISTE_CELL, SKIED, clearPistes, layPistes, pisteSize } from '.
 import { EXTINCTION, HAZE_HEIGHT, RAYLEIGH_HEIGHT, SKY_HEIGHT, SKY_WIDTH, softLight } from './sky.js';
 import { CLEAR, CROWD, Skiers, nearLine, openGround } from './skiers.js';
 import { Gates } from './gates.js';
+import { lakeColour } from './lake.js';
 import { Life } from './life.js';
 import { inPark, layJumps, layRails } from './jumps.js';
 import { Marks } from './marks.js';
@@ -37,9 +38,8 @@ const SNOW = [0.92, 0.93, 0.95]; // approximate share of red, green and blue lig
 const ICE = [0.71, 0.78, 0.84]; // approximate: old, scraped snow ice
 const FOREST = [0.088, 0.095, 0.074]; // approximate: dark needles with some snow, averaged; hue set against photographs
 const ROAD = [0.13, 0.13, 0.135]; // approximate: ploughed, wet, partly snowed over
-const LAKE_GLOW = [0.34, 0.47, 0.42]; // share of the town's light that comes back off the lake. Set by eye.
-const DEEP_WATER = [0.005, 0.022, 0.05]; // approximate: deep, very clear water seen from above, set against photographs from the ridge
 const EXPOSURE = 4.9; // set by eye so sunlit midday snow is bright but keeps its shape
+const SKIES = 3; // kept on the graphics card at once
 const ADAPTS = 0.7; // how far the camera makes up for a dimmer sun: 0 not at all, 1 fully. Set by eye.
 export const EARTH_CURVE = 1 / (2 * 6371000 * 1.15); // drop per square metre of distance, with refraction
 const MAX_SQUARES = 1500;
@@ -148,6 +148,7 @@ export class RidgeScene {
     this.camera.rotation.order = 'YXZ';
     this.grain = uniform(1);
     this.exposure = uniform(1);
+    this.tide = uniform(0); // seconds, for the lake
     this.night = new Night();
     this.clouds = new Clouds(WIND);
     this.pixelRatio = 1;
@@ -245,7 +246,8 @@ export class RidgeScene {
     this.fine.shown.value = 1;
     this.midday.planes[0] = near.sunny;
     this.tree.ranges.clear();
-    this.setTime(this.light);
+    if (this.passing) this.letPass(this.passing.day, this.passing.minute);
+    else this.setTime(this.light);
   }
 
   /**
@@ -397,11 +399,15 @@ export class RidgeScene {
     this.scene = new THREE.Scene();
 
     // Everything that changes with the time of day; setTime() fills it in.
-    const skyTexture = new THREE.DataTexture(new Uint16Array(SKY_WIDTH * SKY_HEIGHT * 4), SKY_WIDTH, SKY_HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
+    // Skies side by side: two to mix while the sun moves, and the moon's.
+    const skyTexture = new THREE.DataTexture(new Uint16Array(SKY_WIDTH * SKY_HEIGHT * 4 * SKIES), SKY_WIDTH * SKIES, SKY_HEIGHT, THREE.RGBAFormat, THREE.HalfFloatType);
     skyTexture.minFilter = skyTexture.magFilter = THREE.LinearFilter;
     const toSun = uniform(new THREE.Vector3());
     const shade = (this.shade = new Shade(tiers[0]));
-    const flatSun = shade.sunward;
+    const skyways = uniform(new THREE.Vector4(0, 1, 0, 1)); // the bearings of the sun and the moon, each as x and z
+    const skyShares = uniform(new THREE.Vector3(1, 0, 0)); // how much of each sky
+    const turning = uniform(0); // how far the hills' shadows have gone from one known time to the next
+    const sunThen = (light) => vec2(mix(light.r, light.b, turning), light.g);
     const sunlight = uniform(new THREE.Vector3());
     const daylight = uniform(new THREE.Vector3()); // all the light on level ground
     const glare = uniform(0); // round a low sun; a midday one is out of view
@@ -414,10 +420,20 @@ export class RidgeScene {
 
     const skyColour = Fn(([direction, elevation]) => {
       const level = normalize(direction.xz.add(vec2(1e-6, 0)));
-      const across = acos(clamp(dot(level, flatSun), -1, 1)).div(Math.PI);
       const up = sqrt(max(elevation, 0).div(Math.PI / 2));
       const size = vec2(SKY_WIDTH, SKY_HEIGHT);
-      return texture(skyTexture, vec2(across, up).mul(size.sub(1)).add(0.5).div(size)).level(0).rgb;
+      const read = (k, way) => {
+        const across = acos(clamp(dot(level, way), -1, 1)).div(Math.PI);
+        return texture(skyTexture, vec2(across, up).mul(size.sub(1)).add(0.5).div(size).add(vec2(k, 0)).div(vec2(SKIES, 1))).level(0).rgb;
+      };
+      const sky = read(0, skyways.xy).mul(skyShares.x).toVar();
+      If(skyShares.y.greaterThan(0), () => {
+        sky.addAssign(read(1, skyways.xy).mul(skyShares.y));
+      });
+      If(skyShares.z.greaterThan(0), () => {
+        sky.addAssign(read(2, skyways.zw).mul(skyShares.z));
+      });
+      return sky;
     });
 
     /** Air between the eye and a far point: how much light survives it. */
@@ -458,7 +474,7 @@ export class RidgeScene {
       // No star shows through cloud.
       If(this.night.on.greaterThan(0).and(over.a.lessThan(0.9)).and(d.y.greaterThan(0)), () => {
         const veiled = smoothstep(0.35, 0.05, from).oneMinus(); // the moon outshines the stars round it
-        sky.rgb.addAssign(this.night.stars(d).mul(this.night.lamp).mul(clearness).mul(veiled));
+        sky.rgb.addAssign(this.night.stars(d).mul(this.night.dark).div(this.exposure).mul(clearness).mul(veiled));
       });
       If(clouds.there.greaterThan(0), () => {
         sky.rgb.assign(mix(clouds.white, mix(sky.rgb, over.rgb, over.a), clouds.above(d)));
@@ -467,8 +483,8 @@ export class RidgeScene {
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
-    const lights = tiers.map((t) => filtered(new THREE.DataTexture(null, t.lightWidth, t.lightHeight, THREE.RGFormat, THREE.UnsignedByteType)));
-    this.day = { skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness, settled };
+    const lights = tiers.map((t) => filtered(new THREE.DataTexture(null, t.lightWidth, t.lightHeight, THREE.RGBAFormat, THREE.UnsignedByteType))); // the sun's share, the sky's, the sun's at another time
+    this.day = { skyways, skyShares, turning, skyTexture, toSun, sunlight, daylight, softColours, lights, glare, thick, clearness, settled };
     const info = tiers.map((t, k) => ({
       origin: vec2(t.x, t.z),
       size: vec2(t.width, t.height),
@@ -595,7 +611,7 @@ export class RidgeScene {
         const lightStep = tier.lightSize.mul(tier.lightCell);
         out.assign(vec4(
           texture(tier.slopes, uvOf(tier)).grad(across.div(slopeStep), down.div(slopeStep)).rg,
-          texture(tier.light, lightUv(tier)).grad(across.div(lightStep), down.div(lightStep)).rg,
+          sunThen(texture(tier.light, lightUv(tier)).grad(across.div(lightStep), down.div(lightStep))),
         ));
       });
       const slope = both.xy.toVar();
@@ -749,7 +765,7 @@ export class RidgeScene {
 
     /** The sun's and the sky's share there. y: how high it is, if that is known already. */
     const lightAt = (xz, y = groundHeight(xz)) => {
-      const read = (tier) => texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0).rg;
+      const read = (tier) => sunThen(texture(tier.light, xz.sub(tier.origin).div(tier.lightCell).add(0.5).div(tier.lightSize)).level(0));
       const light = mix(read(info[1]), read(info[0]), cover(info[0], xz, FEATHER.near));
       return light.mul(vec2(clouds.sunAt(vec3(xz.x, y, xz.y)), 1));
     };
@@ -770,19 +786,7 @@ export class RidgeScene {
     water.positionNode = vec3(positionGeometry.x, positionGeometry.y.sub(dot(away, away).mul(EARTH_CURVE)), positionGeometry.z);
     const surface = varying(water.positionNode, 'vWater');
     const waterAir = airTo(water.positionNode, 'Water');
-    water.colorNode = Fn(() => {
-      const ray = normalize(surface.sub(cameraPosition));
-      // Small waves tilt the surface, so from far off it mirrors sky well above the horizon.
-      const facing = max(abs(ray.y), 0.12);
-      const mirror = pow(facing.oneMinus(), 5).mul(0.98).add(0.02);
-      const overhead = skyColour(ray, facing.asin().add(0.25));
-      const body = vec3(...DEEP_WATER).mul(daylight).toVar();
-      // The town lights the air above it, and the water passes some of that on.
-      If(this.night.on.greaterThan(0), () => {
-        body.addAssign(this.night.townOn(surface.xz).mul(vec3(...LAKE_GLOW)));
-      });
-      return waterAir(mix(body, overhead, mirror));
-    })();
+    water.colorNode = waterAir(lakeColour(surface, { ...this.shared, wind: WIND, now: this.tide, level, grain: grainMap, daylight }));
     this.lake = new THREE.Mesh(plane, water);
     this.lake.frustumCulled = false;
     this.scene.add(this.lake);
@@ -798,19 +802,67 @@ export class RidgeScene {
    * shade. The trees' shadows are redrawn too, except the first time, before there is a path.
    */
   setTime(light) {
-    const { sun } = light;
-    const { near } = this.terrain;
-    if (near.heights) light.shaded ??= shadeMoguls(near, light.planes[0], sun);
     this.light = light;
+    this.passing = null;
     if (light.night && this.furnished) this.lightUp();
-    this.day.lights.forEach((map, k) => {
-      if (!k && !near.heights) return;
-      const [plane, { data }] = [k ? light.planes[k] : light.shaded, map.image];
-      for (let i = 0; i < plane.length; i++) data[i * 2] = plane[i];
-      map.needsUpdate = true;
-    });
-    this.shade.setSun(sun);
+    this.day.turning.value = 0;
+    this.terrain.tiers.forEach((_, k) => this.fillSun(0, light, k));
+    this.shade.setSun(light.sun);
     this.shadeSnow();
+    this.shine();
+  }
+
+  /** Put a known time's hill shadows in one of the two places for them, for tier k. */
+  fillSun(place, light, k) {
+    const { near } = this.terrain;
+    if (!k && !near.heights) return;
+    const plane = k ? light.planes[k] : light.sun ? (light.shaded ??= shadeMoguls(near, light.planes[0], light.sun)) : light.planes[0];
+    const map = this.day.lights[k];
+    const { data } = map.image;
+    for (let i = 0, to = place * 2; i < plane.length; i++, to += 4) data[to] = plane[i];
+    map.needsUpdate = true;
+  }
+
+  /** Let the day pass, from a minute of it on. day: from day.js. Call passTo() as it goes. */
+  letPass(day, minute) {
+    const { night, brighter } = day.moon;
+    this.light = { night, brighter, moon: day.moon };
+    this.passing = { day, held: [], filling: [] };
+    if (this.furnished) this.lightUp();
+    this.passTo(minute);
+  }
+
+  /** The light of a minute of the day that is passing. dt: seconds since the last. */
+  passTo(minute, dt = 0) {
+    const { passing } = this;
+    const { day, held } = passing;
+    const now = day.light(minute);
+    Object.assign(passing, { minute, now });
+    const first = !held.length;
+    // Shadows of hills. What isn't in view is replaced, one tier a picture, when the next known time comes near.
+    const [a, b] = now.keys;
+    if (first) {
+      passing.held = [a, b];
+      for (const place of [0, 1]) this.terrain.tiers.forEach((_, k) => this.fillSun(place, passing.held[place], k));
+    } else if (!passing.filling.length && !(held.includes(a) && held.includes(b))) {
+      const place = held[0] === a ? 1 : 0;
+      if (held[1 - place] !== a) return this.letPass(day, minute); // the clock was set to quite another time
+      held[place] = b;
+      passing.filling = this.terrain.tiers.map((_, k) => [place, b, k]);
+    }
+    if (passing.filling.length) this.fillSun(...passing.filling.shift());
+    const toB = passing.held[1] === b ? now.turning : 1 - now.turning;
+    this.day.turning.value = passing.filling.length ? (passing.held[1] === a ? 1 : 0) : toB;
+    // Shadows of trees are drawn afresh, over and over, as the sun moves on.
+    const casts = now.byMoon ? day.moon.sun : now.sun;
+    if (first) {
+      this.shade.setSun(casts);
+      this.shadeSnow();
+    } else if (this.standing && this.ridden) {
+      const still = now.byMoon ? passing.moonlit : now.sun.altitude < 0.03; // the moon stays where it is
+      this.shade.follow(still ? null : casts, dt, this.small ? 160 : 80, (...slice) => this.trees.drawShade(this.renderer, ...slice));
+      if (this.shade.part?.done === 1) passing.moonlit = now.byMoon;
+    }
     this.shine();
   }
 
@@ -842,24 +894,98 @@ export class RidgeScene {
 
   /** Set the sun, the sky and all the light that comes from them. */
   shine() {
-    const { sun, brighter = 1, night = false } = this.light;
-    const { altitude, azimuth } = sun;
-    const { skyTexture, toSun, sunlight, daylight, softColours, glare, thick, clearness } = this.day;
-    const sky = this.snowing ? overcast(this.light.sky, altitude) : this.light.sky;
+    if (this.passing) return this.shinePassing();
+    const { brighter = 1, night = false } = this.light;
+    const sky = this.skyOf(this.light);
+    this.showSkies([sky]);
+    this.day.skyShares.value.set(1, 0, 0);
+    const { azimuth, altitude } = this.light.sun;
+    this.day.skyways.value.set(Math.sin(azimuth), -Math.cos(azimuth), 0, 1);
+    this.pointSun(this.light.sun, sky.sun);
+    this.day.glare.value = this.snowing ? 0 : night ? 0.5 : THREE.MathUtils.clamp((0.6 - altitude) / 0.3, 0, 1);
+    this.soften(this.softOf(sky, this.light.sun));
+    this.expose(brighter, night ? 1 : 0);
+  }
+
+  /** The same while the day passes: two skies mixed, the moon's on top, and soft light worked out once a minute of the day and mixed between. */
+  shinePassing() {
+    const { passing, day: shown } = this;
+    const { day, now, minute } = passing;
+    const { moon } = day;
+    const weather = this.snowing ? 'snow' : 'clear';
+    if (passing.weather !== weather) Object.assign(passing, { weather, skies: null, soft: new Map(), moonSky: this.skyOf(moon), overcast: new Map() });
+    passing.moonSoft ??= {};
+    const moonSoft = (passing.moonSoft[weather] ??= this.softOf(passing.moonSky, moon.sun));
+    const skyOf = (sky) => passing.overcast.get(sky) ?? passing.overcast.set(sky, this.skyOf({ sky, sun: sky })).get(sky);
+    if (passing.skies?.[0] !== now.skies[0]) {
+      passing.skies = now.skies;
+      this.showSkies([...now.skies.map(skyOf), passing.moonSky]);
+    }
+    shown.skyShares.value.set((1 - now.part) * now.left, now.part * now.left, now.moon);
+    shown.skyways.value.set(Math.sin(now.sun.azimuth), -Math.cos(now.sun.azimuth), Math.sin(moon.sun.azimuth), -Math.cos(moon.sun.azimuth));
+    const mix = (a, b, t) => a + (b - a) * t;
+    const softAt = (m) => {
+      if (!passing.soft.has(m)) {
+        const then = day.light(m);
+        const [a, b] = then.skies.map(skyOf);
+        const sky = { pixels: a.pixels.map((v, i) => mix(v, b.pixels[i], then.part) * then.left), sun: a.sun.map((v, i) => (then.byMoon ? 0 : mix(v, b.sun[i], then.part))) };
+        passing.soft.set(m, this.softOf(sky, then.sun));
+        for (const old of passing.soft.keys()) if (passing.soft.size > 3) passing.soft.delete(old);
+      }
+      return passing.soft.get(m);
+    };
+    const before = Math.floor(minute);
+    const [a, b] = [softAt(before), softAt(before + 1)];
+    const join = (one, two, its) => one.map((v, i) => mix(v, two[i], minute - before) + its[i] * now.moon);
+    this.soften({ coefficients: a.coefficients.map((c, i) => join(c, b.coefficients[i], moonSoft.coefficients[i])), level: join(a.level, b.level, moonSoft.level) });
+    const [low, high] = now.skies.map(skyOf);
+    this.pointSun(now.byMoon ? moon.sun : now.sun, now.byMoon ? passing.moonSky.sun.map((v) => v * now.moon) : low.sun.map((v, i) => mix(v, high.sun[i], now.part)));
+    shown.glare.value = this.snowing ? 0 : now.byMoon ? 0.5 : THREE.MathUtils.clamp((0.6 - now.sun.altitude) / 0.3, 0, 1);
+    this.expose(now.brighter, now.lit, now.dark);
+  }
+
+  /** A time's sky in today's weather. */
+  skyOf({ sky, sun }) {
+    return this.snowing ? overcast(sky, Math.max(sun.altitude, 0)) : sky;
+  }
+
+  /** Put skies on the graphics card, side by side. */
+  showSkies(skies) {
+    const { skyTexture } = this.day;
+    const { data } = skyTexture.image;
+    const across = SKY_WIDTH * 4;
+    skies.forEach(({ pixels }, k) => {
+      for (let j = 0, i = 0; j < SKY_HEIGHT; j++) for (let to = (j * SKIES + k) * across, end = to + across; to < end; to++, i++) data[to] = THREE.DataUtils.toHalfFloat(pixels[i]);
+    });
+    skyTexture.needsUpdate = true;
+  }
+
+  /** Light from all over the sky, and all there is on level ground. */
+  softOf(sky, { altitude, azimuth }) {
+    const soft = softLight(sky, Math.max(altitude, 0), azimuth, SNOW);
+    return { coefficients: soft.coefficients, level: soft.flat.map((f, k) => f + sky.sun[k] * Math.max(Math.sin(altitude), 0)) };
+  }
+
+  soften({ coefficients, level }) {
+    coefficients.forEach((c, i) => this.day.softColours.array[i].set(...c));
+    this.day.daylight.value.set(...level);
+  }
+
+  pointSun({ altitude, azimuth }, colour) {
+    this.day.toSun.value.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
+    this.day.sunlight.value.set(...colour);
+  }
+
+  /** Set the camera for the light there is. lit, dark: as in Night.set(). */
+  expose(brighter, lit, dark) {
+    const { daylight, thick, clearness } = this.day;
     thick.value = this.snowing ? THICK : 0;
     clearness.value = this.snowing ? 0 : 1;
-    sky.pixels.forEach((v, i) => (skyTexture.image.data[i] = THREE.DataUtils.toHalfFloat(v)));
-    skyTexture.needsUpdate = true;
-    toSun.value.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude));
-    sunlight.value.set(...sky.sun);
-    glare.value = this.snowing ? 0 : night ? 0.5 : THREE.MathUtils.clamp((0.6 - altitude) / 0.3, 0, 1);
-    const soft = softLight(sky, altitude, azimuth, SNOW);
-    soft.coefficients.forEach((c, i) => softColours.array[i].set(...c));
-    daylight.value.set(...soft.flat.map((f, k) => f + sky.sun[k] * Math.sin(altitude)));
     this.brightest ??= daylight.value.y; // a clear midday comes first
-    this.exposure.value = this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? BRIGHTER * (night ? brighter : 1) : brighter);
-    this.night.set(night, this.exposure.value, EXPOSURE);
-    if (this.lights) this.lights.visible = night;
+    const snowy = BRIGHTER * (1 + (brighter - 1) * lit);
+    this.exposure.value = this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? snowy : brighter);
+    this.night.set(lit, this.exposure.value, EXPOSURE, dark);
+    if (this.lights) this.lights.visible = lit > 0;
   }
 
   /**
@@ -952,6 +1078,7 @@ export class RidgeScene {
   render(pose, dt = 0, rider = null, ghost = null, racers = []) {
     const { camera, frustum, box } = this;
     this.clock = (this.clock ?? 0) + dt;
+    this.tide.value = this.clock;
     if (this.grown) {
       const tall = this.canvas.height * (pose.zoom ?? 1); // zooming in is as good as a bigger picture
       this.lifts.move(this.clock, pose, tall);
