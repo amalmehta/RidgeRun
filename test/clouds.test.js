@@ -61,3 +61,16 @@ test('the clouds never jump back, however long they have drifted', () => {
     was = Math.hypot(x, y);
   }
 });
+
+test('clouds that show before everything is in get their billows within four seconds', () => {
+  const clouds = new Clouds([0.8, 0.6]);
+  const at = { value: {} };
+  let filled = 0;
+  Object.assign(clouds, { on: true, map: { image: { width: 8 } }, shift: at, least: at, toSun: at, dome: { step() {}, fill: () => filled++ } });
+  let pictures = 0;
+  while (!clouds.drawn && pictures < 400) {
+    clouds.paint(null, 1 / 60, {});
+    pictures++;
+  }
+  assert.ok(filled === 1 && pictures < 240, `${pictures} pictures`);
+});

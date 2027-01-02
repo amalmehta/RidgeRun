@@ -234,6 +234,7 @@ export class Clouds {
   /** Paint some more of the sky, before the picture that shows it. eye: where the camera is. */
   paint(renderer, dt, eye) {
     if (!this.on) return;
+    this.draw(); // on a first visit its turn may be a minute away, and without billows the clouds are plain lumps
     this.dome.step(renderer, dt, { eye, shift: this.shift.value, least: this.least.value, toSun: this.toSun.value }, this.fresh);
     this.fresh = false;
   }
