@@ -3,7 +3,7 @@
 // Every tree's numbers stay on the graphics card in one texture. A frame only says which of them to draw.
 import * as THREE from 'three/webgpu';
 import {
-  Discard, Fn, If, abs, atan, attribute, cameraPosition, clamp, dot, float, floor, fract, instanceIndex, int, ivec2, max, min, mix, normalize, sin,
+  Discard, Fn, If, abs, atan, attribute, cameraPosition, cameraProjectionMatrix, clamp, dot, float, floor, fract, instanceIndex, int, ivec2, max, min, mix, normalize, sin,
   positionGeometry, select, smoothstep, texture, textureLoad, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { KINDS, SEGMENTS, sprayTexture, treeShape } from './foliage.js';
@@ -17,6 +17,9 @@ const SOLID = {
   blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
 };
 const FROST = 1; // how white the tips of the needles are, at most. Set by eye.
+// Far off, tips and gaps run together and all of a tree is a little see-through. Frosted for that, whole hillsides turned grey and sparkled.
+const FROSTED = { from: 60, to: 420, left: 0.22 }; // metres over which that wears off, and how much stays
+const USUAL = Math.tan((26 * Math.PI) / 180); // the usual view is 52° from top to bottom; zoomed in, what is far off looks nearer
 const BARK = [0.07, 0.05, 0.036];
 const GREY = [0.17, 0.155, 0.14]; // weathered dead wood
 // Trees closer than this are drawn branch by branch. Further off, each is a board that always faces the camera, with a
@@ -422,8 +425,8 @@ export class Trees {
   }
 
   /** The light a spot on a tree sends to the eye. above: metres over the foot. lamps: what falls on it from those at night. */
-  lit({ white: lying, needles, open, bark, n, cover }, { own, dead, pine, shaded, flatLight, air }, above, lamps, { toSun, sunlight, around, snow }) {
-    const white = max(lying, cover.min(1).oneMinus().mul(FROST)); // the thin tips are frosted
+  lit({ white: lying, needles, open, bark, n, cover, frost = float(1) }, { own, dead, pine, shaded, flatLight, air }, above, lamps, { toSun, sunlight, around, snow }) {
+    const white = max(lying, cover.min(1).oneMinus().mul(frost).mul(FROST)); // the thin tips are frosted
     const green = mix(vec3(...NEEDLES), vec3(...PINE), pine).mul(own.mul(0.5).add(0.75)).mul(needles.mul(1.5).add(0.25));
     const colour = mix(mix(green, vec3(...snow).mul(0.92), white), mix(vec3(...BARK), vec3(...GREY), dead), bark);
     const sun = smoothstep(-0.6, 2, shaded.sub(above)).mul(0.93).oneMinus();
@@ -479,6 +482,7 @@ export class Trees {
     const above = varying(y.mul(place.w), 'vBoardAbove');
     const there = varying(smoothstep(1 - FADE, 1 - FADE / 2, distance), 'vBoardThere');
     const up = varying(positionGeometry.y, 'vBoardUp');
+    const frost = varying(mix(float(1), float(FROSTED.left), smoothstep(FROSTED.from, FROSTED.to, away.length().div(cameraProjectionMatrix.element(1).element(1).mul(USUAL)))), 'vBoardFrost');
     const look = varying(vec4(right, toward), 'vBoardLook');
     const lamps = varying(light.night.lampsOn(material.positionNode, vec3(toward.x, 0, toward.y), raw.x.mul(0.6).add(0.6)), 'vBoardLamps');
     material.colorNode = Fn(() => {
@@ -490,7 +494,7 @@ export class Trees {
       const n = faces.rgb.div(made.a).mul(2).sub(1).toVar();
       const open = clamp(faces.a.div(made.a), 0, 1);
       const world = normalize(vec3(look.x.mul(n.x).add(look.z.mul(n.z)), n.y, look.y.mul(n.x).add(look.w.mul(n.z))));
-      const leaf = { white: of.r.add(settled.mul(0.4).mul(open).mul(of.b.oneMinus())).min(1), needles: of.g, bark: of.b, open, n: world, cover: cover.mul(1.2) };
+      const leaf = { white: of.r.add(settled.mul(0.4).mul(open).mul(of.b.oneMinus())).min(1), needles: of.g, bark: of.b, open, n: world, cover: cover.mul(1.2), frost };
       return vec4(this.lit(leaf, tree, above, lamps, light), cover.mul(1.2).min(1).mul(there));
     })();
     return material;

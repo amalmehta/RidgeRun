@@ -252,11 +252,14 @@ async function main() {
   let chosen;
   let sharpness;
   let display;
+  let monitor;
   function choosePixels() {
     chosen = settings.quality;
     display = devicePixelRatio;
+    monitor = screen.width * 1e5 + screen.height;
     scene.pixelRatio = QUALITY[chosen]();
-    sharpness = chosen === 'auto' ? new Sharpness(scene.pixelRatio) : null;
+    // With room to spare it goes as far as 'sharp'. Not on a phone, for the battery's sake.
+    sharpness = chosen === 'auto' ? new Sharpness(scene.pixelRatio, SMALL || scene.backend !== 'WebGPU' ? scene.pixelRatio : QUALITY.sharp()) : null;
     scene.setLevel(chosen === 'fast' ? 1 : 0);
     scene.resize();
   }
@@ -2366,6 +2369,7 @@ async function main() {
   showButton();
 
   let before = performance.now();
+  let drawn = 0;
   const frame = (now) => {
     const ms = Math.max(0, now - before); // the first frame can be stamped earlier than the clock was read
     before = now;
@@ -2394,6 +2398,12 @@ async function main() {
     scene.raced.value = race || lesson?.groomed ? 1 : 0;
     scene.headlamp = headlamp();
     scene.render(seen, still ? 0 : dt, own(), haunting(), rivals && !replay ? rivals.bodies(height, playing ? dt : 0) : []);
+    if (sharpness?.finest > sharpness?.best && scene.furnished && ++drawn % 10 === 0) {
+      // On another monitor the pace may be another too, so it starts over.
+      if (screen.width * 1e5 + screen.height !== monitor) choosePixels();
+      const [asked, whose, sharp] = [performance.now(), sharpness, scene.pixelRatio];
+      scene.finished().then(() => scene.pixelRatio === sharp && whose.took(performance.now() - asked), () => {});
+    }
     const moving = replay ? replay.now.speed : aloft ? (aloft.top ? 0 : LIFT_SPEED) : ride.v;
     const edge = replay ? Math.abs(replay.now.edge) * 0.7 + replay.now.skid / 4 : aloft ? 0 : steering ? Math.abs(free.edge) * 0.5 + free.set * 0.3 + free.skid / 4 + controls().brake * 0.5 : Math.abs(path.at(ride.s, feel).roll) / HARD_TURN;
     sound.follow(playing && !scrubbing ? moving : 0, edge, scene.snowing ? 1 : scene.clouds.blow * 3, scene.lifts.loudness(seen), !(replay ? replay.now.air > 0 : steering && free.air > 0), playing && !scrubbing ? (replay ? replay.now.skid : steering ? free.skid : 0) : 0, (replay ? replay.now : steering ? free.under : 0).deep, (replay ? replay.now : steering ? free.under : 0).ice);

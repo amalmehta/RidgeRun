@@ -391,6 +391,11 @@ export class RidgeScene {
     if (this.light.night) this.lightUp();
   }
 
+  /** Settles once the graphics card has done all it was asked to so far. Only with WebGPU. */
+  finished() {
+    return this.renderer.backend.device.queue.onSubmittedWorkDone();
+  }
+
   get backend() {
     return this.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2';
   }

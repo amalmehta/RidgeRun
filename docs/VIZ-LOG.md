@@ -329,3 +329,17 @@ Snow already matched, so it was left alone. Cameras differ, so this is a nudge t
 6. The skis' tips came in steps. Each ski is now one smooth shape.
 
 **What still gives it away.** Clouds close overhead are a little soft. Gloves and sleeves are plain. Far forest still looks speckled.
+
+## 2027-01-01, later: greener hillsides, real gloves
+
+![A far hillside before, left, and now](images/hillside.jpg)
+
+![Glove and sleeve before, left, and now](images/glove.jpg)
+
+**What changed after looking.**
+
+1. Far hillsides were grey and sparkled. The frost meant for the tips of needles covered whole trees there. It now wears off with distance.
+2. The glove was a ball with a thumb. It now has four fingers round the grip, a cuff and a strap.
+3. The first folds in the sleeve were straight rings, which looked like a stack of tyres. They now slant round it and are deepest underneath.
+
+**What still gives it away.** Clouds close overhead are still a little soft.

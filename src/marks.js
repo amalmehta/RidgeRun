@@ -112,13 +112,53 @@ const lead = (shape) => {
   shape.ball([0.363, -0.415, -0.965], 0.041, glove, [0.8, 0.72, 1.35]).ball([0.33, -0.4, -0.955], 0.02, glove, [1.1, 0.8, 1.5]);
 };
 
+/** A forearm's sleeve: one smooth surface with soft creases that slant round it, deepest underneath, where an arm bends. */
+function sleeveOf(shape, from, to, colour, way) {
+  const [ALONG, ROUND] = [40, 24];
+  const [a, b] = [new THREE.Vector3(...from), new THREE.Vector3(...to)];
+  const ahead = b.clone().sub(a).normalize();
+  const side = new THREE.Vector3(0, 1, 0).cross(ahead).normalize();
+  const up = ahead.clone().cross(side);
+  const wide = (t, angle) => {
+    const under = 0.55 - 0.45 * Math.sin(angle);
+    const folds = Math.sin(t * 21 + way * Math.cos(angle) * 1.5) * 0.6 + Math.sin(t * 34 - way * Math.cos(angle + 0.8) * 2.2 + 1) * 0.4;
+    return 0.049 - 0.0095 * t - 0.006 * Math.max(0, (t - 0.94) / 0.06) + 0.0023 * folds * under * Math.min(1, t * 8, Math.max(0, 0.94 - t) * 8); // drawn in under the cuff
+  };
+  const spot = (t, angle) => {
+    const r = wide(t, angle);
+    return a.clone().lerp(b, t).addScaledVector(side, Math.cos(angle) * r).addScaledVector(up, Math.sin(angle) * r);
+  };
+  const corner = (i, k) => {
+    const [t, angle] = [i / ALONG, (k / ROUND) * 2 * Math.PI];
+    const [down, round] = [spot(t + 0.005, angle).sub(spot(t - 0.005, angle)), spot(t, angle + 0.05).sub(spot(t, angle - 0.05))];
+    return [spot(t, angle).toArray(), round.cross(down).normalize().toArray()];
+  };
+  for (let i = 0; i < ALONG; i++)
+    for (let k = 0; k < ROUND; k++) {
+      const [p, q, r, s] = [corner(i, k), corner(i + 1, k), corner(i, k + 1), corner(i + 1, k + 1)];
+      for (const [place, facing] of [p, r, q, q, r, s]) shape.corner(place, facing, colour);
+    }
+  shape.bar(from, a.clone().addScaledVector(ahead, 0.004).toArray(), 0.0485, colour, ROUND); // closed at the elbow
+}
+
 /** A gloved hand on a pole, reaching forward along -z. The origin is the eye. Only the top of it shows. */
 const hand = (shape, way) => {
-  const [glove, sleeve, pole] = [[0.03, 0.03, 0.035], [0.03, 0.14, 0.38], [0.3, 0.31, 0.33]];
+  const [glove, sleeve, pole, strap] = [[0.035, 0.035, 0.041], [0.03, 0.14, 0.38], [0.3, 0.31, 0.33], [0.1, 0.1, 0.11]];
   const at = (x, y, z) => [way * (0.46 + x), -0.53 + y, -0.95 + z];
-  shape.bar(at(0.06, -0.12, 0.42), at(0.01, -0.015, 0.09), 0.047, sleeve, 20, 0.038).bar(at(0.012, -0.02, 0.1), at(0.004, -0.004, 0.045), 0.04, glove, 18, 0.031);
-  shape.ball(at(0, 0.002, 0), 0.038, glove, [0.85, 0.95, 1.15], 20).ball(at(-0.02, 0.018, -0.022), 0.022, glove, [1.3, 0.9, 1.2], 14);
-  shape.bar(at(-0.004, 0.065, -0.01), at(0.0, -0.05, 0.004), 0.013, glove, 14, 0.014).ball(at(-0.004, 0.066, -0.01), 0.0145, glove, [1, 1, 1], 12);
+  sleeveOf(shape, at(0.06, -0.12, 0.42), at(0.012, -0.019, 0.1), sleeve, way);
+  // The glove's cuff over its end, with a strap, then the back of the hand.
+  shape.bar(at(0.0155, -0.027, 0.125), at(0.006, -0.008, 0.06), 0.0435, glove, 20, 0.034).bar(at(0.0105, -0.0165, 0.091), at(0.0088, -0.013, 0.079), 0.0405, strap, 20, 0.0388);
+  shape.ball(at(0.006, 0.002, 0.026), 0.034, glove, [0.85, 1.05, 1.25], 18);
+  // Four fingers round the grip, one above the other, and the thumb across them.
+  for (let f = 0; f < 4; f++) {
+    const [y, thick] = [0.031 - f * 0.0195, 0.0118 - f * 0.0006];
+    const round = (k) => at(Math.cos(0.5 + k * 0.95) * 0.027, y - k * 0.001, -Math.sin(0.5 + k * 0.95) * 0.03 + 0.004);
+    for (let k = 0; k < 3; k++) shape.bar(round(k), round(k + 1), thick, glove, 10).ball(round(k + 1), thick, glove, [1, 1, 1], 10);
+    shape.ball(round(0), thick * 1.12, glove, [1, 1, 1], 10);
+  }
+  shape.bar(at(-0.018, 0.024, 0.022), at(-0.022, 0.043, -0.012), 0.0135, glove, 12, 0.0115).ball(at(-0.022, 0.043, -0.012), 0.0118, glove, [1, 1, 1], 12);
+  // The top of the grip.
+  shape.bar(at(-0.004, 0.066, -0.004), at(0, -0.05, 0.004), 0.0125, strap, 14, 0.0135).ball(at(-0.004, 0.067, -0.004), 0.0145, strap, [1, 0.8, 1], 12);
   shape.bar(at(0, -0.05, 0.004), at(0.12, -1.05, 0.3), 0.009, pole, 12, 0.007);
 };
 

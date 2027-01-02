@@ -476,7 +476,7 @@ Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each 
 2. When the page starts, each kind is photographed from 8 sides: once for what it is made of, once for which way each bit faces. That lets a picture be lit by any sun and gather snow like the tree itself.
 3. Within about 42 m a tree is drawn whole. Beyond, it is one flat picture turned to the camera. Over the last 30% of the distance one fades into the other.
 
-The thin tips of the branches are white with frost. How see-through a tip is decides only how many of a pixel's samples it covers; it is kept out of the finished picture, which is solid. Before, the page's own pale background showed through every tree. By day that passed for snow; at night it glowed, and in fog the trees came out whiter than the fog.
+The thin tips of the branches are white with frost. Far off this wears away, between 60 and 420 m: tips and gaps run together there, so whole trees counted as tips and the hillsides turned grey. How see-through a tip is decides only how many of a pixel's samples it covers; it is kept out of the finished picture, which is solid. Before, the page's own pale background showed through every tree. By day that passed for snow; at night it glowed, and in fog the trees came out whiter than the fog.
 
 ## Colours and edges
 
@@ -491,11 +491,12 @@ The drawing is the same, by the same route. Trees change to pictures at 80% of t
 1. Every tree's numbers stay on the graphics card in one texture. A frame sends only a list of which trees to draw, 0.3 to 0.4 MB at a time instead of 2.2 MB.
 2. That list is made for a view 10° wider than the screen, so it stays good until the camera has moved 4 m or turned about 3°.
 3. The next list is started halfway there and built over several frames. If the view swings fast, the rest is finished at once, so no tree goes missing.
-4. When frames come too slowly, fewer pixels are drawn. If that isn't enough, distant trees thin out sooner and less snow falls, in two steps. A step that doesn't help is taken back.
-5. People too far off to be about two pixels wide are not drawn.
-6. Trees over 18 m away have straight, flat sprays, which takes about a fifth to a third of the faces.
-7. At night, one test rules out every spot that no lamp can reach.
-8. Lists of people, chairs, puffs and tracks are only sent to the graphics card when they have changed, and only the part in use.
+4. On a computer with a fine screen and WebGPU, the auto setting starts at 1.5 pixels per point. It times how long the graphics card is busy, and goes up to 2 if that picture should fit with room to spare. It comes back if pictures slow down, if more than about one in eight comes late, or if the card is nearly always busy, and then waits four times as long before trying again.
+5. When frames come too slowly, fewer pixels are drawn. If that isn't enough, distant trees thin out sooner and less snow falls, in two steps. A step that doesn't help is taken back.
+6. People too far off to be about two pixels wide are not drawn.
+7. Trees over 18 m away have straight, flat sprays, which takes about a fifth to a third of the faces.
+8. At night, one test rules out every spot that no lamp can reach.
+9. Lists of people, chairs, puffs and tracks are only sent to the graphics card when they have changed, and only the part in use.
 
 ## Groomed snow
 
@@ -625,6 +626,8 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - At an iPhone's size, drawn by this Mac's graphics card with WebGPU: 4.8 ms on a clear day and 5.6 on a cloudy night. This says what costs most, not how fast a phone is.
 - A scripted skier passed all five lessons in the page.
 - With clouds of real depth, fuller trees and no pass over the whole screen, a picture at 2160 × about 1300 takes about as long as in the version before. Three goes in turns, on a very busy Mac: 8.5, 9.3 and 15.2 ms on a clear day against 9.1, 11.7 and 13.9; 13.1, 13.5 and 12.8 with moving weather against 11.9, 14.3 and 12.4. At an iPhone's size the goes differed too much to tell them apart.
+- With less frost far off and new gloves and sleeves, against the version before, two goes in turns: 9.1 and 8.9 ms on a clear day against 9.1 and 9.0; 14.0 and 12.9 with moving weather against 14.5 and 12.1.
+- The auto setting going up to 2 pixels per point was seen in the page only with the graphics card reported as free. On the busy Mac it was built on, it rightly stayed at 1.5.
 - Data sent to the graphics card per picture, in one check: 60 kB, against 737 kB before.
 - One strip of the cloudy sky takes about 0.4 ms of the graphics card's time, and the whole dome 11 to 19 ms.
 - While the domes trade places, the sky never changed by more than 0.08 of 255 from one picture to the next, against 0.07 typically.
