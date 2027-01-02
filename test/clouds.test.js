@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bankFor, cloudMap, cloudyAt, fogBetween, leastAt, windAt } from '../src/clouds.js';
+import { Clouds, bankFor, cloudMap, cloudyAt, fogBetween, leastAt, windAt } from '../src/clouds.js';
 
 const bank = bankFor(2600, 3000);
 
@@ -46,5 +46,18 @@ test('the cloud map joins up at its edges, and leaves gaps at every hour', () =>
     const least = leastAt(t) * 255;
     const covered = map.filter((v, i) => i % 4 === 0 && v > least).length / (size * size);
     assert.ok(covered > 0.03 && covered < 0.85, `${covered} of the sky at ${t} s`);
+  }
+});
+
+test('the clouds never jump back, however long they have drifted', () => {
+  const clouds = new Clouds([0.8, 0.6]);
+  const pair = () => ({ value: { x: 0, y: 0 } });
+  Object.assign(clouds, { on: true, shift: pair(), creep: pair(), fog: { value: { set() {} } } });
+  let was = 0;
+  for (let t = 0; t < 2000; t++) {
+    clouds.step(1, null);
+    const { x, y } = clouds.shift.value;
+    assert.ok(Math.hypot(x, y) > was && Math.hypot(x, y) - was < 20, `at ${t} s`);
+    was = Math.hypot(x, y);
   }
 });

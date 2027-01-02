@@ -13,6 +13,8 @@ const LABELS = ['place', 'stance', 'style', 'more'];
 const [BY_LAMP, EACH] = [40, 2]; // the most shadows that lamps cast at once, and the most of one person
 const FROM_LAMP = 11; // metres; the longest a lamp casts
 const [CLOSE, REACH] = [1.6, 45]; // metres from a lamp, along the ground, within and beyond which it casts none
+/** How much darker the screen's own colours get, 0 to 1, where a share of the light is taken away. They aren't amounts of light: half the light shows as about three quarters as bright. */
+const taken = (share) => share.oneMinus().max(0).pow(1 / 2.2).oneMinus();
 const FAINT = 0.06; // a lamp's strength over the distance squared at which its light is too weak to cast one
 
 // Where the joints are before they bend, for a skier, a snowboarder and someone standing without skis. As people.js has them.
@@ -91,14 +93,15 @@ export function shadowStrip(name, { at, joints, sticks, tall, wide, level = floa
       const flat = vec3(0, 1, 0);
       const its = night.lampOn(vec4(shines.xyz, strong.x), beams, point, flat).y.mul(night.reaches(strong.y.add(0.5).floor(), vec4(shines.xyz, strong.x), beams, point, float(0.4))).toVar();
       const rest = sunlight.mul(max(toSun.y, 0)).mul(light.x).mul(shade.onSnow(point.xz).x).add(max(around(flat), 0).mul(light.y)).add(night.lampsOn(point, flat)).y;
-      return vec4(0, 0, 0, dark.mul(light.z).mul(its.div(max(rest, 1e-6))).min(1).mul(0.9));
+      return vec4(0, 0, 0, taken(dark.mul(light.z).mul(its.div(max(rest, 1e-6))).min(1).mul(0.9)));
     }
     const lit = shade.onSnow(point.xz).x.mul(light.x); // no second shadow where a tree's already falls
     const ambient = vec3(...snow).mul(max(around(vec3(0, 1, 0)), 0).mul(light.y).add(night.lampsOn(point, vec3(0, 1, 0)))).div(Math.PI);
     // A deck isn't white, so there the sun's share of the light is taken away instead.
     const direct = sunlight.y.mul(max(toSun.y, 0));
     const share = direct.div(max(direct.add(max(around(vec3(0, 1, 0)), 0).y.mul(light.y)).add(night.lampsOn(point, vec3(0, 1, 0)).y), 1e-6));
-    return vec4(mix(throughAir(ambient, point), vec3(0), light.w), dark.mul(lit).mul(mix(float(0.86), share.mul(0.95), light.w)).mul(light.z));
+    const much = dark.mul(lit).mul(light.z);
+    return vec4(mix(throughAir(ambient, point), vec3(0), light.w), mix(much.mul(0.86), taken(much.mul(share).mul(0.95)), light.w));
   })();
   const mesh = new THREE.Mesh(g, m);
   mesh.frustumCulled = false;

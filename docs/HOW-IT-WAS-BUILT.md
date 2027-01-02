@@ -91,7 +91,7 @@ flowchart TD
 | Outside view | `src/watch.js`, `src/you.js` | The camera behind you, replays, and how you look |
 | Moguls | `src/moguls.js` | Bumps added to the height grid |
 | Decks and queues | `src/life.js` | Decks, signs, racks and people standing about |
-| Weather | `src/weather.js`, `src/clouds.js` | Snowfall; clouds, fog and wind |
+| Weather | `src/weather.js`, `src/clouds.js`, `src/dome.js` | Snowfall; clouds, fog and wind |
 | Lamp shadows | `src/blocked.js` | How far each lamp's light gets |
 | The cup | `src/cup.js` | Points over three races |
 | Sound | `src/sound.js` | Wind and skis from filtered noise |

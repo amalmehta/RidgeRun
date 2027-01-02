@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CLEAR, CROWD, Skiers, behindOthers, openGround, openStretch } from '../src/skiers.js';
+import { listOf } from '../src/painted.js';
 
 const wide = { inset: (x, z) => Math.min(x + 1000, 1000 - x, z + 1000, 1000 - z) };
 const line = Array.from({ length: 30 }, (_, i) => [Math.sin(i / 5) * 60, -700 + i * 50]);
@@ -11,7 +12,7 @@ const step = (skiers) => ({ place: skiers.people.flatMap((p) => p.body.place), c
 
 function crowd() {
   const skiers = new Skiers(runs, line, wide, (x, z) => -z * 0.2, open);
-  const attribute = () => ({ array: new Float32Array(CROWD * 4), needsUpdate: false });
+  const attribute = () => listOf(CROWD, 4);
   const body = () => ({ geometry: { attributes: { place: attribute(), stance: attribute(), style: attribute() } } });
   Object.assign(skiers, { figures: body(), boarders: body() });
   const path = [];

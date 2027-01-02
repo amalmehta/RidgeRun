@@ -178,7 +178,7 @@ export class RidgeScene {
     // Without a pass of its own, as said at onScreen(). Settled before init(), which only asks for smooth edges on the screen itself if it is to be drawn on directly.
     this.renderer.outputColorSpace = THREE.ColorManagement.workingColorSpace; // see onScreen()
     this.slower = !adapter;
-    this.reach = this.small ? 0.6 : this.slower ? 0.8 : 1; // how far off trees are drawn in full
+    this.reach = this.small ? 0.75 : this.slower ? 0.8 : 1; // how far off trees are drawn in full
     await this.renderer.init();
     const stop = this.renderer.onDeviceLost.bind(this.renderer);
     this.renderer.onDeviceLost = (info) => {
@@ -211,7 +211,7 @@ export class RidgeScene {
     const early = (this.early = new Trees(NONE, this.shade, [], this.reach, !this.small));
     early.reversed = this.renderer.reversedDepthBuffer;
     const woods = early.build(this.shared);
-    // After the first picture, not beside it: the card's last step for that would have to wait behind these.
+    // After the first picture, not beside it: it would have to wait behind these.
     const seen = new Promise((done) => (this.seen = done));
     early.ready = Promise.all([this.compiled, seen]).then(() => Promise.all([this.prepare(woods), early.takePictures(this.renderer)]));
     early.ready.catch(() => {});
@@ -376,6 +376,7 @@ export class RidgeScene {
       await breathe();
     }
     while (!this.gone && !this.clouds.draw()) await breathe();
+    await this.clouds.dome.ready(this.renderer);
   }
 
   /** The last touches, once everything that is always there is in. */
@@ -479,7 +480,7 @@ export class RidgeScene {
         sky.rgb.addAssign(this.night.stars(d).mul(this.night.dark).div(this.exposure).mul(clearness).mul(veiled));
       });
       If(clouds.there.greaterThan(0), () => {
-        sky.rgb.assign(mix(clouds.white, mix(sky.rgb, over.rgb, over.a), clouds.above(d)));
+        sky.rgb.assign(mix(clouds.white, sky.rgb.mul(over.a.oneMinus()).add(over.rgb), clouds.above(d)));
       });
       return screenColour(sky, this.exposure);
     })();
@@ -1215,6 +1216,7 @@ export class RidgeScene {
       camera.updateProjectionMatrix();
     }
     camera.updateMatrixWorld();
+    this.clouds.paint(this.renderer, dt, pose);
     this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(this.matrix, camera.coordinateSystem, camera.reversedDepth);
     const count = this.tree.select(pose.x, pose.z, this.squares.array, (x, z, size, lo, hi) => {

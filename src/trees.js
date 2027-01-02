@@ -21,12 +21,13 @@ const BARK = [0.07, 0.05, 0.036];
 const GREY = [0.17, 0.155, 0.14]; // weathered dead wood
 // Trees closer than this are drawn branch by branch. Further off, each is a board that always faces the camera, with a
 // picture of the same tree on it, taken once at the start.
-const CLOSE = 60; // metres
+const CLOSE = 42; // metres
 const STRAIGHT = 18; // metres; from here on branches are straight, with half the corners: how they bend would be a pixel or two
 const FADE = 0.3; // over this last share of that distance, one turns into the other
 const ROOM = 8000; // close trees of each kind, at most
 const VIEWS = 8; // pictures of each kind, from all round
 const [SIDE, LOW, HIGH] = [1.1, -0.1, 1.03]; // what a picture spans: radii to each side, and heights from the foot
+const TRUNK = 0.09; // how thick a trunk can be, against its crown's radius; what is further out is branches
 const TILT = Math.tan(0.16) * 0.22; // the pictures are taken from a little above
 // Far off, where a tree is a pixel or two wide, each one drawn stands for several and is wider to match.
 const THIN = [
@@ -302,8 +303,8 @@ export class Trees {
     if (this.early) Object.assign(this, { spray: this.early.spray, shapes: this.early.shapes, plain: this.early.plain, pictures: this.early.pictures });
     else {
       this.spray = sprayTexture();
-      this.shapes = KINDS.map((kind) => treeShape(kind, this.fine ? SEGMENTS : SEGMENTS - 1));
-      this.plain = KINDS.map((kind) => treeShape(kind, 1));
+      this.shapes = KINDS.map((kind) => treeShape(kind, this.fine ? SEGMENTS : 1, this.fine ? 0 : 1));
+      this.plain = KINDS.map((kind) => treeShape(kind, 0, this.fine ? 0 : 1));
       this.buildPictures();
     }
     const put = (geometry, material, room) => {
@@ -342,7 +343,7 @@ export class Trees {
 
   /** The pictures the boards show: every kind from all round, side by side. Two of each: what it is made of, and which way it faces. */
   buildPictures() {
-    const [wide, tall] = this.fine ? [192, 384] : [96, 192];
+    const [wide, tall] = this.fine ? [256, 512] : [96, 192];
     const target = () => new THREE.RenderTarget(wide * VIEWS, tall * KINDS.length, {
       type: THREE.UnsignedByteType, depthBuffer: true, samples: 4, generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 2,
@@ -441,7 +442,7 @@ export class Trees {
     const turned = (v) => vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)));
     // Branches part round someone skiing through them, or there would be nothing else to see. The trunk stays.
     const parted = min(raw.x, max(away.length().sub(0.5), 0.3));
-    const reach = select(attribute('part', 'vec4').w.greaterThan(0.5), raw.x, parted);
+    const reach = select(positionGeometry.xz.length().lessThan(TRUNK), raw.x, parted);
     const stands = select(distance.lessThan(1), 1, 0);
     material.positionNode = turned(positionGeometry).mul(vec3(reach, place.w.mul(this.grown), reach)).mul(stands).add(place.xyz).sub(vec3(0, dot(away, away).mul(curve), 0));
     const point = varying(material.positionNode, 'vTree');
@@ -477,15 +478,17 @@ export class Trees {
     const share = varying(smoothstep(0.2, 0.8, fract(from)), 'vShare');
     const above = varying(y.mul(place.w), 'vBoardAbove');
     const there = varying(smoothstep(1 - FADE, 1 - FADE / 2, distance), 'vBoardThere');
+    const up = varying(positionGeometry.y, 'vBoardUp');
     const look = varying(vec4(right, toward), 'vBoardLook');
     const lamps = varying(light.night.lampsOn(material.positionNode, vec3(toward.x, 0, toward.y), raw.x.mul(0.6).add(0.6)), 'vBoardLamps');
     material.colorNode = Fn(() => {
       const [made, faces] = this.pictures.map(({ texture: t }) => mix(texture(t, here), texture(t, next), share).toVar());
-      const cover = made.a.toVar();
+      // At its top edge, which the tree stays clear of, a picture catches the foot of the next one.
+      const cover = made.a.mul(smoothstep(0.995, 0.98, up)).toVar();
       Discard(cover.lessThan(0.06));
-      const of = made.rgb.div(cover);
-      const n = faces.rgb.div(cover).mul(2).sub(1).toVar();
-      const open = clamp(faces.a.div(cover), 0, 1);
+      const of = made.rgb.div(made.a);
+      const n = faces.rgb.div(made.a).mul(2).sub(1).toVar();
+      const open = clamp(faces.a.div(made.a), 0, 1);
       const world = normalize(vec3(look.x.mul(n.x).add(look.z.mul(n.z)), n.y, look.y.mul(n.x).add(look.w.mul(n.z))));
       const leaf = { white: of.r.add(settled.mul(0.4).mul(open).mul(of.b.oneMinus())).min(1), needles: of.g, bark: of.b, open, n: world, cover: cover.mul(1.2) };
       return vec4(this.lit(leaf, tree, above, lamps, light), cover.mul(1.2).min(1).mul(there));
@@ -565,7 +568,7 @@ export class Trees {
       handled += b.end - b.start;
       for (let i = b.start; i < b.end; i++) {
         const away = Math.hypot(tx[i] - x, tz[i] - z) * (0.87 + own[i] * 0.26); // as in tree()
-        const set = (away < STRAIGHT ? full : further)[kind[i]];
+        const set = (away < STRAIGHT * this.reach ? full : further)[kind[i]];
         if (away < until && set.used < set.room) set.ids.array[set.used++] = i * THINNED;
         if (away > from) ids[boards.used++] = i * THINNED;
       }

@@ -37,7 +37,7 @@ flowchart TD
   lifts --> life
   places[places.json: names of peaks and towns] --> guide[guide.js: names what is in view]
   weather[weather.js: cloud and snowfall] --> scene
-  clouds[clouds.js: drifting clouds, fog, wind] --> scene
+  dome[dome.js: the cloudy sky, painted bit by bit] --> clouds[clouds.js: drifting clouds, fog, wind] --> scene
   blocked[blocked.js: what stops a lamp's light] --> night[night.js: moon, stars, lamps] --> scene
   rivals[rivals.js: racers] --> cup[cup.js: points] --> main
   terrain --> scene[scene.js: ground, lake, sky]
@@ -120,6 +120,7 @@ flowchart TD
 | `src/blocked.js` | How far each lamp's light gets before a tree or a wall stops it |
 | `src/weather.js` | The cloudy sky, and flakes that fall round the camera or blow along the ground |
 | `src/clouds.js` | Clouds that drift, a bank of fog, and wind on the ridge |
+| `src/dome.js` | Looks into the clouds and paints them on a dome, a strip per picture |
 | `src/sound.js` | Makes wind and ski sounds from filtered noise |
 | `src/guide.js` | Works out which peaks, towns and lifts are in view, and names them |
 | `src/lod.js` | Picks which squares of ground to draw, and how finely |
@@ -398,7 +399,12 @@ It works with each time of day, and nothing extra is downloaded.
 
 A third choice of weather. All of it is invented, nothing is downloaded, and it changes neither the snow nor how you ski, so times still compare.
 
-1. **Clouds** come from one map of piled-up heaps, big ones carrying smaller ones, made in the browser a piece at a time once everything else is in. It lies 4,300 m above the sea and drifts at 14 m/s with the usual wind. Each line of sight looks at the map in eight places, three on a phone, and works out where between them it meets a cloud's face. The smallest heaps are laid on that face as light and shade. Sides toward the sun take its colour, and thin edges near it glow. The ground looks up at the same map toward the sun, so a cloud and its shadow belong together.
+1. **Clouds** come from one map of piled-up heaps, big ones carrying smaller ones, made in the browser a piece at a time once everything else is in. It lies 4,300 m above the sea and drifts at 14 m/s with the usual wind. A block of round billows eats into the heaps' sides, at two sizes, so they bulge and curl. Their feet stay flat.
+   - Looking into clouds properly is slow: 56 looks along each line of sight (36 on a phone), and from each of those four more toward the sun. So it isn't done for every picture. The whole sky is painted on a dome 2,048 dots across (1,024 on a phone), one strip of 128 per picture.
+   - There are two domes. One shows while the other is painted, and then they trade places over 1.6 seconds. In between, the sky is shifted to where the clouds have drifted to.
+   - If the camera jumps, the next dome is hurried along. If the sun does, all of it is painted at once.
+   - Each line of sight starts at a slightly different depth, or the looks would show as layers. That leaves a fine grain, so the shading is averaged over a few dots. The outline is not.
+   - The ground looks up at the same map toward the sun, so a cloud and its shadow belong together.
 2. **Fog** lies across the middle of the run you are on, about a tenth of its drop deep, and drifts up and down. Its thickness follows 1/cosh² with height, because that adds up exactly along any line of sight: no steps are needed. At its thickest you see about 130 m. It is only counted within 1,100 m of you, so the lake still shows over it from the top. Less sun reaches the snow below it. Its top rises and falls with the same map of lumps, which leaves wisps; within 20 m of you it is left level, so that the view doesn't flicker. On a phone it is level everywhere: with wisps, a simulated iPhone took 63 s to bring in everything, and without them 18 s.
 3. **Wind** depends on how far you stand above the land 120 m around you, and comes in gusts. It is heard, thickens the snow blowing off the crests, and sends grains along the ground past you.
 
@@ -410,7 +416,7 @@ How much sun and air each surface gets is worked out at its corners, not at ever
 2. The graphics card needs seconds to get ready to draw the land and trees on a first visit. That starts as soon as the program is there, with blank ground and a forest of no trees, and goes on while the data arrives.
 3. The far ground, lake and sky come first. They make a still picture from 45 m above the start of the run, facing the lake. The path is worked out meanwhile, not after.
 4. The fine ground, trees and town download meanwhile, and are added in short steps so the page still answers.
-5. The ride starts when the path is ready and that picture has been drawn. It no longer waits for the trees: on a first visit they grow in a few seconds later, with their shadows, and nothing can be hit before then. The graphics card takes its jobs in order, so the trees are asked for only after the first picture. The last step of every picture, colours for the screen, is asked for right behind the land; otherwise the first ride froze for 3 to 5 seconds behind the trees.
+5. The ride starts when the path is ready and that picture has been drawn. It no longer waits for the trees: on a first visit they grow in a few seconds later, with their shadows, and nothing can be hit before then. The graphics card takes its jobs in order, so the trees are asked for only after the first picture. 
 6. Everything else arrives while you ride, a group at a time. What everyone sees comes first: your own skis, town, lodges, lifts and other skiers. What few need comes last: gates, the ghost, lamp shadows, groomer, falling snow, birds. If you ask for one of those, it comes at once. Each is made ready by the graphics card before it is shown. Nothing can be hit before it can be seen.
 7. Most of that wait is the graphics card's programs being made, so things share them: all people wear one, and lifts, gates, signs and the groomer share a few. Each thing's own place and colour is handed over as numbers instead. A first visit makes 31 instead of 52.
 
@@ -420,7 +426,7 @@ If the graphics chip is taken away during any of this, the page says so and offe
 
 ## Phones
 
-- On a small touch screen, close trees have fewer sides to their branches, and trees change to pictures at 60% of the usual distance, from pictures half as large, and fewer pixels are drawn. The ground loses its finest detail at half the distance, clouds are looked through in two slices, and fog lies level.
+- On a small touch screen, close trees have fewer sprays on their branches, and trees change to pictures at 75% of the usual distance, from smaller pictures, and fewer pixels are drawn. The ground loses its finest detail at half the distance, clouds are painted with half the dots across, and fog lies level.
 - Held upright, the view widens from top to bottom so that at least 38° shows from side to side, up to 74° in height.
 - On any device set to reduce motion, pausing the ride also stops the lifts, the skiers and the snow.
 - The screen is kept awake while the ride moves. If the phone takes the graphics chip away in the background, the page says so and offers to load again.
@@ -466,15 +472,19 @@ Past 1.4 km only every second tree is drawn, and past 2.6 km every fourth, each 
 
 ## Drawing one tree
 
-1. `foliage.js` grows four kinds: fir, pine, spire and dead. Each is a trunk with real branches, and every branch carries sprays of needles cut from one drawn picture. Snow lies on the upper sides.
+1. `foliage.js` grows four kinds: fir, pine, spire and dead. Each is a trunk with limbs, and each limb carries sprays of needles to both sides and one at its end, cut from one drawn picture. Snow lies on the upper sides.
 2. When the page starts, each kind is photographed from 8 sides: once for what it is made of, once for which way each bit faces. That lets a picture be lit by any sun and gather snow like the tree itself.
-3. Within about 60 m a tree is drawn whole. Beyond, it is one flat picture turned to the camera. Over the last 30% of the distance one fades into the other.
+3. Within about 42 m a tree is drawn whole. Beyond, it is one flat picture turned to the camera. Over the last 30% of the distance one fades into the other.
 
 The thin tips of the branches are white with frost. How see-through a tip is decides only how many of a pixel's samples it covers; it is kept out of the finished picture, which is solid. Before, the page's own pale background showed through every tree. By day that passed for snow; at night it glowed, and in fog the trees came out whiter than the fog.
 
+## Colours and edges
+
+Each surface works out its final screen colour itself, with WebGPU as well as without. Before, WebGPU drew raw light into a second picture and turned all of it into screen colours afterwards. That cost a pass over every pixel, and it smoothed edges in the wrong order: a dark branch against bright snow was mixed as light first, so the bright side won and the edge stayed jagged.
+
 ## Without WebGPU
 
-WebGL 2 gets its own shorter way. Each surface works out its final screen colour itself, so there is no second picture to fill and copy. Trees change to pictures at 80% of the usual distance, and a desktop starts at 1.25 pixels per point instead of 1.5.
+The drawing is the same, by the same route. Trees change to pictures at 80% of the usual distance, and a desktop starts at 1.25 pixels per point instead of 1.5.
 
 ## Keeping frames even
 
@@ -483,8 +493,9 @@ WebGL 2 gets its own shorter way. Each surface works out its final screen colour
 3. The next list is started halfway there and built over several frames. If the view swings fast, the rest is finished at once, so no tree goes missing.
 4. When frames come too slowly, fewer pixels are drawn. If that isn't enough, distant trees thin out sooner and less snow falls, in two steps. A step that doesn't help is taken back.
 5. People too far off to be about two pixels wide are not drawn.
-6. Trees over 18 m away have straight branches, not curved ones, so they need fewer corners. They look the same.
+6. Trees over 18 m away have straight, flat sprays, which takes about a fifth to a third of the faces.
 7. At night, one test rules out every spot that no lamp can reach.
+8. Lists of people, chairs, puffs and tracks are only sent to the graphics card when they have changed, and only the part in use.
 
 ## Groomed snow
 
@@ -613,6 +624,10 @@ The one non-obvious idea is the gaze that knows where the lake is. The obvious v
 - One bearing takes about 1.9 s of processor time in the background, and about 1.2 s the quicker way, about once every 25 s of riding. On a very busy Mac each took 6 to 8 s or more to come, and after a jump in time the shadows were wrong until then.
 - At an iPhone's size, drawn by this Mac's graphics card with WebGPU: 4.8 ms on a clear day and 5.6 on a cloudy night. This says what costs most, not how fast a phone is.
 - A scripted skier passed all five lessons in the page.
+- With clouds of real depth, fuller trees and no pass over the whole screen, a picture at 2160 × about 1300 takes about as long as in the version before. Three goes in turns, on a very busy Mac: 8.5, 9.3 and 15.2 ms on a clear day against 9.1, 11.7 and 13.9; 13.1, 13.5 and 12.8 with moving weather against 11.9, 14.3 and 12.4. At an iPhone's size the goes differed too much to tell them apart.
+- Data sent to the graphics card per picture, in one check: 60 kB, against 737 kB before.
+- One strip of the cloudy sky takes about 0.4 ms of the graphics card's time, and the whole dome 11 to 19 ms.
+- While the domes trade places, the sky never changed by more than 0.08 of 255 from one picture to the next, against 0.07 typically.
 - The lake at midday, in the spot measured before: 34, 75, 125, against 35, 83, 139 before and 35, 71, 111 in a photograph.
 - The day log was ridden, skied and taken up a lift in the page, at desktop and phone size. Pausing, loading again, a new day and both delete buttons work. This version has not been tried on a simulated or real iPhone.
 

@@ -50,7 +50,7 @@ test('no tree in view is ever missing or drawn twice, however fast the view move
       there = new Set([...full, ...boards]);
       // Both, only where one turns into the other.
       const both = full.filter((i) => boards.includes(i)).map((i) => Math.hypot(trees.x[i] - camera.position.x, trees.z[i] - camera.position.z));
-      assert.ok(Math.min(...both) > 25 && Math.max(...both) < 80);
+      assert.ok(Math.min(...both) > 15 && Math.max(...both) < 58);
     }
     frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (let i = 0; i < trees.count; i++)

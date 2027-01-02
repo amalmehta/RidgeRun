@@ -243,6 +243,9 @@ export function townLights({ buildings: b, roads }, drawn, heightAt) {
   return Float32Array.from(out);
 }
 
+// Where lights overlap they add up toward white and never past it: these are screen colours by then, no longer amounts of light.
+const ADDED = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor };
+
 /** All those lights in one draw: each a dot no smaller than the screen can show. */
 export function buildLights(lights, { survives, curve, night, clearness }) {
   const g = new THREE.InstancedBufferGeometry();
@@ -261,7 +264,7 @@ export function buildLights(lights, { survives, curve, night, clearness }) {
   const right = normalize(cross(away, vec3(0, 1, 0)));
   const up = normalize(cross(right, away));
   const size = max(float(0.9), far.div(screenSize.y).mul(1.25));
-  const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  const m = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, ...ADDED });
   m.positionNode = at.add(right.mul(positionGeometry.x).add(up.mul(positionGeometry.y)).mul(size));
   const spot = varying(positionGeometry.xy, 'vTownLamp');
   // Further off it is fainter, though never as faint as it would really be.

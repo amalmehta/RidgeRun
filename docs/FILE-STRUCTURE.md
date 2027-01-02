@@ -49,6 +49,7 @@ src/
   blocked.js          how far a lamp's light gets before trees and walls
   weather.js          grey sky, falling snow, and snow blown along the ground
   clouds.js           piled-up clouds, fog and wind
+  dome.js             the cloudy sky, painted a strip at a time
   foliage.js          branches, needles and the snow on them
   trees.js            draws trees: whole close by, as pictures further off
   terrain-data.js     height at any point

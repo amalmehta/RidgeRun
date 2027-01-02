@@ -312,3 +312,20 @@ Snow already matched, so it was left alone. Cameras differ, so this is a nudge t
 3. Timing suggested that a passing day doubled the drawing time. Timed apart, the main picture took as long as ever (5.3 ms) and a slice of tree shadows a fraction of that. The timer probably counted the gap between the two, so nothing was changed.
 
 **What still gives it away.** Between two bearings a shadow's edge can be a little off, most late in the day.
+
+## 2027-01-01: clouds with depth, fuller trees, smoother skis
+
+![Clouds before, left, and now](images/dome.jpg)
+
+![Pines before, left, and now](images/limbs.jpg)
+
+**What changed after looking.**
+
+1. Clouds used to be one bent sheet, and sliced near the edges. Now they are looked into, and bulge and curl.
+2. That first left a woven grain in their shading, and burnt-out white tops in the morning. Both are gone.
+3. Pines looked like ferns: each branch was one flat spray. Now limbs carry sprays to both sides.
+4. The first such trees made a picture take about half as long again. Trees now change to pictures at 42 m, not 60 m, with sharper pictures and plainer shapes beyond 18 m.
+5. Dashes floated in the sky over far trees. Each tree's picture was catching a sliver of the next one on its sheet.
+6. The skis' tips came in steps. Each ski is now one smooth shape.
+
+**What still gives it away.** Clouds close overhead are a little soft. Gloves and sleeves are plain. Far forest still looks speckled.

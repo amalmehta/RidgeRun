@@ -28,15 +28,23 @@ const BOARD_FORWARD = 0.5; // and a board a little more, as it has no long tips
 const FORWARD = 2.9; // metres one's own skis are drawn ahead of the eye: further than real ones, or they would never be seen
 
 /** Marks some entries of an attribute as changed, so only they are sent to the graphics card. */
-class Column {
+export class Column {
   constructor(count, size) {
     this.size = size;
     this.attribute = new THREE.InstancedBufferAttribute(new Float32Array(count * size), size); // not marked dynamic, or Three.js would send all of it every picture, changed or not
   }
 
-  /** Call once a frame before any put(). */
+  /** Have every entry sent. */
+  all() {
+    const { attribute } = this;
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, attribute.array.length);
+    attribute.needsUpdate = true;
+  }
+
+  /** Call once a frame before any put(). What changed is forgotten once it has been sent, by Three.js, and not before: these may not have been drawn yet. */
   begin() {
-    this.attribute.clearUpdateRanges();
+    if (this.attribute.updateRanges.length > 200) this.all();
   }
 
   put(i, values) {
@@ -48,16 +56,35 @@ class Column {
 
 /** One ski, tip forward along -z and curling up, its underside at the origin. */
 const ski = (shape, x) => {
-  const [top, edge] = [[0.5, 0.1, 0.04], [0.75, 0.76, 0.78]];
-  shape.box([x, 0.02, 0.35], [0.075, 0.022, 2.2], top).box([x, 0.008, 0.35], [0.083, 0.008, 2.2], edge);
-  let [y, z] = [0.02, -0.75];
-  [[0.1, 0.05, 0.083], [0.08, 0.14, 0.087], [0.07, 0.26, 0.087], [0.06, 0.4, 0.081], [0.05, 0.55, 0.07], [0.04, 0.7, 0.055], [0.025, 0.85, 0.034]].forEach(([long, tilt, wide]) => {
-    const [dy, dz] = [Math.sin(tilt) * long, -Math.cos(tilt) * long];
-    shape.box([x, y + dy / 2, z + dz / 2], [wide, 0.02, long + 0.01], top, new THREE.Matrix4().makeRotationX(tilt));
-    y += dy;
-    z += dz;
-  });
-  for (const at of [-0.35, -0.2]) shape.box([x, 0.034, at], [0.07, 0.006, 0.05], [0.85, 0.85, 0.82]);
+  const [top, edge, white] = [[0.5, 0.1, 0.04], [0.75, 0.76, 0.78], [0.85, 0.85, 0.82]];
+  // Cuts across it, close together where it curls: how far along, how high, how wide (half), and how it slopes.
+  const [flat, curl, cuts] = [-0.75, 0.86, []];
+  for (const z of [1.45, 0.9, 0.35, -0.2]) cuts.push([z, 0, 0.0375 + 0.004 * ((z - 0.35) / 1.1) ** 2, 0]);
+  for (let k = 0, y = 0, z = flat; k <= 26; k++) {
+    const on = k / 26;
+    const slope = 0.92 * on ** 1.7;
+    cuts.push([z, y, 0.0425 * Math.sqrt(Math.max(0, 1 - Math.max(0, (on - 0.3) / 0.7) ** 2.4)) + 0.0006, slope]);
+    y += (Math.sin(slope) * curl) / 26;
+    z -= (Math.cos(slope) * curl) / 26;
+  }
+  /** One strip along the ski, between two lines given as how far out (a share of its width) and how high. */
+  const strip = ([a, low], [b, high], colour, n) => {
+    for (let k = 1; k < cuts.length; k++) {
+      const at = ([z, y, wide, slope], out, up) => [[x + out * wide, y + up * Math.cos(slope), z + up * Math.sin(slope)], [n[0], n[1] * Math.cos(slope), n[1] * Math.sin(slope)]];
+      const [p, q, r, s] = [at(cuts[k - 1], a, low), at(cuts[k - 1], b, high), at(cuts[k], a, low), at(cuts[k], b, high)];
+      for (const [spot, way] of [p, r, q, q, r, s]) shape.corner(spot, way, colour);
+    }
+  };
+  strip([-1, 0.03], [0, 0.034], top, [-0.12, 0.99]);
+  strip([0, 0.034], [1, 0.03], top, [0.12, 0.99]);
+  for (const side of [-1, 1]) {
+    strip([side, 0.011], [side, 0.03], top, [side, 0.2]);
+    strip([side * 1.05, 0.004], [side * 1.05, 0.011], edge, [side, 0.1]);
+  }
+  strip([-1.05, 0.004], [1.05, 0.004], edge, [0, -1]);
+  shape.box([x, 0.018, cuts[0][0]], [cuts[0][2] * 2, 0.028, 0.004], top); // the tail's end
+  for (const at of [-0.35, -0.2]) shape.box([x, 0.036, at], [0.07, 0.003, 0.05], white);
+  shape.box([x, 0.0355, 0.02], [0.05, 0.002, 0.2], white);
 };
 
 /** A snowboard, nose forward along -z, its underside at the origin. */
@@ -89,10 +116,10 @@ const lead = (shape) => {
 const hand = (shape, way) => {
   const [glove, sleeve, pole] = [[0.03, 0.03, 0.035], [0.03, 0.14, 0.38], [0.3, 0.31, 0.33]];
   const at = (x, y, z) => [way * (0.46 + x), -0.53 + y, -0.95 + z];
-  shape.bar(at(0.06, -0.12, 0.42), at(0.01, -0.015, 0.09), 0.047, sleeve, 10, 0.038).bar(at(0.012, -0.02, 0.1), at(0.004, -0.004, 0.045), 0.04, glove, 10, 0.031);
-  shape.ball(at(0, 0.002, 0), 0.038, glove, [0.85, 0.95, 1.15]).ball(at(-0.02, 0.018, -0.022), 0.022, glove, [1.3, 0.9, 1.2]);
-  shape.bar(at(-0.004, 0.065, -0.01), at(0.0, -0.05, 0.004), 0.013, glove, 8, 0.014).ball(at(-0.004, 0.066, -0.01), 0.0145, glove);
-  shape.bar(at(0, -0.05, 0.004), at(0.12, -1.05, 0.3), 0.009, pole, 6, 0.007);
+  shape.bar(at(0.06, -0.12, 0.42), at(0.01, -0.015, 0.09), 0.047, sleeve, 20, 0.038).bar(at(0.012, -0.02, 0.1), at(0.004, -0.004, 0.045), 0.04, glove, 18, 0.031);
+  shape.ball(at(0, 0.002, 0), 0.038, glove, [0.85, 0.95, 1.15], 20).ball(at(-0.02, 0.018, -0.022), 0.022, glove, [1.3, 0.9, 1.2], 14);
+  shape.bar(at(-0.004, 0.065, -0.01), at(0.0, -0.05, 0.004), 0.013, glove, 14, 0.014).ball(at(-0.004, 0.066, -0.01), 0.0145, glove, [1, 1, 1], 12);
+  shape.bar(at(0, -0.05, 0.004), at(0.12, -1.05, 0.3), 0.009, pole, 12, 0.007);
 };
 
 const [turn, shift] = [new THREE.Matrix4(), new THREE.Matrix4()];
@@ -279,12 +306,8 @@ export class Marks {
   groom() {
     this.trails.forEach((_, who) => this.lift(who));
     if (!this.when) return;
-    const { attribute: laid } = this.when;
-    laid.array.fill(0);
-    laid.clearUpdateRanges();
-    laid.addUpdateRange(0, laid.array.length);
-    laid.needsUpdate = true;
-    this.wiped = true; // so that the next step() leaves this to be sent
+    this.when.attribute.array.fill(0);
+    this.when.all();
   }
 
   /** Lay track behind a skier, and throw snow. who: their number; the rider is the last. */
@@ -340,8 +363,7 @@ export class Marks {
   step(dt, eye, people, rider) {
     this.clock += dt;
     this.now.value = this.clock;
-    for (const column of [this.from, this.to, this.how, this.start, this.thrown, ...(this.wiped ? [] : [this.when])]) column.begin();
-    this.wiped = false;
+    for (const column of [this.from, this.to, this.how, this.start, this.thrown, this.when]) column.begin();
     if (dt > 0)
       people.forEach((p, i) => {
         const away = Math.hypot(p.x - eye.x, p.z - eye.z);

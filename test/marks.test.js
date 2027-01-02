@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Marks } from '../src/marks.js';
+import { Column, Marks } from '../src/marks.js';
 
 const column = () => ({ rows: new Map(), begin() {}, put(i, v) { this.rows.set(i, [...v]); } });
 function marks() {
@@ -53,9 +53,21 @@ test('braking scrapes the snow, powder leaves its depth, and a race starts on cl
   assert.ok(Math.abs(sunk({ deep: 0.8, set: 1 }) - 0.8) < 1e-9);
   assert.ok(sunk({ deep: 0.8 }) < 0.6 && sunk({ deep: 0.8 }) > 0.5, 'less where no turn presses it down');
   const m = ski(marks(), {});
-  const array = new Float32Array(8).fill(5);
-  const sent = [];
-  m.when.attribute = { array, clearUpdateRanges() {}, addUpdateRange: (...r) => sent.push(r) };
+  m.when = new Column(8, 1);
+  const { array, updateRanges } = m.when.attribute;
+  array.fill(5);
   m.groom();
-  assert.ok(array.every((v) => v === 0) && sent.length === 1 && !m.trails[2].last);
+  assert.ok(array.every((v) => v === 0) && !m.trails[2].last);
+  assert.deepEqual(updateRanges, [{ start: 0, count: 8 }]);
+});
+
+test('tracks laid before the first picture are all still waiting to be sent', () => {
+  const column = new Column(1000, 4);
+  const waits = (i) => column.attribute.updateRanges.some(({ start, count }) => start <= i * 4 && start + count >= i * 4 + 4);
+  for (let i = 0; i < 700; i++) {
+    column.begin();
+    column.put(i, [i, 0, 0, 1]);
+    assert.ok(column.attribute.updateRanges.length < 220); // without the list growing for ever
+  }
+  for (let i = 0; i < 700; i++) assert.ok(waits(i), `piece ${i}`);
 });
