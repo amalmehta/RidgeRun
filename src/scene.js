@@ -24,6 +24,7 @@ import { Groomer, KEEP_OFF } from './groomer.js';
 import { RIVALS } from './rivals.js';
 import { Shadows } from './shadows.js';
 import { Snow } from './snow.js';
+import { sent } from './painted.js';
 import { onFilm } from './tone.js';
 import { Wild } from './wild.js';
 import { DIMMER, Night, buildLights, moonlit, townLights } from './night.js';
@@ -174,14 +175,10 @@ export class RidgeScene {
       logarithmicDepthBuffer: !reversed,
       alpha: false, // or the page would show through the edges of the trees
     });
-    // Settled before init(), which only asks for smooth edges on the screen itself if it is to be drawn on directly.
-    this.direct = !adapter;
-    if (this.direct) this.renderer.outputColorSpace = THREE.ColorManagement.workingColorSpace; // see onScreen()
-    else {
-      this.renderer.library.addToneMapping(onFilm, THREE.CustomToneMapping);
-      this.renderer.toneMapping = THREE.CustomToneMapping;
-    }
-    this.reach = this.small ? 0.6 : this.direct ? 0.8 : 1; // how far off trees are drawn in full
+    // Without a pass of its own, as said at onScreen(). Settled before init(), which only asks for smooth edges on the screen itself if it is to be drawn on directly.
+    this.renderer.outputColorSpace = THREE.ColorManagement.workingColorSpace; // see onScreen()
+    this.slower = !adapter;
+    this.reach = this.small ? 0.6 : this.slower ? 0.8 : 1; // how far off trees are drawn in full
     await this.renderer.init();
     const stop = this.renderer.onDeviceLost.bind(this.renderer);
     this.renderer.onDeviceLost = (info) => {
@@ -194,10 +191,11 @@ export class RidgeScene {
 
   /**
    * Usually Three.js draws to a picture of its own, then turns its light into screen colours in a pass over the whole screen.
-   * Without WebGPU that pass takes longer than everything drawn in it, so there each thing works out its own screen colours.
+   * Here each thing works out its own screen colours. That saves the pass, and edges come out smooth: snow is so bright that
+   * a dot a quarter snow and three quarters glove would count as snow, if light was mixed before it became colour.
    */
   onScreen(thing) {
-    if (this.direct) thing.traverse(({ material }) => material && (material.outputNode ??= screenColour(output, this.exposure)));
+    thing.traverse(({ material }) => material && (material.outputNode ??= screenColour(output, this.exposure)));
     return thing;
   }
 
@@ -209,9 +207,6 @@ export class RidgeScene {
     this.resize();
     this.compiled = this.renderer.compileAsync(this.scene, this.camera); // it lists what to do before it first waits
     this.compiled.catch(() => {}); // dealt with where it is waited for
-    // The last step of every picture, colours for the screen, is made on first use and holds up whatever is drawn with it.
-    // So it is used on nothing now, right behind the land in the card's queue.
-    if (!this.direct) this.renderer.render(new THREE.Scene(), new THREE.PerspectiveCamera());
     // The trees take as long again. What the card makes for these, which stand nowhere, serves the real ones.
     const early = (this.early = new Trees(NONE, this.shade, [], this.reach, !this.small));
     early.reversed = this.renderer.reversedDepthBuffer;
@@ -236,7 +231,7 @@ export class RidgeScene {
     this.midday = { sun: meta.sun, sky, planes: tiers.map((t) => t.sunny) };
     this.setTime(this.midday);
     await this.compiled;
-    if (this.direct) this.canvas.style.background = '#000'; // the soft edges of trees leave it slightly see-through
+    this.canvas.style.background = '#000'; // the soft edges of trees leave it slightly see-through
   }
 
   /** Put the fine ground in, once terrain has it. */
@@ -486,7 +481,7 @@ export class RidgeScene {
       If(clouds.there.greaterThan(0), () => {
         sky.rgb.assign(mix(clouds.white, mix(sky.rgb, over.rgb, over.a), clouds.above(d)));
       });
-      return this.direct ? screenColour(sky, this.exposure) : sky;
+      return screenColour(sky, this.exposure);
     })();
 
     // Which tier covers a point, and how strongly: fine data fades into coarse over its last metres.
@@ -576,7 +571,6 @@ export class RidgeScene {
     shapes.setAttribute('position', new THREE.BufferAttribute(flat, 3));
     shapes.setIndex(index);
     this.squares = new THREE.InstancedBufferAttribute(new Float32Array(MAX_SQUARES * 4), 4);
-    this.squares.setUsage(THREE.DynamicDrawUsage);
     shapes.setAttribute('square', this.squares);
 
     const snow = new THREE.MeshBasicNodeMaterial();
@@ -1077,7 +1071,7 @@ export class RidgeScene {
     clearness.value = this.snowing ? 0 : 1;
     this.brightest ??= daylight.value.y; // a clear midday comes first
     const snowy = BRIGHTER * (1 + (brighter - 1) * lit);
-    this.exposure.value = this.renderer.toneMappingExposure = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? snowy : brighter);
+    this.exposure.value = EXPOSURE * (this.brightest / daylight.value.y) ** ADAPTS * (this.snowing ? snowy : brighter);
     this.night.set(lit, this.exposure.value, EXPOSURE, dark);
     if (this.lights) this.lights.visible = lit > 0;
   }
@@ -1233,7 +1227,7 @@ export class RidgeScene {
     this.nearestFirst(count, pose);
     if (this.grown) this.trees.follow(camera);
     this.ground.geometry.instanceCount = count;
-    this.squares.needsUpdate = true;
+    sent(this.squares, count);
     this.renderer.render(this.scene, camera);
     if (!this.seen) return;
     const { device } = this.renderer.backend;

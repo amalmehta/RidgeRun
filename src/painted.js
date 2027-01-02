@@ -144,3 +144,14 @@ export function solidThing(shape, own, light) {
   mesh.frustumCulled = false;
   return mesh;
 }
+
+/** A list with one entry for each of up to `most` things. Send what changed with sent(). Not marked dynamic, or Three.js would send all of it every picture, changed or not. */
+export const listOf = (most, size) => new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, most) * size), size);
+
+/** Have the first `used` entries of a list sent to the graphics card, and no more. */
+export function sent(list, used) {
+  list.clearUpdateRanges();
+  if (!used) return;
+  list.addUpdateRange(0, used * list.itemSize);
+  list.needsUpdate = true;
+}

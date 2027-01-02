@@ -1,5 +1,6 @@
 // Moving things' shadows, each worked out from how its owner is standing, as the sun, or a lamp at night, would see them. A body is thirteen
 // rounded sticks here, which is enough: legs, back, head, arms, and skis or a board. A snow groomer is two.
+import { listOf, sent } from './painted.js';
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, cameraPosition, clamp, dFdx, dFdy, dot, float, max, mix, positionGeometry, sin, smoothstep, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { stand } from './people.js';
@@ -120,7 +121,7 @@ export class Shadows {
   /** The shadows that lamps cast, only seen at night. */
   buildLamps(light) {
     this.lampMesh = this.strip('LampShadow', BY_LAMP, light, attribute('lamp', 'float').toInt());
-    this.lampMesh.geometry.setAttribute('lamp', new THREE.InstancedBufferAttribute(new Float32Array(BY_LAMP), 1).setUsage(THREE.DynamicDrawUsage));
+    this.lampMesh.geometry.setAttribute('lamp', listOf(BY_LAMP, 1));
     return this.lampMesh;
   }
 
@@ -135,7 +136,7 @@ export class Shadows {
     });
     const mesh = shadowStrip(name, { at: at.xyz, joints, sticks: STICKS, tall: 2, wide: sin(stance.y).abs().mul(1.1).add(1.2), level: more.y, lamp }, light);
     const g = mesh.geometry;
-    for (const label of LABELS) g.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4).setUsage(THREE.DynamicDrawUsage));
+    for (const label of LABELS) g.setAttribute(label, listOf(count, 4));
     g.instanceCount = 0;
     return mesh;
   }
@@ -179,12 +180,12 @@ export class Shadows {
     });
     geometry.instanceCount = cast.length;
     this.lampMesh.visible = cast.length > 0;
-    if (cast.length) for (const label of [...LABELS, 'lamp']) geometry.attributes[label].needsUpdate = true;
+    for (const label of [...LABELS, 'lamp']) sent(geometry.attributes[label], cast.length);
   }
 
   show() {
     const { geometry } = this.mesh;
     geometry.instanceCount = this.used;
-    for (const label of LABELS) geometry.attributes[label].needsUpdate = true;
+    for (const label of LABELS) sent(geometry.attributes[label], this.used);
   }
 }

@@ -3,7 +3,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, clamp, float, fract, mix, normalLocal, positionGeometry, select, smoothstep, varying, vec2, vec3 } from 'three/tsl';
 import { jacketOf } from './lifts.js';
 import { outside } from './cloth.js';
-import { Shape, ofThing, onePerScene, painted } from './painted.js';
+import { Shape, listOf, ofThing, onePerScene, painted } from './painted.js';
 
 const TROUSERS = [[0.05, 0.055, 0.07], [0.12, 0.1, 0.075], [0.03, 0.06, 0.13], [0.2, 0.2, 0.2], [0.06, 0.09, 0.06]];
 const HELMETS = [[0.03, 0.03, 0.035], [0.55, 0.55, 0.54], [0.05, 0.14, 0.3], [0.34, 0.05, 0.04], [0.09, 0.1, 0.11]];
@@ -215,7 +215,7 @@ const person = onePerScene((light) => painted('Person', standing('Person', attri
 /** Room for `most` people of one shape, to be moved every frame with putPerson(). */
 export function people(shape, most, light) {
   const g = shape.geometry();
-  for (const label of ['place', 'stance', 'style']) g.setAttribute(label, new THREE.InstancedBufferAttribute(new Float32Array(most * 4), 4).setUsage(THREE.DynamicDrawUsage));
+  for (const label of ['place', 'stance', 'style']) g.setAttribute(label, listOf(most, 4));
   g.instanceCount = most;
   const mesh = new THREE.Mesh(g, person(light));
   mesh.frustumCulled = false;

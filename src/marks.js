@@ -31,7 +31,7 @@ const FORWARD = 2.9; // metres one's own skis are drawn ahead of the eye: furthe
 class Column {
   constructor(count, size) {
     this.size = size;
-    this.attribute = new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.attribute = new THREE.InstancedBufferAttribute(new Float32Array(count * size), size); // not marked dynamic, or Three.js would send all of it every picture, changed or not
   }
 
   /** Call once a frame before any put(). */

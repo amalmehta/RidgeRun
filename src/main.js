@@ -248,7 +248,7 @@ async function main() {
   }
 
   // Phones have very fine screens and small graphics chips, so there each step draws fewer of the pixels.
-  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(scene.direct ? 1.25 : 1.5, devicePixelRatio) };
+  const QUALITY = SMALL ? { sharp: () => Math.min(2.5, devicePixelRatio), fast: () => 1, auto: () => Math.min(1.7, devicePixelRatio) } : { sharp: () => Math.min(2, devicePixelRatio), fast: () => 0.75, auto: () => Math.min(scene.slower ? 1.25 : 1.5, devicePixelRatio) };
   let chosen;
   let sharpness;
   let display;

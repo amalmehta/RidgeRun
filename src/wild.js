@@ -1,7 +1,7 @@
 // Ravens circling over the run, and snow the wind lifts off high crests. Where the crests are is real; the rest is invented.
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, cameraPosition, cross, dot, max, mx_noise_float, normalLocal, normalize, positionGeometry, sin, smoothstep, uniform, varying, vec2, vec3, vec4 } from 'three/tsl';
-import { Shape, painted } from './painted.js';
+import { Shape, listOf, painted } from './painted.js';
 
 const FLOCK = 10;
 const AHEAD = 90; // metres in front of the rider the flock drifts toward
@@ -40,7 +40,7 @@ export class Wild {
     const g = s.geometry();
     g.instanceCount = FLOCK;
     this.places = ['place', 'stance'].map((label) => {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(FLOCK * 4), 4).setUsage(THREE.DynamicDrawUsage);
+      const a = listOf(FLOCK, 4);
       g.setAttribute(label, a);
       return a;
     });

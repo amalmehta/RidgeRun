@@ -254,7 +254,6 @@ export class Life {
       const g = figure(skis).geometry();
       const put = (label, of) => {
         const a = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, list.length) * 4), 4);
-        if (walks) a.setUsage(THREE.DynamicDrawUsage);
         g.setAttribute(label, a);
         return (shown) => {
           shown.forEach((p, i) => a.array.set(of(p), i * 4));

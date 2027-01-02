@@ -1,5 +1,6 @@
 // Other people skiing the mapped runs. All of them are invented: who they are, where on each run they ski and how
 // fast. They keep clear of the ride's own path, the trees, the lodges and the lift towers.
+import { sent } from './painted.js';
 import * as THREE from 'three/webgpu';
 import { sightOf } from './lifts.js';
 import { Ride, blur, curveThrough, resample, wrap } from './path.js';
@@ -230,6 +231,9 @@ export class Skiers {
       Object.assign(p, { body });
       draw(p);
     });
-    for (const [mesh, count] of this.figures ? [[this.figures, skis], [this.boarders, boards]] : []) mesh.geometry.instanceCount = count;
+    for (const [mesh, count] of this.figures ? [[this.figures, skis], [this.boarders, boards]] : []) {
+      mesh.geometry.instanceCount = count;
+      for (const label of ['place', 'stance', 'style']) sent(mesh.geometry.attributes[label], count);
+    }
   }
 }

@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, attribute, cameraPosition, cross, dot, float, max, mix, normalLocal, normalize, positionGeometry, screenSize, select, varying, vec3, vec4,
 } from 'three/tsl';
-import { Shape, ofThing, painted, solidThing } from './painted.js';
+import { Shape, listOf, ofThing, painted, sent, solidThing } from './painted.js';
 
 export const SPEED = 5; // metres per second; usual for a fast chairlift
 export const APART = 29; // metres between chairs, near what Sky Express needs for its mapped 2,400 people an hour
@@ -253,8 +253,8 @@ export class Lifts {
     const tinted = ofThing('tinted', 0);
     const moving = (shape, count, wears) => {
       const g = shape.geometry();
-      const place = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count) * 4), 4).setUsage(THREE.DynamicDrawUsage);
-      const own = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, count)), 1).setUsage(THREE.DynamicDrawUsage);
+      const place = listOf(count, 4);
+      const own = listOf(count, 1);
       g.setAttribute('place', place);
       g.setAttribute('own', own);
       g.instanceCount = count;
@@ -377,6 +377,7 @@ export class Lifts {
     }
     this.legs.mesh.visible = Boolean(aboard && !aboard.outside);
     riders.mesh.geometry.instanceCount = r;
-    riders.place.needsUpdate = riders.own.needsUpdate = true;
+    sent(riders.place, r);
+    sent(riders.own, r);
   }
 }
